@@ -62,7 +62,7 @@ jobs:
         sbom: false
         
     - name: Generate SBOM
-      uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       with:
         image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}
         format: spdx-json
@@ -290,7 +290,7 @@ jobs:
           --fail-on-vuln=false
 
     - name: Upload the ${{ matrix.image.name }} scan to the Security tab
-      uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: osv-image-results.sarif
         category: osv-scanner-release-${{ matrix.image.name }}
