@@ -256,17 +256,18 @@ type InspectionReport struct {
 	// +optional
 	ContractVersion string `json:"contractVersion,omitempty"`
 
-	// SystemUUID is the SMBIOS system UUID in its 36-character lower-case form.
+	// SystemUUID is the SMBIOS system UUID as reported by the inspector; the
+	// controller does not check its form.
 	// +optional
 	SystemUUID string `json:"systemUUID,omitempty"`
 
-	// BootMACAddress is the MAC address of the NIC the inspector brought up,
-	// one of nics[].macAddress.
+	// BootMACAddress is the MAC address of the NIC the inspector brought up, as
+	// reported; the controller does not check that it is one of nics[].macAddress.
 	// +optional
 	BootMACAddress string `json:"bootMACAddress,omitempty"`
 
-	// TargetDisk is the disk the inspector would write the image to, one of
-	// disks[].name.
+	// TargetDisk is the disk the inspector would write the image to, as
+	// reported; the controller does not check that it is one of disks[].name.
 	// +optional
 	TargetDisk string `json:"targetDisk,omitempty"`
 }
