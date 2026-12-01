@@ -308,6 +308,7 @@ func TestPhysicalHostCanonicalStatesCoversEveryAPIState(t *testing.T) {
 		infrav1.StateReady,
 		infrav1.StateError,
 		infrav1.StateCleaning,
+		infrav1.StateOnboarding,
 	}
 	listed := make(map[string]bool, len(physicalHostCanonicalStates))
 	for _, s := range physicalHostCanonicalStates {
