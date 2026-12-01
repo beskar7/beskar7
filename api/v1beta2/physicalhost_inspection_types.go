@@ -26,8 +26,9 @@ import (
 type InspectionSpec struct {
 	// ImageURL is the base URL of the inspector image an onboarding run boots,
 	// in the same form as Beskar7Machine spec.inspectionImageURL: the host boots
-	// "<ImageURL>/vmlinuz" with "<ImageURL>/initrd.img". It is set by the
-	// operator, not by a claimant, so the report it produces describes the host.
+	// "<ImageURL>/vmlinuz" with "<ImageURL>/initrd.img". Anyone who can write
+	// the PhysicalHost chooses this inspector and so the report it produces:
+	// give write access to PhysicalHosts to operators only.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Pattern="^https?://[^\\s]+$"
 	ImageURL string `json:"imageURL"`

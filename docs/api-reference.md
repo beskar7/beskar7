@@ -106,7 +106,7 @@ Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Be
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `inspection.imageURL` | string | yes | Base URL of the inspector an onboarding run boots, in the same form as `Beskar7Machine.spec.inspectionImageURL` (`^https?://[^\s]+$`; the host boots `<imageURL>/vmlinuz` and `<imageURL>/initrd.img`). Set by the operator, so the report describes the host and not a claimant's choice of inspector. |
+| `inspection.imageURL` | string | yes | Base URL of the inspector an onboarding run boots, in the same form as `Beskar7Machine.spec.inspectionImageURL` (`^https?://[^\s]+$`; the host boots `<imageURL>/vmlinuz` and `<imageURL>/initrd.img`). Anyone who can write the `PhysicalHost` chooses this inspector, and with it the report, so keep write access to `PhysicalHost` objects to operators (see [Security configuration](security/configuration.md)). Claimants go through `Beskar7Machine` and never set it. |
 | `inspection.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one onboarding run if the host is `Available` and unclaimed. Otherwise it is only recorded in `status.inspection.observedRequest` and never starts a run later. |
 
 There are no other spec fields. Provisioning is driven by the consumer (the `Beskar7Machine`); the host itself only carries connection info, the consumer reference and, optionally, its network data, disk cleaning and onboarding settings.
@@ -158,11 +158,11 @@ The report is an array-of-structs shape — never a single flat object. Source: 
 | `disks` | `[]DiskInfo` | One entry per storage device. |
 | `nics` | `[]NICInfo` | One entry per network interface. |
 | `contractVersion` | string | Inspector contract version the inspector implements, such as `v4.5`. Empty from an inspector older than `v4.5`. |
-| `systemUUID` | string | SMBIOS system UUID, 36 characters, lower case. |
-| `bootMACAddress` | string | MAC of the NIC the inspector brought up; one of `nics[].macAddress`. |
-| `targetDisk` | string | Disk the inspector would write the image to; one of `disks[].name`. |
+| `systemUUID` | string | SMBIOS system UUID. |
+| `bootMACAddress` | string | MAC of the NIC the inspector brought up. |
+| `targetDisk` | string | Disk the inspector would write the image to. |
 
-The last four come from contract `v4.5` and are optional: an older inspector doesn't send them, and a value the inspector can't determine is left out.
+The last four come from contract `v4.5` and are optional: an older inspector doesn't send them, and a value the inspector can't determine is left out. They are stored as the inspector reports them. The contract (§6.1) asks for a lower-case 36-character UUID, a MAC from `nics[]` and a disk from `disks[]`, but the controller doesn't check that.
 
 `CPUInfo`: `id`, `vendor`, `model`, `cores`, `threads`, `frequency`.
 
@@ -190,7 +190,12 @@ Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback 
 
 #### Conditions
 
-`PhysicalHost` is not a CAPI contract resource: it has no `Ready` summary condition and no `Paused` condition (see [Conditions and the CAPI mirror](#conditions-and-the-capi-mirror)). It publishes these three, plus `NetworkDataReady` while `spec.networkDataSecretRef` is set `HostCleaned` from the release of a host with `spec.cleaning.mode: Metadata` until its next claim, and `HardwareInventoried` once onboarding runs on a host with `spec.inspection` set, each with a `reason` on both `True` and `False`:
+`PhysicalHost` is not a CAPI contract resource: it has no `Ready` summary condition and no `Paused` condition (see [Conditions and the CAPI mirror](#conditions-and-the-capi-mirror)). Each condition carries a `reason` on both `True` and `False`. Some are present only in certain cases:
+
+- `RedfishConnectionReady`, `HostAvailable` and `HostInspected`: always.
+- `NetworkDataReady`: while `spec.networkDataSecretRef` is set.
+- `HostCleaned`: from the release of a host with `spec.cleaning.mode: Metadata` until its next claim.
+- `HardwareInventoried`: once onboarding runs on a host with `spec.inspection` set.
 
 | Type | Set by | True reason | False reasons |
 |---|---|---|---|
