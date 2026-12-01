@@ -92,9 +92,10 @@ type PhysicalHostReconciler struct {
 	// (D-034, D-037). Not the cache: the Beskar7Machine controller signs an
 	// inspect request in the same pass that mints or rotates the credentials, so
 	// a cache that has not seen the write yet would show the previous credentials
-	// and the genuine request would be rejected and removed. SetupWithManager
-	// defaults it to the manager's API reader; unset, the reconciler reads
-	// through Client, which is only as fresh as Client is.
+	// and the genuine request would be rejected and removed. It also reads the
+	// host itself before a pass that may boot a cleaning run (hostReadBehind).
+	// SetupWithManager defaults it to the manager's API reader; unset, the
+	// reconciler reads through Client, which is only as fresh as Client is.
 	APIReader client.Reader
 	// BootstrapURLBase is the scheme+host+port of the manager's callback server
 	// (--bootstrap-url-base). The reconciler derives Status.Bootstrap.URL from it,
@@ -199,6 +200,24 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if isPaused(physicalHost) {
 		logger.Info("PhysicalHost reconciliation is paused")
 		return ctrl.Result{}, nil
+	}
+
+	// Booting a cleaning run mints its credentials and power-cycles the host,
+	// and the Secret write queues the host again while the pass runs. The next
+	// pass can then read the host from a cache that has not seen this one's
+	// status, find the run unbooted, and boot it again: a second reset, and
+	// credentials the inspector does not hold. So a pass that may boot one goes
+	// ahead only on the current host, and otherwise leaves it untouched for the
+	// event of the write the cache is missing.
+	if mayBootCleaning(physicalHost, r.HostPools) {
+		behind, err := r.hostReadBehind(ctx, physicalHost)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if behind {
+			logger.V(1).Info("Host read is older than the API server's; not booting a cleaning run from it")
+			return ctrl.Result{RequeueAfter: requeueShortly}, nil
+		}
 	}
 
 	// Initialize patch helper. A single deferred Patch replaces both r.Update (finalizer)
@@ -1310,8 +1329,9 @@ func (r *PhysicalHostReconciler) defaultFactory() error {
 }
 
 // bindingReader returns the reader the bindings of the annotations are checked
-// with: APIReader, or Client when none was set (a reconciler built outside a
-// manager).
+// with, and a host about to boot a cleaning run is compared against
+// (hostReadBehind): APIReader, or Client when none was set (a reconciler built
+// outside a manager).
 func (r *PhysicalHostReconciler) bindingReader() client.Reader {
 	if r.APIReader != nil {
 		return r.APIReader

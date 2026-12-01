@@ -108,6 +108,32 @@ func releasedForCleaning(host *infrav1.PhysicalHost, poolsEnabled bool) bool {
 	return c != nil && c.Status == metav1.ConditionFalse && c.Reason == infrav1.HostClaimedReason
 }
 
+// mayBootCleaning reports whether a pass over host may reach bootCleaningRun: the host is unclaimed, has cleaning
+// on and no run booted, and is Cleaning, is released for cleaning (startCleaningOnRelease), or is held after a
+// failed run with a retry requested (applyCleaningRequest). Any new way into a cleaning run has to be added here.
+func mayBootCleaning(host *infrav1.PhysicalHost, poolsEnabled bool) bool {
+	if !host.DeletionTimestamp.IsZero() || host.Spec.ConsumerRef != nil || !cleaningEnabled(host) || host.CleaningStartedAt() != nil {
+		return false
+	}
+	if host.Status.State == infrav1.StateCleaning || releasedForCleaning(host, poolsEnabled) {
+		return true
+	}
+	request := host.CleaningRequest()
+	return request != "" && request != host.ObservedCleaningRequest() && cleaningHeld(host)
+}
+
+// hostReadBehind reports whether the API server holds a newer host than the one this pass read, or none at all.
+func (r *PhysicalHostReconciler) hostReadBehind(ctx context.Context, host *infrav1.PhysicalHost) (bool, error) {
+	current := &infrav1.PhysicalHost{}
+	if err := r.bindingReader().Get(ctx, types.NamespacedName{Namespace: host.Namespace, Name: host.Name}, current); err != nil {
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("read the PhysicalHost from the API server: %w", err)
+	}
+	return current.ResourceVersion != host.ResourceVersion, nil
+}
+
 // enterCleaning puts host at the start of a cleaning run and drops its inspection report: the claim run's
 // inspector was the claimant's choice, and the next claim may come through a pool (matchAt: Claim).
 func enterCleaning(host *infrav1.PhysicalHost) {
