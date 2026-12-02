@@ -11,7 +11,7 @@ Two short examples demonstrating the security knobs Beskar7 actually enforces. T
 | Per-host bearer token on `:8082` (inspection POST + bootstrap GET) | `internal/auth/token.go` + `controllers/inspection_handler.go` |
 | Per-namespace Secret/ConfigMap RBAC scope | `config/rbac/role.yaml` (`SEC-2 / D-007`) |
 | Pod security context | `config/manager/manager.yaml` and `charts/beskar7/templates/deployment.yaml` |
-| NetworkPolicy on `:8082`, `:8443`, `:9443` | `charts/beskar7/templates/networkpolicy.yaml` |
+| NetworkPolicy on `:8082`, `:8443`, `:9443` (opt-in) | `charts/beskar7/templates/networkpolicy.yaml`, `config/network-policy` |
 | Authenticated metrics on `:8443` | `cmd/manager/main.go` (`--secure-metrics`) |
 | Distroless, digest-pinned base image | `Dockerfile` |
 
@@ -28,7 +28,7 @@ A production-style configuration:
 - A cert-manager-issued CA bundle Secret (`bmc-ca-bundle`) referenced via `caBundleSecretRef`, the
   same name the credentials Secret's `bmc-ca-secret` annotation gives.
 - `insecureSkipVerify: false`.
-- A NetworkPolicy that narrows the chart's default egress to a known BMC subnet.
+- A NetworkPolicy that limits the manager's egress to a known BMC subnet. It replaces the built-in policy (install with `networkPolicy.enabled: false`), because a second policy can only add traffic, never remove it.
 - Helm values for a production install (commented at the bottom of the YAML).
 
 ```bash

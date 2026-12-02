@@ -11,14 +11,14 @@
 #   4. The Secret's bmc-addresses annotation, which binds those credentials
 #      to the BMCs they belong to (D-030), and its bmc-ca-secret annotation,
 #      which names the CA those BMCs are verified against (D-033)
-#   5. NetworkPolicy gating manager ingress
+#   5. A NetworkPolicy that limits the manager's egress to the BMC subnet
 #   6. cert-manager-issued certs for the webhook + callback endpoint
 #
 # See docs/security/README.md and docs/security/configuration.md.
 
 ---
-# A namespace for production hosts. The chart's NetworkPolicy and the
-# controllers' RBAC are cluster-scoped, but Secrets live where the hosts live.
+# A namespace for production hosts. The controllers' RBAC is cluster-scoped,
+# but Secrets live where the hosts live.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -87,31 +87,51 @@ spec:
     caBundleSecretRef: bmc-ca-bundle
 
 ---
-# Tighten the chart's NetworkPolicy egress to a known BMC subnet. Apply this
-# AFTER the chart's default NetworkPolicy (overlays it).
+# The manager's NetworkPolicy with egress limited to the BMC subnet. Policies
+# add up, so this one replaces the built-in policy instead of sitting next to
+# it: install with networkPolicy.enabled=false (kustomize: without the
+# config/network-policy component).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: beskar7-bmc-egress
+  name: beskar7-manager-bmc-egress
   namespace: capb7-system
 spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: beskar7
+      control-plane: controller-manager
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    # Webhook, metrics (still needs the metrics-reader ClusterRole), probes.
+    - ports:
+        - protocol: TCP
+          port: 9443
+        - protocol: TCP
+          port: 8443
+        - protocol: TCP
+          port: 8081
+    # Callbacks from booting hosts; the per-host token is the access control.
+    - ports:
+        - protocol: TCP
+          port: 8082
   egress:
     # DNS
     - ports:
         - protocol: UDP
           port: 53
-    # kube-apiserver
-    - to:
-        - namespaceSelector: {}
-      ports:
+        - protocol: TCP
+          port: 53
+    # kube-apiserver: 6443 is the endpoint port some CNIs check after the
+    # Service is rewritten. Use an ipBlock here if its address is fixed.
+    - ports:
         - protocol: TCP
           port: 443
-    # BMC subnet only — replace the CIDR with your actual management network.
+        - protocol: TCP
+          port: 6443
+    # BMC subnet only. Replace the CIDR with your management network.
     - to:
         - ipBlock:
             cidr: 10.100.0.0/16
@@ -128,6 +148,7 @@ spec:
 #                                  serving certificate via callback.externalNames
 #   webhook.enabled              — turn the Beskar7Cluster validating webhook on
 #   certManager.enabled          — webhook + callback endpoint serving certs
+#   networkPolicy.enabled: false: the policy above replaces the chart's
 #
 # Apply with:
 #   helm install beskar7 beskar7/beskar7 -n capb7-system --create-namespace -f values-prod.yaml
@@ -138,6 +159,8 @@ spec:
 #     enabled: true
 #   certManager:
 #     enabled: true
+#   networkPolicy:
+#     enabled: false                        # replaced by beskar7-manager-bmc-egress
 #   callback:
 #     service:
 #       type: LoadBalancer
