@@ -154,6 +154,43 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		Expect(bmc.ResetCalled).To(BeTrue())
 	})
 
+	// The boot's Secret write queues the host while the pass runs, so the next
+	// pass may read it from a cache that has not seen the boot (2026-11-30 CI
+	// flake: a second boot re-minted the credentials a /cleaned report was
+	// bound to, and the host stayed Cleaning).
+	It("boots the run once when the next pass reads the host from a cache that has not seen the boot", func() {
+		key := releasedHost("clean-lagging", infrav1.CleaningModeMetadata)
+		view := &staleHostView{namespace: ns.Name}
+		view.catchUp()
+		reconcile(newReconciler(), key)
+		booted := getPhysicalHost(key)
+		Expect(booted.CleaningStartedAt()).NotTo(BeNil())
+		runToken := callbackTokenOf(key)
+
+		bmc = internalredfish.NewMockClient()
+		lagging := newReconciler()
+		lagging.Client = view.client()
+		lagging.APIReader = k8sClient
+		result, err := lagging.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+
+		Expect(callbackTokenOf(key)).To(Equal(runToken), "the run's credentials were minted again")
+		Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+		Expect(bmc.SetPowerStateCalled).To(BeFalse())
+		Expect(bmc.ResetCalled).To(BeFalse())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(getPhysicalHost(key).ResourceVersion).To(Equal(booted.ResourceVersion), "the lagging pass wrote the host")
+
+		By("watching the booted run once the cache has caught up")
+		view.catchUp()
+		reconcile(lagging, key)
+		host := getPhysicalHost(key)
+		Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+		Expect(host.CleaningStartedAt().Equal(booted.CleaningStartedAt())).To(BeTrue())
+		Expect(callbackTokenOf(key)).To(Equal(runToken))
+		Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+	})
+
 	It("makes the host Available after a bound /cleaned report, powered off and without credentials", func() {
 		r := newReconciler()
 		key := bootedHost(r, "clean-done")
@@ -712,6 +749,73 @@ func TestReleasedForCleaningAvailable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := releasedForCleaning(tt.host, tt.poolsEnabled); got != tt.want {
 				t.Fatalf("releasedForCleaning() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMayBootCleaning(t *testing.T) {
+	// unclaimed is an unclaimed host with spec.cleaning.mode Metadata in state.
+	unclaimed := func(state string) *infrav1.PhysicalHost {
+		return &infrav1.PhysicalHost{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{poolLabelKey("shared"): ""}},
+			Spec:       infrav1.PhysicalHostSpec{Cleaning: &infrav1.CleaningSpec{Mode: infrav1.CleaningModeMetadata}},
+			Status:     infrav1.PhysicalHostStatus{State: state},
+		}
+	}
+	booted := func(host *infrav1.PhysicalHost) *infrav1.PhysicalHost {
+		now := metav1.Now()
+		host.SetCleaningStartedAt(&now)
+		return host
+	}
+	wiped := func(host *infrav1.PhysicalHost) *infrav1.PhysicalHost {
+		setTrue(host, infrav1.HostCleanedCondition, infrav1.HostCleanedReason)
+		return host
+	}
+	// held is a host in Error after a failed run, with spec.cleaning.request set to request.
+	held := func(request string) *infrav1.PhysicalHost {
+		host := unclaimed(infrav1.StateError)
+		setFalse(host, infrav1.HostCleanedCondition, infrav1.CleaningFailedReason, "failed")
+		host.Spec.Cleaning.Request = request
+		host.SetObservedCleaningRequest("first")
+		return host
+	}
+	claimed := func(host *infrav1.PhysicalHost) *infrav1.PhysicalHost {
+		host.Spec.ConsumerRef = &corev1.ObjectReference{Name: "m"}
+		return host
+	}
+	disabled := func(host *infrav1.PhysicalHost) *infrav1.PhysicalHost {
+		host.Spec.Cleaning.Mode = infrav1.CleaningModeDisabled
+		return host
+	}
+	deleting := func(host *infrav1.PhysicalHost) *infrav1.PhysicalHost {
+		now := metav1.Now()
+		host.DeletionTimestamp = &now
+		return host
+	}
+
+	tests := []struct {
+		name string
+		host *infrav1.PhysicalHost
+		want bool
+	}{
+		{name: "new host", host: unclaimed(infrav1.StateNone), want: true},
+		{name: "released Ready host", host: unclaimed(infrav1.StateReady), want: true},
+		{name: "Cleaning, not booted", host: unclaimed(infrav1.StateCleaning), want: true},
+		{name: "Cleaning, booted", host: booted(unclaimed(infrav1.StateCleaning)), want: false},
+		{name: "unwiped pool member", host: unclaimed(infrav1.StateAvailable), want: true},
+		{name: "wiped pool member", host: wiped(unclaimed(infrav1.StateAvailable)), want: false},
+		{name: "held, retry requested", host: held("second"), want: true},
+		{name: "held, request already observed", host: held("first"), want: false},
+		{name: "held, request cleared", host: held(""), want: false},
+		{name: "claimed", host: claimed(unclaimed(infrav1.StateReady)), want: false},
+		{name: "cleaning disabled", host: disabled(unclaimed(infrav1.StateCleaning)), want: false},
+		{name: "being deleted", host: deleting(unclaimed(infrav1.StateCleaning)), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mayBootCleaning(tt.host, true); got != tt.want {
+				t.Fatalf("mayBootCleaning() = %v, want %v", got, tt.want)
 			}
 		})
 	}
