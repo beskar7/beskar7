@@ -318,7 +318,7 @@ The manager connects to no workload cluster unless you start it with `--enable-n
 [security control 12](security/README.md#12-setting-nodespecproviderid-on-workload-clusters---enable-node-provider-id-297)
 before you turn it on: whoever can create a `Cluster`, a `Beskar7Cluster` and its kubeconfig Secret then chooses a
 server the manager connects to. With `networkPolicy.enabled`, the chart also allows egress to
-`nodeProviderID.apiServerPorts` (default `[6443]`). The per-distro image stages and `/oem/beskar7/provider-id`
+`nodeProviderID.apiServerPorts` (default `[6443]`; 443 and 6443 are allowed in any case). The per-distro image stages and `/oem/beskar7/provider-id`
 remain the default and are unchanged.
 
 ### 5. Behaviour changes

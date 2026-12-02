@@ -16,6 +16,30 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
   without an error.
 
+### Changed
+
+- **The kustomize and clusterctl manifests no longer ship NetworkPolicies (#363).** `config/default` always
+  included `config/security`, but a label it added to every `podSelector` was not on the manager pod, so none of
+  its three policies ever applied. The manager policy is now the opt-in component `config/network-policy`, like
+  `config/host-pools`, and selects the pod by `app.kubernetes.io/name: beskar7` and
+  `control-plane: controller-manager`. `capb7-allow-monitoring` and `capb7-security-monitoring` are gone. Existing
+  installs see no change in traffic. With `--enable-node-provider-id`, add egress to your API server port with a
+  patch.
+- **The chart's NetworkPolicy (`networkPolicy.enabled`) allows metrics on `:8443` from any source** instead of only
+  from namespaces labelled `name: monitoring`. With the default `--secure-metrics`, a scrape still needs the
+  metrics-reader ClusterRole. The policy now selects the pod by the release's selector labels, so it no longer
+  matches managers of other releases in the namespace, and the `<release>-allow-monitoring` policy is gone.
+- **Both NetworkPolicies allow egress to TCP 6443 as well as 443.** Some CNIs (Cilium, Calico) check egress after
+  the `kubernetes` Service is rewritten to the API server endpoint, which usually listens on 6443, so with 443 alone
+  the manager could lose the API server once the policy was on.
+
+### Fixed
+
+- **`examples/security/production.yaml` now replaces the manager's NetworkPolicy instead of adding a second one.**
+  Policies add up, so the old example could not narrow egress to the BMC subnet. It also matched the API server with
+  a `namespaceSelector`, which never matches it. The example now carries the full policy (ingress and egress) for an
+  install with `networkPolicy.enabled: false`; the docs explain why.
+
 ## [v0.14.0] - 2026-12-08
 
 Adds `PhysicalHostPool`, which shares `PhysicalHost`s across namespaces (off by default, `--enable-host-pools`),
