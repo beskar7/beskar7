@@ -22,7 +22,7 @@ import (
 
 // InspectionSpec configures onboarding: inspecting an Available, unclaimed host
 // before any claim, so its report is there when a machine with
-// hardwareRequirements.matchAt Claim looks for a host.
+// hardwareRequirements `matchAt: Claim` looks for a host.
 type InspectionSpec struct {
 	// ImageURL is the base URL of the inspector image an onboarding run boots,
 	// in the same form as Beskar7Machine spec.inspectionImageURL: the host boots
@@ -90,43 +90,4 @@ const (
 	// OnboardingFailedReason marks a host the controller could not take through
 	// an onboarding run, for example because the BMC refused to power it on.
 	OnboardingFailedReason string = "OnboardingFailed"
-	// ReportClearedReason marks a host whose report was dropped after it was
-	// inventoried, for example by a cleaning run.
-	ReportClearedReason string = "ReportCleared"
 )
-
-// InspectionImageURL returns spec.inspection.imageURL, or "" when onboarding is not configured.
-func (h *PhysicalHost) InspectionImageURL() string {
-	if h.Spec.Inspection == nil {
-		return ""
-	}
-	return h.Spec.Inspection.ImageURL
-}
-
-// InspectionRequest returns spec.inspection.request.
-func (h *PhysicalHost) InspectionRequest() string {
-	if h.Spec.Inspection == nil {
-		return ""
-	}
-	return h.Spec.Inspection.Request
-}
-
-// ObservedInspectionRequest returns status.inspection.observedRequest.
-func (h *PhysicalHost) ObservedInspectionRequest() string {
-	if h.Status.Inspection == nil {
-		return ""
-	}
-	return h.Status.Inspection.ObservedRequest
-}
-
-// SetObservedInspectionRequest records request in status.inspection.observedRequest.
-func (h *PhysicalHost) SetObservedInspectionRequest(request string) {
-	h.ensureInspectionStatus().ObservedRequest = request
-}
-
-func (h *PhysicalHost) ensureInspectionStatus() *InspectionStatus {
-	if h.Status.Inspection == nil {
-		h.Status.Inspection = &InspectionStatus{}
-	}
-	return h.Status.Inspection
-}
