@@ -31,6 +31,10 @@ spec:
       jsonPath: .status.ready
       name: Ready
       type: boolean
+    - description: When the stored inspection report was produced
+      jsonPath: .status.inspectionReport.timestamp
+      name: Inspected
+      type: date
     - description: Creation timestamp
       jsonPath: .metadata.creationTimestamp
       name: Age
@@ -81,6 +85,17 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
+              inspection:
+                properties:
+                  imageURL:
+                    pattern: ^https?://[^\s]+$
+                    type: string
+                  request:
+                    maxLength: 253
+                    type: string
+                required:
+                - imageURL
+                type: object
               networkDataSecretRef:
                 maxLength: 253
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -223,11 +238,31 @@ spec:
                         type: string
                     type: object
                 type: object
+              inspection:
+                properties:
+                  completedAt:
+                    format: date-time
+                    type: string
+                  message:
+                    type: string
+                  observedRequest:
+                    maxLength: 253
+                    type: string
+                  phase:
+                    type: string
+                  startedAt:
+                    format: date-time
+                    type: string
+                type: object
               inspectionPhase:
                 type: string
               inspectionReport:
                 properties:
+                  bootMACAddress:
+                    type: string
                   bootModeDetected:
+                    type: string
+                  contractVersion:
                     type: string
                   cpus:
                     items:
@@ -301,6 +336,10 @@ spec:
                       type: object
                     type: array
                   serialNumber:
+                    type: string
+                  systemUUID:
+                    type: string
+                  targetDisk:
                     type: string
                   timestamp:
                     format: date-time

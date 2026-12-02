@@ -6,6 +6,16 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- `PhysicalHost` onboarding API: `spec.inspection` (`imageURL`, `request`), `status.inspection`, the `Onboarding`
+  state and the `HardwareInventoried` condition. The controller does not start onboarding runs yet.
+- `status.inspectionReport` records the contract `v4.5` fields `contractVersion`, `systemUUID`, `bootMACAddress`
+  and `targetDisk`.
+- `kubectl get physicalhost` shows an `Inspected` column with the time of the stored report.
+- Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
+  without an error.
+
 ## [v0.14.0] - 2026-11-28
 
 Adds `PhysicalHostPool`, which shares `PhysicalHost`s across namespaces (off by default, `--enable-host-pools`),
