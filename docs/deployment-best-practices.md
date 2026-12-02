@@ -317,57 +317,11 @@ metadata:
 
 ### 2. Network Policies
 
-**Restrict controller manager traffic:**
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: capb7-controller-manager
-  namespace: capb7-system
-spec:
-  podSelector:
-    matchLabels:
-      control-plane: controller-manager
-  policyTypes:
-  - Ingress
-  - Egress
-  ingress:
-  # Webhook traffic from API server
-  - from:
-    - namespaceSelector: {}
-    ports:
-    - protocol: TCP
-      port: 9443
-  # Metrics scraping (HTTPS, kube-apiserver-authenticated; see docs/metrics.md)
-  - from:
-    - namespaceSelector:
-        matchLabels:
-          name: monitoring
-    ports:
-    - protocol: TCP
-      port: 8443
-  egress:
-  # DNS resolution
-  - to: []
-    ports:
-    - protocol: UDP
-      port: 53
-  # Kubernetes API
-  - to: []
-    ports:
-    - protocol: TCP
-      port: 443
-    - protocol: TCP
-      port: 6443
-  # BMC network access
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          name: bmc-network
-    ports:
-    - protocol: TCP
-      port: 443
-```
+**Restrict controller manager traffic:** turn on the built-in policy (`networkPolicy.enabled: true`, or the
+`config/network-policy` component for kustomize). To narrow its egress to your BMC subnet, replace it with a full
+policy of your own, as in `examples/security/production.yaml`; see
+[Security Configuration → NetworkPolicy](security/configuration.md#networkpolicy) for why a second policy cannot
+narrow the first.
 
 ### 3. Certificate Management
 

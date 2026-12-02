@@ -171,15 +171,19 @@ securityContext:
 
 ### 7. NetworkPolicy
 
-The chart ships a NetworkPolicy that allows ingress on:
+The chart ships a NetworkPolicy, off by default (`networkPolicy.enabled`). A kustomize or clusterctl install gets the same policy from the opt-in component `config/network-policy`. It selects the manager pod by its Deployment selector labels and allows ingress from any source on:
 
-- `:8443` — metrics (HTTPS, authenticated; see #9).
+- `:8443`: metrics (HTTPS, authenticated; see #9). The policy does not limit who can scrape: the `capb7-metrics-reader` ClusterRole does.
 - `:9443` — webhook server (when `webhook.enabled=true`).
 - `:8082` — callback endpoint for the inspection POST and bootstrap GET. Bare-metal IPs cannot be allow-listed at the policy level — the bearer token is the access control.
 
-With `nodeProviderID.enabled` it also allows egress to the workload API server ports in `nodeProviderID.apiServerPorts` (see [control 12](#12-setting-nodespecproviderid-on-workload-clusters---enable-node-provider-id-297)).
+Egress to the API server is allowed on 443 and 6443. Some CNIs (Cilium, Calico) check egress after the `kubernetes` Service address is rewritten to the API server endpoint, which usually listens on 6443, so a rule for 443 alone can cut the manager off.
 
-Source: `charts/beskar7/templates/networkpolicy.yaml`.
+With `nodeProviderID.enabled` the chart also allows egress to the workload API server ports in `nodeProviderID.apiServerPorts` (see [control 12](#12-setting-nodespecproviderid-on-workload-clusters---enable-node-provider-id-297)).
+
+The kustomize component has no such switch: with `--enable-node-provider-id`, add an egress rule for your API server port with a patch (example in `config/network-policy/kustomization.yaml`).
+
+Source: `charts/beskar7/templates/networkpolicy.yaml`, `config/network-policy/manager_network_policy.yaml`.
 
 ### 8. Container image
 
@@ -249,7 +253,7 @@ What bounds it, enforced in code:
 - The manager only reads the Node named after the `Machine`, and only sets an empty `spec.providerID`, with an optimistic lock. A non-empty value is never changed.
 - Values from the workload cluster (the Node's providerID, error texts) are cut to 256 bytes and quoted before they reach a condition, a log line or an error.
 
-**NetworkPolicy.** The chart's NetworkPolicy allows egress to TCP 443 but not to 6443, the usual API server port. With `networkPolicy.enabled` and `nodeProviderID.enabled` both on, the chart adds egress to the ports in `nodeProviderID.apiServerPorts` (default `[6443]`). Narrow that rule to your workload clusters' addresses if you can.
+**NetworkPolicy.** The chart's NetworkPolicy and the `config/network-policy` component allow egress to TCP 443 and 6443 anywhere, for the management API server, so a workload API server on one of those ports is reachable too. With `networkPolicy.enabled` and `nodeProviderID.enabled` both on, the chart adds egress to the ports in `nodeProviderID.apiServerPorts` (default `[6443]`); list any other port there. Narrow these rules to your API servers' addresses if you can.
 
 Source: `setupNodeProviderIDClusterCache` in `cmd/manager/main.go`; `controllers/node_provider_id.go`; `controllers/node_provider_id_optin.go`. Tests: `TestSetupManager` in `cmd/manager`; `controllers/node_provider_id_*_test.go`.
 
