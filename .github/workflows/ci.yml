@@ -543,7 +543,7 @@ jobs:
   # This is what proves the clusterctl provider contract end to end — variable
   # substitution, target namespace, labels, cert-manager wiring, the provider
   # inventory — and that the kustomize-based install can actually provision
-  # (callback Service, cert SAN, NetworkPolicy), which the Helm job never
+  # (callback Service, cert SAN), which the Helm job never
   # exercises.
   e2e-clusterctl:
     name: E2E clusterctl install
