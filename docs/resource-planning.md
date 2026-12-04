@@ -180,7 +180,8 @@ args:
 - --inspection-port=8082
 - --bootstrap-url-base=https://capb7-controller-manager.capb7-system.svc:8082
 # Optional: scope informers to specific namespaces (SEC-2 / watched-namespaces mode).
-# Empty (default) watches all namespaces. See docs/security/rbac-hardening.md.
+# Empty (default) watches all namespaces. --namespace=<ns> is the single-namespace form
+# (mutually exclusive with --watch-namespaces). See docs/security/rbac-hardening.md.
 - --watch-namespaces=
 # Optional: how long a host may stay Inspecting before InspectionTimedOut.
 # Default 10m; raise for hardware with slow BIOS POST / slow first-boot inspection.

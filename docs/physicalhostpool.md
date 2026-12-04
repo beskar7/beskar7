@@ -26,7 +26,7 @@ components:
 ```
 
 Pools work in the cluster-wide install and in the namespace-scoped install
-(`--watch-namespaces`). Without the flag the manager does not watch pools or
+(`--watch-namespaces`, or `--namespace` for one namespace). Without the flag the manager does not watch pools or
 namespaces, a machine with `poolRef` waits with `PoolNotAvailable`, and a claim
 in another namespace is never valid. A callback-only instance
 (`--controllers=none`) rejects the flag: its Role cannot read pools or

@@ -99,7 +99,7 @@ When `watchNamespaces` is set, the chart and kustomize variants both generate tw
 1. **Leader-election `Role` + `RoleBinding`** in the operator's own namespace (`capb7-system` by default) covering `coordination.k8s.io/leases` (the leader-election lease) and operator-side `events` creation. The lease lives where the operator runs, regardless of which namespaces it watches.
 2. **Watch `Role` + `RoleBinding`** in each listed namespace covering everything the controller needs to reconcile a Beskar7 CR there: `Secrets`, `ConfigMaps`, `Events`, the Beskar7 CRDs, the CAPI `Machine` / `Cluster` reads.
 
-The manager's `--watch-namespaces` flag must list the same namespaces — otherwise the controller-runtime cache will try to watch namespaces it has no RBAC for and the manager will fail at startup.
+The manager's `--watch-namespaces` flag must list the same namespaces — otherwise the controller-runtime cache will try to watch namespaces it has no RBAC for and the manager will fail at startup. For a single namespace, `--namespace=<ns>` (the flag the Cluster API provider contract requires) is equivalent to `--watch-namespaces=<ns>`; the two flags are mutually exclusive.
 
 ### Activate via Helm
 

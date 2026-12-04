@@ -27,6 +27,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -64,6 +65,26 @@ func parseWatchNamespaces(raw string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// resolveWatchNamespaces turns --namespace and --watch-namespaces into the one
+// list the manager scopes itself to. --namespace is the single-namespace flag
+// the clusterctl provider contract requires; it is an alias for
+// --watch-namespaces=<ns>, so setting both is an error rather than a silent
+// precedence. Both empty returns nil: watch all namespaces.
+func resolveWatchNamespaces(namespace, watchNamespaces string) ([]string, error) {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return parseWatchNamespaces(watchNamespaces), nil
+	}
+	if parsed := parseWatchNamespaces(watchNamespaces); len(parsed) > 0 {
+		return nil, errors.New("--namespace and --watch-namespaces are mutually exclusive: " +
+			"use --namespace for one namespace or --watch-namespaces for a list, not both")
+	}
+	if errs := validation.IsDNS1123Label(namespace); len(errs) > 0 {
+		return nil, fmt.Errorf("invalid --namespace %q: %s", namespace, strings.Join(errs, "; "))
+	}
+	return []string{namespace}, nil
 }
 
 // parseBMCProxy parses a --bmc-proxy flag value: the one proxy every BMC
@@ -189,8 +210,8 @@ type managerConfig struct {
 
 // hostPools reports whether PhysicalHostPool claims are on: --enable-host-pools
 // in a manager that runs the controllers (validate rejects it in callback-only
-// mode). Pools and namespaces are cluster-scoped, so even a --watch-namespaces
-// cache reads them cluster-wide.
+// mode). Pools and namespaces are cluster-scoped, so even a cache scoped by
+// --namespace or --watch-namespaces reads them cluster-wide.
 func (c managerConfig) hostPools() bool {
 	return c.enableHostPools && c.controllers == controllersAll
 }
