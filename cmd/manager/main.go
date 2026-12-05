@@ -83,6 +83,7 @@ func main() {
 	var bootstrapURLBase string
 	var inspectionPort int
 	var inspectionCertDir string
+	var namespaceRaw string
 	var watchNamespacesRaw string
 	var inspectionTimeout time.Duration
 	var deploymentTimeout time.Duration
@@ -125,6 +126,10 @@ func main() {
 		"Directory containing tls.crt and tls.key for the inspection HTTPS endpoint. "+
 			"Defaults to the webhook cert dir; both endpoints are served from the same Pod and "+
 			"can share a cert covering the controller-manager Service DNS name.")
+	flag.StringVar(&namespaceRaw, "namespace", "",
+		"Single namespace the controller should watch; the flag the Cluster API provider "+
+			"contract requires. Empty (default) means watch all namespaces. Equivalent to "+
+			"--watch-namespaces=<namespace>, and mutually exclusive with --watch-namespaces.")
 	flag.StringVar(&watchNamespacesRaw, "watch-namespaces", "",
 		"Comma-separated list of namespaces the controller should watch. Empty "+
 			"(default) means watch all namespaces (the historical behavior). When set, "+
@@ -214,6 +219,12 @@ func main() {
 	controllersMode, err := parseControllersMode(controllersRaw)
 	if err != nil {
 		setupLog.Error(err, "invalid --controllers")
+		os.Exit(1)
+	}
+
+	watchNamespaces, err := resolveWatchNamespaces(namespaceRaw, watchNamespacesRaw)
+	if err != nil {
+		setupLog.Error(err, "invalid namespace flags")
 		os.Exit(1)
 	}
 
@@ -322,11 +333,11 @@ func main() {
 		RetryPeriod:            &leaderElectionRetryPeriod,
 	}
 
-	// Scope informers to the listed namespaces when --watch-namespaces is set.
+	// Scope informers to the listed namespaces when --namespace or --watch-namespaces is set.
 	// Empty list = all namespaces (default cache.Options behavior); we deliberately
 	// avoid setting DefaultNamespaces in that case so we don't accidentally lock
 	// the cache to an empty map (which would cache nothing).
-	if watchNamespaces := parseWatchNamespaces(watchNamespacesRaw); len(watchNamespaces) > 0 {
+	if len(watchNamespaces) > 0 {
 		defaultNamespaces := make(map[string]cache.Config, len(watchNamespaces))
 		for _, ns := range watchNamespaces {
 			defaultNamespaces[ns] = cache.Config{}
@@ -424,7 +435,7 @@ func setupNodeProviderIDClusterCache(mgr ctrl.Manager, cfg managerConfig) (clust
 	}
 	setupLog.Info("Setting Node.spec.providerID is on for Beskar7Clusters that opt in")
 
-	// The cached client already holds Secrets in this mode and honors --watch-namespaces.
+	// The cached client already holds Secrets in this mode and honors --namespace and --watch-namespaces.
 	// The filter keeps every Cluster that did not opt in out of the cache: no kubeconfig read, no health checks.
 	// It reads the Beskar7Cluster from the cache the mirror reads, so it never sees an older spec than the mirror did.
 	clusterCache, err := clustercache.SetupWithManager(context.Background(), mgr, clustercache.Options{

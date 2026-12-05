@@ -245,6 +245,9 @@ What the instance needs:
   kubectl apply -n b7e2e -k config/rbac/callback-only/watched-namespace
   ```
 
+  `--namespace=<ns>` is the single-namespace form of `--watch-namespaces` (the flag the Cluster API provider
+  contract requires) and is mutually exclusive with it.
+
   `--watch-namespaces` is required with this RBAC: without it the instance's
   cache lists cluster-wide, which the Role does not allow, and it never becomes
   ready. Bind it only where hosts live. Even so, the identity can read a

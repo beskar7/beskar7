@@ -314,3 +314,43 @@ func TestManagerConfigClientOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveWatchNamespaces(t *testing.T) {
+	cases := []struct {
+		name            string
+		namespace       string
+		watchNamespaces string
+		want            []string
+		wantErr         string
+	}{
+		{name: "both empty watches all"},
+		{name: "whitespace only watches all", namespace: "  ", watchNamespaces: " "},
+		{name: "only namespace", namespace: "tenant-a", want: []string{"tenant-a"}},
+		{name: "namespace is trimmed", namespace: " tenant-a ", want: []string{"tenant-a"}},
+		{name: "only watch-namespaces", watchNamespaces: "b,a", want: []string{"a", "b"}},
+		{name: "namespace equals single watch-namespaces", namespace: "a", want: []string{"a"}},
+		{name: "both set", namespace: "a", watchNamespaces: "b", wantErr: "mutually exclusive"},
+		{name: "both set to the same value", namespace: "a", watchNamespaces: "a", wantErr: "mutually exclusive"},
+		{name: "namespace with whitespace-only watch-namespaces", namespace: "a", watchNamespaces: " , ", want: []string{"a"}},
+		{name: "uppercase namespace", namespace: "Tenant", wantErr: "invalid --namespace"},
+		{name: "namespace list is not a label", namespace: "a,b", wantErr: "invalid --namespace"},
+		{name: "namespace with underscore", namespace: "a_b", wantErr: "invalid --namespace"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveWatchNamespaces(tc.namespace, tc.watchNamespaces)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

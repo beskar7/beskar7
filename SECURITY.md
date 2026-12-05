@@ -165,7 +165,8 @@ Context that may help when assessing a finding:
   a host, and pins the result; see
   [docs/security/README.md](docs/security/README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl-d-038).
 - **RBAC** can be narrowed from cluster-wide to per-namespace with
-  `--watch-namespaces`; see [docs/security/rbac-hardening.md](docs/security/rbac-hardening.md).
+  `--watch-namespaces` (or `--namespace` for one namespace, mutually exclusive with it);
+  see [docs/security/rbac-hardening.md](docs/security/rbac-hardening.md).
 
 ### Known limitations (by design, not vulnerabilities)
 

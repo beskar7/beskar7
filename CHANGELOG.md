@@ -6,6 +6,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **`--namespace` manager flag, the single-namespace flag the Cluster API provider contract requires.**
+  `--namespace=<ns>` scopes the manager exactly as `--watch-namespaces=<ns>` does; empty (the default) watches all
+  namespaces. Setting both flags is a startup error. `--watch-namespaces` is unchanged.
+
 ## [v0.14.0] - 2026-11-28
 
 Adds `PhysicalHostPool`, which shares `PhysicalHost`s across namespaces (off by default, `--enable-host-pools`),
