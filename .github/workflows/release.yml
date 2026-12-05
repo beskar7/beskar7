@@ -361,7 +361,7 @@ jobs:
     - name: Verify manifest generation
       run: |
         VERSION=${{ github.ref_name }}
-        for f in "beskar7-manifests-$VERSION.yaml" infrastructure-components.yaml metadata.yaml; do
+        for f in "beskar7-manifests-$VERSION.yaml" infrastructure-components.yaml metadata.yaml cluster-template.yaml cluster-template-k3s.yaml; do
           if [ ! -f "$f" ]; then
             echo "❌ Release asset missing: $f"
             exit 1
@@ -386,7 +386,7 @@ jobs:
         
     - name: Generate checksums
       run: |
-        sha256sum beskar7-manifests-${{ github.ref_name }}.yaml infrastructure-components.yaml metadata.yaml > checksums.txt
+        sha256sum beskar7-manifests-${{ github.ref_name }}.yaml infrastructure-components.yaml metadata.yaml cluster-template.yaml cluster-template-k3s.yaml > checksums.txt
         
     - name: Upload release artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -396,6 +396,8 @@ jobs:
           beskar7-manifests-${{ github.ref_name }}.yaml
           infrastructure-components.yaml
           metadata.yaml
+          cluster-template.yaml
+          cluster-template-k3s.yaml
           checksums.txt
 
   # Job 4: Create Helm Chart (TODO: Implement Helm chart)
@@ -568,6 +570,8 @@ jobs:
           release-artifacts/beskar7-manifests-${{ github.ref_name }}.yaml
           release-artifacts/infrastructure-components.yaml
           release-artifacts/metadata.yaml
+          release-artifacts/cluster-template.yaml
+          release-artifacts/cluster-template-k3s.yaml
           release-artifacts/checksums.txt
           sbom/sbom.spdx.json
           osv-scanner-report.txt

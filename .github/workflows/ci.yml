@@ -330,6 +330,8 @@ jobs:
           beskar7-manifests-v0.0.0-ci.yaml
           infrastructure-components.yaml
           metadata.yaml
+          cluster-template.yaml
+          cluster-template-k3s.yaml
 
   # Job 7: End-to-End Smoke Test
   #
@@ -651,6 +653,15 @@ jobs:
           - name: beskar7
             type: InfrastructureProvider
             url: ${{ github.server_url }}/${{ github.repository }}/releases/${OVERRIDE_VERSION}/infrastructure-components.yaml
+          # cluster-api-provider-kairos, which the cluster templates need.
+          # The v0.2.3 pin is manual: bump it with the CAPK version the
+          # templates and docs/cluster-templates.md are written against.
+          - name: kairos-io
+            type: BootstrapProvider
+            url: https://github.com/kairos-io/cluster-api-provider-kairos/releases/v0.2.3/bootstrap-components.yaml
+          - name: kairos-io
+            type: ControlPlaneProvider
+            url: https://github.com/kairos-io/cluster-api-provider-kairos/releases/v0.2.3/control-plane-components.yaml
         images:
           infrastructure-beskar7:
             repository: ${{ env.REGISTRY }}/${{ github.repository_owner }}
@@ -675,6 +686,44 @@ jobs:
         if kubectl -n capb7-system get deploy capb7-controller-manager -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -q '\${'; then
           echo "unresolved clusterctl variable in the rendered Deployment"; exit 1
         fi
+
+    - name: Render and apply the cluster templates
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        clusterctl init --bootstrap kairos-io --control-plane kairos-io --config /tmp/clusterctl.yaml
+        for ns in capi-kairos-bootstrap-system capi-kairos-control-plane-system; do
+          kubectl wait --for=condition=Available --timeout=300s deployment --all -n "$ns"
+        done
+        kubectl get validatingwebhookconfigurations -o name | grep -i kairos
+
+        # The values docs/cluster-templates.md documents; nothing here boots,
+        # no PhysicalHost in these namespaces matches the machine templates.
+        export CONTROL_PLANE_ENDPOINT_HOST=192.0.2.50
+        export CONTROL_PLANE_VIP_INTERFACE=eth0
+        export INSPECTION_IMAGE_URL=http://192.0.2.1:8090
+        export TARGET_IMAGE_URL=http://192.0.2.1:8090/kairos.raw
+        export TARGET_IMAGE_DIGEST=sha256:0000000000000000000000000000000000000000000000000000000000000000
+        export KAIROS_SSH_PUBLIC_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample ci"
+
+        # name | flavor flag | Kubernetes version | control-plane replicas
+        # (3 exercises the kube-vip block, 1 the single-node path)
+        for spec in "ci-k0s||v1.34.8+k0s.0|3" "ci-k3s|--flavor k3s|v1.34.3+k3s3|1"; do
+          IFS='|' read -r name flavor version replicas <<< "$spec"
+          kubectl create namespace "$name"
+          # shellcheck disable=SC2086
+          clusterctl generate cluster "$name" --infrastructure "beskar7:${OVERRIDE_VERSION}" $flavor \
+            --target-namespace "$name" --kubernetes-version "$version" \
+            --control-plane-machine-count "$replicas" --worker-machine-count 1 \
+            --config /tmp/clusterctl.yaml > "/tmp/$name.yaml"
+          if grep -q '\${' "/tmp/$name.yaml"; then
+            echo "unresolved clusterctl variable in the $name template:"; grep '\${' "/tmp/$name.yaml"; exit 1
+          fi
+          kubectl apply -f "/tmp/$name.yaml"
+          kubectl -n "$name" get kairoscontrolplane "$name-control-plane"
+          kubectl -n "$name" get beskar7cluster "$name"
+          kubectl -n "$name" get machinedeployment "$name-md-0"
+        done
 
     - name: Run make smoke
       run: make smoke
