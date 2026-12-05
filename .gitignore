@@ -50,3 +50,4 @@ fix-go-env.sh
 beskar7-manifests-*.yaml
 infrastructure-components.yaml
 field-testing/
+/cluster-template*.yaml
