@@ -11,6 +11,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **`--namespace` manager flag, the single-namespace flag the Cluster API provider contract requires.**
   `--namespace=<ns>` scopes the manager exactly as `--watch-namespaces=<ns>` does; empty (the default) watches all
   namespaces. Setting both flags is a startup error. `--watch-namespaces` is unchanged.
+- **Ship `clusterctl` workload cluster templates (#355).** Releases attach `cluster-template.yaml` (Kairos on k0s) and
+  `cluster-template-k3s.yaml` (flavor `k3s`) next to `infrastructure-components.yaml`, so
+  `clusterctl generate cluster --infrastructure beskar7` renders a cluster with a Kairos control plane and a worker
+  pool. They need cluster-api-provider-kairos installed; see [Cluster templates](docs/cluster-templates.md). CI renders
+  and applies both against a kind cluster, and a test keeps their variables in step with the documented table.
 
 ## [v0.14.0] - 2026-11-28
 

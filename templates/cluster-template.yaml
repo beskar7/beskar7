@@ -1,0 +1,145 @@
+# Beskar7 workload cluster on Kairos with k0s (default clusterctl template).
+# Bootstrap and control plane come from cluster-api-provider-kairos; see
+# docs/cluster-templates.md for the prerequisites and the variables.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+spec:
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KairosControlPlane
+    name: ${CLUSTER_NAME}-control-plane
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: Beskar7Cluster
+    name: ${CLUSTER_NAME}
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7Cluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+spec:
+  controlPlaneEndpoint:
+    host: ${CONTROL_PLANE_ENDPOINT_HOST}
+    port: ${CONTROL_PLANE_ENDPOINT_PORT:=6443}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KairosControlPlane
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  distribution: k0s
+  version: ${KUBERNETES_VERSION}
+  # kube-vip announces the endpoint on 3 or 5 replicas; ignored on 1.
+  ha:
+    vip:
+      address: ${CONTROL_PLANE_ENDPOINT_HOST}
+      interface: ${CONTROL_PLANE_VIP_INTERFACE}
+      mode: ARP
+  machineTemplate:
+    infrastructureRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+      kind: Beskar7MachineTemplate
+      name: ${CLUSTER_NAME}-control-plane
+  kairosConfigTemplate:
+    name: ${CLUSTER_NAME}-control-plane
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      inspectionImageURL: ${INSPECTION_IMAGE_URL}
+      targetImageURL: ${TARGET_IMAGE_URL}
+      targetImageDigest: ${TARGET_IMAGE_DIGEST}
+      # Without a selector the control plane and the workers race for the same hosts.
+      hostSelector:
+        matchLabels:
+          node-role: control-plane
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KairosConfigTemplate
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      role: control-plane
+      distribution: k0s
+      kubernetesVersion: ${KUBERNETES_VERSION}
+      userName: kairos
+      sshPublicKey: "${KAIROS_SSH_PUBLIC_KEY}"
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  clusterName: ${CLUSTER_NAME}
+  replicas: ${WORKER_MACHINE_COUNT}
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: ${CLUSTER_NAME}
+      cluster.x-k8s.io/deployment-name: ${CLUSTER_NAME}-md-0
+  template:
+    metadata:
+      labels:
+        cluster.x-k8s.io/cluster-name: ${CLUSTER_NAME}
+        cluster.x-k8s.io/deployment-name: ${CLUSTER_NAME}-md-0
+    spec:
+      clusterName: ${CLUSTER_NAME}
+      version: ${KUBERNETES_VERSION}
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KairosConfigTemplate
+          name: ${CLUSTER_NAME}-md-0
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: Beskar7MachineTemplate
+        name: ${CLUSTER_NAME}-md-0
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      inspectionImageURL: ${INSPECTION_IMAGE_URL}
+      targetImageURL: ${TARGET_IMAGE_URL}
+      targetImageDigest: ${TARGET_IMAGE_DIGEST}
+      hostSelector:
+        matchLabels:
+          node-role: worker
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KairosConfigTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      role: worker
+      distribution: k0s
+      kubernetesVersion: ${KUBERNETES_VERSION}
+      serverAddress: https://${CONTROL_PLANE_ENDPOINT_HOST}:${CONTROL_PLANE_ENDPOINT_PORT:=6443}
+      # Created by hand once the control plane is up; docs/cluster-templates.md.
+      # A missing Secret holds the worker's bootstrap until it appears.
+      workerTokenSecretRef:
+        name: ${CLUSTER_NAME}-worker-token
+        key: token
+      userName: kairos
+      sshPublicKey: "${KAIROS_SSH_PUBLIC_KEY}"
