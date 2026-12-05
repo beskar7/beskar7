@@ -8,9 +8,10 @@ Each release ships two workload cluster templates next to `infrastructure-compon
 | `cluster-template.yaml` | (default) | k0s |
 | `cluster-template-k3s.yaml` | `k3s` | k3s |
 
-The two files differ only in `distribution`, the worker token field and the Kubernetes version form. Both render a
-`Cluster`, a `Beskar7Cluster`, a `KairosControlPlane` with its `Beskar7MachineTemplate` and `KairosConfigTemplate`, and
-a worker `MachineDeployment` with its own `Beskar7MachineTemplate` and `KairosConfigTemplate`.
+The two files differ only in `distribution` and the worker token field (`workerTokenSecretRef` for k0s,
+`k3sTokenSecretRef` for k3s). Both render a `Cluster`, a `Beskar7Cluster`, a `KairosControlPlane` with its
+`Beskar7MachineTemplate` and `KairosConfigTemplate`, and a worker `MachineDeployment` with its own
+`Beskar7MachineTemplate` and `KairosConfigTemplate`.
 
 The templates use Kairos because the inspector writes the Cluster API bootstrap data verbatim into the target image's
 `COS_OEM` partition ([inspector contract](inspector-contract.md) section 9.1), so the target OS must be Kairos and the
