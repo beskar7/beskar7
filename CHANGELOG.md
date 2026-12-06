@@ -23,8 +23,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   its three policies ever applied. The manager policy is now the opt-in component `config/network-policy`, like
   `config/host-pools`, and selects the pod by `app.kubernetes.io/name: beskar7` and
   `control-plane: controller-manager`. `capb7-allow-monitoring` and `capb7-security-monitoring` are gone. Existing
-  installs see no change in traffic. With `--enable-node-provider-id`, add egress to your API server port with a
-  patch.
+  installs see no change in traffic. A `kubectl apply` install keeps the three old policies (they match nothing);
+  delete them before you turn the component on, which reuses the name `capb7-manager-network-policy`:
+  `kubectl delete networkpolicy -n capb7-system capb7-manager-network-policy capb7-allow-monitoring
+  capb7-security-monitoring`. With `--enable-node-provider-id`, add egress to your API server port with a
+  patch. A clusterctl install applies the policy file by hand; it has no clusterctl labels, so `clusterctl upgrade`
+  keeps it.
 - **The chart's NetworkPolicy (`networkPolicy.enabled`) allows metrics on `:8443` from any source** instead of only
   from namespaces labelled `name: monitoring`. With the default `--secure-metrics`, a scrape still needs the
   metrics-reader ClusterRole. The policy now selects the pod by the release's selector labels, so it no longer
@@ -32,13 +36,16 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Both NetworkPolicies allow egress to TCP 6443 as well as 443.** Some CNIs (Cilium, Calico) check egress after
   the `kubernetes` Service is rewritten to the API server endpoint, which usually listens on 6443, so with 443 alone
   the manager could lose the API server once the policy was on.
+- **Both NetworkPolicies drop egress to the LDAP ports (389, 636, 3268, 3269).** Nothing in the manager talks to LDAP.
+- **`nodeProviderID.apiServerPorts` defaults to `[]`** instead of `[6443]`, which the chart now allows anyway.
 
 ### Fixed
 
 - **`examples/security/production.yaml` now replaces the manager's NetworkPolicy instead of adding a second one.**
   Policies add up, so the old example could not narrow egress to the BMC subnet. It also matched the API server with
   a `namespaceSelector`, which never matches it. The example now carries the full policy (ingress and egress) for an
-  install with `networkPolicy.enabled: false`; the docs explain why.
+  install with `networkPolicy.enabled: false`; the docs explain why. Its API server rule is an `ipBlock` for the
+  API server's endpoints, since Redfish also runs on 443.
 
 ## [v0.14.0] - 2026-12-08
 

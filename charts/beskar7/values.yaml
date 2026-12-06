@@ -178,8 +178,7 @@ nodeProviderID:
   enabled: false
   # TCP ports of the workload API servers. Added to the NetworkPolicy's egress
   # when networkPolicy.enabled is also on; 443 and 6443 are already allowed.
-  apiServerPorts:
-    - 6443
+  apiServerPorts: []
 
 # PhysicalHostPool claims: a Beskar7Machine claims a PhysicalHost in another
 # namespace through a cluster-scoped pool (spec.poolRef). Rendered as the

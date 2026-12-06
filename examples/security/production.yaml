@@ -124,9 +124,14 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # kube-apiserver: 6443 is the endpoint port some CNIs check after the
-    # Service is rewritten. Use an ipBlock here if its address is fixed.
-    - ports:
+    # kube-apiserver endpoints only. Some CNIs check egress after the kubernetes
+    # Service is rewritten to an endpoint, so list the endpoint addresses, not
+    # the Service IP. Replace the CIDR with one /32 per address from:
+    #   kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
         - protocol: TCP
           port: 443
         - protocol: TCP
