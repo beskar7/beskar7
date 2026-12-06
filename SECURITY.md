@@ -188,5 +188,13 @@ one beyond what is described:
   ([docs/physicalhost.md](docs/physicalhost.md#disk-cleaning-on-release)). That is
   **not a secure erase**: the data blocks, including the previous join secret,
   stay on the disk and are recoverable. Wipe hosts yourself where that matters.
+- **The `Generic` config drive has no file modes.** A machine with
+  `targetImageLayout: Generic` gets its join secret in `user-data` on a vfat
+  partition labelled `CIDATA` at the end of its disk (contract v5 §9.5). vfat has
+  no owner or mode, so the file cannot be `0600` as it is on `COS_OEM`: whoever can
+  mount the partition can read it, which on the installed OS is root, and anyone
+  with the disk. The drive stays after the first boot. It is 8 MiB, so a
+  `Metadata` wipe on release, which zeroes 8 MiB at each end of every partition,
+  zeroes it whole.
 - **`insecureSkipVerify`** on `redfishConnection` disables BMC TLS verification.
   It is opt-in, mutually exclusive with `caBundleSecretRef`, and intended for labs.

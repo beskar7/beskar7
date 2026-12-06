@@ -96,6 +96,7 @@ var _ = Describe("Boot GET handler, Generic layout (contract v5)", func() {
 		Expect(fields[caIdx+1:]).To(HaveExactElements(
 			"beskar7.layout="+bootLayoutGeneric,
 			"beskar7.hostname="+genericBootOwnerMachine,
+			kernelParamLoglevel,
 		))
 	})
 

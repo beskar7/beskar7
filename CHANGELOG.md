@@ -15,6 +15,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   RHEL-like images. A `Generic` machine claims no host until the controller may set its Node's providerID
   (`--enable-node-provider-id` and `spec.setNodeProviderID`), and waits with `InfrastructureReady=False`,
   `NodeProviderIDRequired`. See [`examples/generic-cloud-image.yaml`](examples/generic-cloud-image.yaml).
+- **`/bootstrap` is gated on the inspector's contract for `Generic` machines (#330).** The controller records the
+  report's `contractVersion` on `PhysicalHost.status.inspectionReport.contractVersion`, serves `/bootstrap` for a
+  `Generic` machine only once this run's report declared `v5` or later, and fails the machine with
+  `InspectorContractUnsupported` when it declared less. An older inspector therefore never writes the disk of a
+  `Generic` machine. `Kairos` machines are not gated and keep working with a `v4.x` inspector.
 
 ### Changed
 

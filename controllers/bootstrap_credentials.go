@@ -635,7 +635,7 @@ func (h *BootstrapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// namespace A can never serve namespace B's bootstrap data, and a
 	// ConsumerRef re-pointed after the verifier ran cannot reach another
 	// machine's data.
-	_, consumerKey, err := boundCallbackHost(h.claims(), r)
+	ph, consumerKey, err := boundCallbackHost(h.claims(), r)
 	if err != nil {
 		log.V(1).Info("bootstrap GET: refused", "err", err.Error())
 		http.Error(w, "not found", http.StatusNotFound)
@@ -644,6 +644,14 @@ func (h *BootstrapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b7m := &infrav1.Beskar7Machine{}
 	if err := h.Client.Get(ctx, consumerKey, b7m); err != nil {
 		log.V(1).Info("bootstrap GET: Beskar7Machine lookup failed", "err", err.Error())
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	// A Generic machine is served only to an inspector whose report declared v5 or later, so an older one,
+	// which would write the disk and then fail on the missing COS_OEM, never gets that far (contract v5 §4.3).
+	if b7m.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric && !genericBootstrapAllowed(ph) {
+		log.V(1).Info("bootstrap GET: Generic machine and no v5 inspection report for this run yet")
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
