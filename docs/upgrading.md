@@ -112,6 +112,24 @@ Within a frozen `v4.x` line the changes are additive, so a controller tolerates 
 inspector one minor version behind — it simply does not get the newer capability
 (see `docs/inspector-contract.md` §14). Do not rely on that across a major bump.
 
+## Unreleased: the NetworkPolicy is opt-in
+
+The kustomize and release manifests no longer ship NetworkPolicies. The old ones never matched the manager pod, so
+traffic doesn't change. `kubectl apply` doesn't delete them, so a `kubectl apply -k` or `kubectl apply -f` install
+keeps three policies that match nothing. clusterctl removes them on upgrade, and Helm never had them.
+
+To turn the new policy on (component `config/network-policy`, see
+[NetworkPolicy](security/configuration.md#networkpolicy)), delete the old ones first. The new policy reuses the name
+`capb7-manager-network-policy`:
+
+```bash
+kubectl delete networkpolicy -n capb7-system \
+  capb7-manager-network-policy capb7-allow-monitoring capb7-security-monitoring
+```
+
+If you applied the policy by hand on a clusterctl install, check the release notes for port changes on every
+upgrade and re-apply it from the new tag: clusterctl does not update it.
+
 ## `v0.13.0` → `v0.14.0`: host pools
 
 Apply the CRDs before the controller, as in [Before you start](#before-you-start): the release adds the
@@ -318,7 +336,7 @@ The manager connects to no workload cluster unless you start it with `--enable-n
 [security control 12](security/README.md#12-setting-nodespecproviderid-on-workload-clusters---enable-node-provider-id-297)
 before you turn it on: whoever can create a `Cluster`, a `Beskar7Cluster` and its kubeconfig Secret then chooses a
 server the manager connects to. With `networkPolicy.enabled`, the chart also allows egress to
-`nodeProviderID.apiServerPorts` (default `[6443]`; 443 and 6443 are allowed in any case). The per-distro image stages and `/oem/beskar7/provider-id`
+`nodeProviderID.apiServerPorts` (default `[]`; 443 and 6443 are allowed in any case). The per-distro image stages and `/oem/beskar7/provider-id`
 remain the default and are unchanged.
 
 ### 5. Behaviour changes
