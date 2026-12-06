@@ -158,6 +158,8 @@ type Beskar7MachineReconciler struct {
 	HostPools bool
 	// APIReader reads a just-claimed host the cache may not have seen yet.
 	APIReader client.Reader
+	// NodeProviderIDEnabled is --enable-node-provider-id, which a Generic machine requires before it claims a host.
+	NodeProviderIDEnabled bool
 
 	// checksumHTTPClient is the client for the checksum fetch, built on first use
 	// from ChecksumRootCAs (checksumClient).
@@ -367,6 +369,14 @@ func (r *Beskar7MachineReconciler) reconcileNormal(ctx context.Context, logger l
 	// before it claims anything, so a URL that does not resolve never holds
 	// hardware (D-038).
 	if result, proceed, err := r.ensureTargetImageDigest(ctx, logger, b7machine); err != nil || !proceed {
+		if err != nil {
+			internalmetrics.RecordError("beskar7machine", b7machine.Namespace, internalmetrics.ErrorTypeTransient)
+		}
+		return result, err
+	}
+
+	// A Generic machine needs the controller to set its Node's providerID before it holds any hardware.
+	if result, proceed, err := r.ensureGenericLayoutPrerequisites(ctx, logger, b7machine, machine); err != nil || !proceed {
 		if err != nil {
 			internalmetrics.RecordError("beskar7machine", b7machine.Namespace, internalmetrics.ErrorTypeTransient)
 		}

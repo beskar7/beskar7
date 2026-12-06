@@ -20,9 +20,9 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +32,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
@@ -471,7 +472,7 @@ func (h *BootHandler) renderBootScript(
 	// value is simply omitted rather than rendered (omit-on-invalid; SEC-7).
 	bootif, _ := formatBootif(macParam)
 
-	script := buildBootIPXEScript(bootScriptParams{
+	params := bootScriptParams{
 		InspectionImageURL: b7m.Spec.InspectionImageURL,
 		APIBase:            h.Config.APIBase,
 		Namespace:          ph.Namespace,
@@ -485,7 +486,16 @@ func (h *BootHandler) renderBootScript(
 		Bootif:             bootif,
 		StaticIP:           staticIP,
 		Console:            console,
-	})
+	}
+	if b7m.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric {
+		hostname, err := h.genericHostname(ctx, b7m)
+		if err != nil {
+			return "", err
+		}
+		params.Layout = bootLayoutGeneric
+		params.Hostname = hostname
+	}
+	script := buildBootIPXEScript(params)
 
 	// Cap the rendered script length (SEC-10). The Linux kernel cmdline cap is
 	// ~2–4 KiB; a script that exceeds bootScriptMaxBytes would silently truncate
@@ -502,77 +512,39 @@ func (h *BootHandler) renderBootScript(
 	return script, nil
 }
 
-// buildBootIPXEScript is a pure function that renders the §4.1 iPXE boot
-// script. All inputs are caller-resolved; this function performs no I/O.
-// Package-level so tests can call it directly for golden-string assertions.
-//
-// The parameter order on the kernel cmdline follows contract v4.2 §4.1/§5
-// exactly: beskar7.api, beskar7.namespace, beskar7.host, beskar7.token,
-// beskar7.target, beskar7.target-digest, beskar7.provider-id, beskar7.ca[,
-// beskar7.disk][, beskar7.ip=<ip>][, BOOTIF=<bootif>].
-//
-// beskar7.provider-id is always rendered, immediately after
-// beskar7.target-digest and before beskar7.ca (contract v4.2, GA-CONTRACT-FREEZE
-// §3.4 / GA-P2-VALIDATION §1.2) — the controller always knows the host's
-// namespace/name, so unlike the bracketed optional params below it is never
-// omitted. It MUST be the same value providerID(ph.Namespace, ph.Name)
-// computes and handleReadyHost stamps onto Beskar7Machine.Spec.ProviderID; the
-// caller (renderBootScript) is responsible for that reuse, not this function.
-//
-// beskar7.disk is appended immediately after beskar7.ca when targetDisk is
-// non-empty, per contract §4.1 template:
-//
-//	... beskar7.ca={base64CA} [beskar7.disk={disk}] [beskar7.ip={ip}]
-//	initrd ...
-//
-// beskar7.ip is appended after the beskar7.disk slot (or after beskar7.ca when
-// targetDisk is empty) when staticIP is non-empty. It delivers the static IPv4
-// address to the inspector for DHCP-less / VLAN-pinned provisioning networks
-// (contract v3 §5, §8.2). When staticIP is empty the token is omitted entirely.
-//
-// BOOTIF is appended after beskar7.ip when present, after beskar7.disk
-// when staticIP is absent, after beskar7.ca when both are absent. An empty
-// bootif renders no BOOTIF param at all.
-//
-// loglevel=5 and one console= per Console entry come last, in the order given,
-// so the last entry is the kernel's /dev/console.
-//
-// Optional parameters (beskar7.timeout, beskar7.debug) are omitted in
-// contract v4.2 — no operator UI to supply them yet.
-func buildBootIPXEScript(p bootScriptParams) string {
-	diskParam := ""
-	if p.TargetDisk != "" {
-		diskParam = " beskar7.disk=" + p.TargetDisk
+// bootLayoutGeneric is the beskar7.layout value of a Generic machine (contract v5 §5).
+const bootLayoutGeneric = "generic"
+
+// maxBootHostnameLength is the longest Kubernetes object name, which beskar7.hostname carries.
+const maxBootHostnameLength = 253
+
+// bootHostnamePattern admits a Kubernetes object name (DNS subdomain), which has no cmdline separator.
+var bootHostnamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+
+// validateBootHostname guards beskar7.hostname against cmdline injection (SEC-7).
+func validateBootHostname(hostname string) error {
+	if len(hostname) > maxBootHostnameLength || !bootHostnamePattern.MatchString(hostname) {
+		return fmt.Errorf("hostname %q is not a valid Kubernetes object name", hostname)
 	}
-	staticIPParam := ""
-	if p.StaticIP != "" {
-		staticIPParam = " beskar7.ip=" + p.StaticIP
-	}
-	bootifParam := ""
-	if p.Bootif != "" {
-		bootifParam = " BOOTIF=" + p.Bootif
-	}
-	return fmt.Sprintf(
-		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.ca=%s%s%s%s%s\ninitrd %s/initrd.img\nboot\n",
-		p.InspectionImageURL,
-		p.APIBase,
-		p.Namespace,
-		p.HostName,
-		p.Token,
-		p.TargetImageURL,
-		p.TargetDigest,
-		p.ProviderID,
-		p.CABase64,
-		diskParam,
-		staticIPParam,
-		bootifParam,
-		kernelConsoleParams(p.Console),
-		p.InspectionImageURL,
-	)
+	return nil
 }
 
-// bootScriptParams are the inputs of buildBootIPXEScript, all caller-resolved
-// and validated.
+// genericHostname is the owner Machine's name, which the Node of a Generic machine must carry.
+func (h *BootHandler) genericHostname(ctx context.Context, b7m *infrav1.Beskar7Machine) (string, error) {
+	machine, err := util.GetOwnerMachine(ctx, h.Client, b7m.ObjectMeta)
+	if err != nil {
+		return "", fmt.Errorf("get owner Machine of Beskar7Machine %s/%s: %w", b7m.Namespace, b7m.Name, err)
+	}
+	if machine == nil {
+		return "", fmt.Errorf("generic Beskar7Machine %s/%s has no owner Machine", b7m.Namespace, b7m.Name)
+	}
+	if err := validateBootHostname(machine.Name); err != nil {
+		return "", err
+	}
+	return machine.Name, nil
+}
+
+// bootScriptParams are the caller-resolved inputs of buildBootIPXEScript; an empty optional field renders nothing.
 type bootScriptParams struct {
 	InspectionImageURL string
 	APIBase            string
@@ -583,10 +555,69 @@ type bootScriptParams struct {
 	TargetDigest       string
 	ProviderID         string
 	CABase64           string
-	TargetDisk         string
-	Bootif             string
-	StaticIP           string
-	Console            []string
+	// Layout is bootLayoutGeneric for a Generic machine and empty for Kairos.
+	Layout string
+	// Hostname is rendered only with Layout.
+	Hostname   string
+	TargetDisk string
+	Bootif     string
+	StaticIP   string
+	Console    []string
+}
+
+// buildBootIPXEScript is a pure function that renders the §4.1 iPXE boot
+// script. All inputs are caller-resolved; this function performs no I/O.
+// Package-level so tests can call it directly for golden-string assertions.
+//
+// The parameter order on the kernel cmdline follows contract v5 §4.1/§5
+// exactly: beskar7.api, beskar7.namespace, beskar7.host, beskar7.token,
+// beskar7.target, beskar7.target-digest, beskar7.provider-id, beskar7.ca[,
+// beskar7.layout=generic beskar7.hostname=<machine>][, beskar7.disk][,
+// beskar7.ip=<ip>][, BOOTIF=<bootif>].
+//
+// beskar7.provider-id is always rendered, immediately after
+// beskar7.target-digest and before beskar7.ca (contract v4.2). It MUST be the
+// same value providerID(ph.Namespace, ph.Name) computes and handleReadyHost
+// stamps onto Beskar7Machine.Spec.ProviderID; the caller (renderBootScript) is
+// responsible for that reuse, not this function.
+//
+// The bracketed parameters are rendered only when their field is set, so a
+// Kairos machine with none of them renders byte-identically to contract v4.2
+// (golden_boot_cmdline.txt). beskar7.layout and beskar7.hostname go together
+// (contract v5); beskar7.ip is the static-network override (contract v3);
+// BOOTIF is last of them. loglevel=5 and one console= per Console entry come
+// after, in the order given, so the last entry is the kernel's /dev/console.
+// beskar7.timeout and beskar7.debug are never rendered: there is no operator
+// UI to supply them yet.
+func buildBootIPXEScript(p bootScriptParams) string {
+	var optional strings.Builder
+	if p.Layout != "" {
+		optional.WriteString(" beskar7.layout=" + p.Layout + " beskar7.hostname=" + p.Hostname)
+	}
+	if p.TargetDisk != "" {
+		optional.WriteString(" beskar7.disk=" + p.TargetDisk)
+	}
+	if p.StaticIP != "" {
+		optional.WriteString(" beskar7.ip=" + p.StaticIP)
+	}
+	if p.Bootif != "" {
+		optional.WriteString(" BOOTIF=" + p.Bootif)
+	}
+	return fmt.Sprintf(
+		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
+		p.InspectionImageURL,
+		p.APIBase,
+		p.Namespace,
+		p.HostName,
+		p.Token,
+		p.TargetImageURL,
+		p.TargetDigest,
+		p.ProviderID,
+		p.CABase64,
+		optional.String(),
+		kernelConsoleParams(p.Console),
+		p.InspectionImageURL,
+	)
 }
 
 const (

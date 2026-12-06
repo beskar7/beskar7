@@ -680,6 +680,15 @@ func (r *Beskar7MachineReconciler) ensureBootstrapDataReady(
 		return ctrl.Result{}, fmt.Errorf("failed to get bootstrap data secret %q: %w", secretName, err)
 	}
 
+	// Terminal: neither layout can place Ignition or any format but cloud-config, so the bootstrap config must change.
+	if format := unsupportedBootstrapFormat(secret.Data); format != "" {
+		msg := fmt.Sprintf("bootstrap data secret %q has format %q; only %q is supported", secretName, format, bootstrapFormatCloudConfig)
+		logger.Info("Bootstrap data format is not supported (terminal)", "secret", secretName, "format", format)
+		setFalse(b7machine, infrav1.BootstrapDataReadyCondition, infrav1.BootstrapFormatUnsupportedReason, "%s", msg)
+		r.markTerminalFailure(b7machine, infrav1.BootstrapFormatUnsupportedReason, msg)
+		return ctrl.Result{}, nil
+	}
+
 	setTrue(b7machine, infrav1.BootstrapDataReadyCondition, infrav1.BootstrapDataReadyReason)
 	return ctrl.Result{}, nil
 }

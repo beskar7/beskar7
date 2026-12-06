@@ -1,0 +1,99 @@
+# Cloud images (Ubuntu, Debian, RHEL-like) with targetImageLayout: Generic.
+#
+# A Kairos image takes its per-host data on its COS_OEM partition. A plain
+# cloud image has no such partition, so with targetImageLayout: Generic the
+# inspector adds a small cloud-init NoCloud config drive (an 8 MiB vfat
+# partition labelled CIDATA) at the end of the target disk instead, holding:
+#
+#   user-data       the bootstrap Secret's bytes, verbatim
+#   meta-data       instance-id and provider-id (b7://<namespace>/<host>) and
+#                   local-hostname (the owner Machine's name)
+#   network-config  the host's network data, when its PhysicalHost names one
+#
+# A Generic machine needs:
+#   - an inspector at contract v5 or later. An older one is never served
+#     /bootstrap for it, so it never writes the disk, and the machine fails
+#     with InspectorContractUnsupported;
+#   - the manager started with --enable-node-provider-id, and
+#     spec.setNodeProviderID: true on the Beskar7Cluster below. Without them
+#     the machine claims no host (InfrastructureReady=False,
+#     NodeProviderIDRequired);
+#   - a bootstrap Secret in cloud-config format, which the kubeadm bootstrap
+#     provider writes by default.
+#
+# The image must be a raw whole-disk image: convert a qcow2 first, for example
+# `qemu-img convert -O raw ubuntu-24.04-server-cloudimg-amd64.img ubuntu.raw`,
+# and pin the digest of the raw file.
+#
+# This shows the infrastructure and bootstrap templates of one worker pool.
+# The Cluster, its control plane and the PhysicalHosts are as in your own
+# setup. Not yet validated end to end on the project's lab (#330). Replace
+# every <...> placeholder.
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7Cluster
+metadata:
+  name: <cluster-name>
+  namespace: <namespace>
+spec:
+  controlPlaneEndpoint:
+    host: <control-plane-vip>
+    port: 6443
+  # Required for Generic machines: the controller sets the Node's providerID.
+  setNodeProviderID: true
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: ubuntu-workers
+  namespace: <namespace>
+spec:
+  template:
+    spec:
+      inspectionImageURL: "https://<boot-server>/inspector"
+      targetImageURL: "http://<image-server>/images/ubuntu-24.04-server-cloudimg-amd64.raw"
+      targetImageDigest: "sha256:<sha256-of-the-image>"
+      targetImageLayout: Generic
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: ubuntu-workers
+  namespace: <namespace>
+spec:
+  template:
+    spec:
+      format: cloud-config
+      joinConfiguration:
+        nodeRegistration:
+          # The controller looks the Node up by the Machine's name, which the
+          # config drive carries as local-hostname.
+          name: "{{ ds.meta_data.local_hostname }}"
+          kubeletExtraArgs:
+            # Optional: the controller sets an empty providerID either way.
+            - name: provider-id
+              value: "{{ ds.meta_data.provider_id }}"
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: ubuntu-workers
+  namespace: <namespace>
+spec:
+  clusterName: <cluster-name>
+  replicas: 2
+  selector:
+    matchLabels: {}
+  template:
+    spec:
+      clusterName: <cluster-name>
+      version: <kubernetes-version>
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: ubuntu-workers
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: Beskar7MachineTemplate
+        name: ubuntu-workers

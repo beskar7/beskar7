@@ -37,6 +37,19 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   control-plane `KairosConfigTemplate` (kairos-io/kairos#6336). See
   [Cluster templates → ClusterClass](docs/cluster-templates.md#clusterclass). CI creates a cluster from each class and
   checks the generated objects and a template rotation, then deletes a cluster and creates another from the same class.
+- **`Beskar7Machine.spec.targetImageLayout`, for cloud images that are not Kairos (#330).** `Kairos` (the default,
+  also when unset) keeps the `COS_OEM` inject and renders the same `/boot` script as before. `Generic` renders
+  `beskar7.layout=generic beskar7.hostname=<owner Machine>` (contract `v5`), and the inspector writes `user-data`,
+  `meta-data` and `network-config` to a cloud-init config drive at the end of the target disk, for Ubuntu, Debian or
+  RHEL-like images. A `Generic` machine claims no host until the controller may set its Node's providerID
+  (`--enable-node-provider-id` and `spec.setNodeProviderID`), and waits with `InfrastructureReady=False`,
+  `NodeProviderIDRequired`. See [`examples/generic-cloud-image.yaml`](examples/generic-cloud-image.yaml).
+
+### Changed
+
+- **A bootstrap data Secret whose `format` is not `cloud-config` now fails the machine** with
+  `BootstrapFormatUnsupported`, right after the claim, instead of booting a host whose image can't use it. A Secret
+  without a `format` key is unaffected.
 
 ## [v0.15.1] - 2026-12-12
 

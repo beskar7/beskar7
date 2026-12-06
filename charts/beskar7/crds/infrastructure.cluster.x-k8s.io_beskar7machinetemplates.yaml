@@ -121,6 +121,11 @@ spec:
                         maxLength: 2048
                         pattern: ^https://[^\s]+$
                         type: string
+                      targetImageLayout:
+                        enum:
+                        - Kairos
+                        - Generic
+                        type: string
                       targetImageURL:
                         pattern: ^https?://[^\s]+$
                         type: string
