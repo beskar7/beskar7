@@ -1,0 +1,71 @@
+# Labels are set here, not with a labels transformer: in a component that
+# transformer would relabel every object of the overlay. No clusterctl labels,
+# so clusterctl upgrade keeps a policy applied by hand.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: capb7-manager-network-policy
+  namespace: capb7-system
+  labels:
+    app.kubernetes.io/name: beskar7
+    app.kubernetes.io/component: network-policy
+spec:
+  # Same labels as the manager's Deployment selector, so other providers in a
+  # shared namespace stay out.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: beskar7
+      control-plane: controller-manager
+  policyTypes:
+  - Ingress
+  - Egress
+
+  ingress:
+  # Webhook. The API server connects from addresses we cannot list.
+  - ports:
+    - protocol: TCP
+      port: 9443
+
+  # Metrics. With the default --secure-metrics a scrape still needs the
+  # capb7-metrics-reader ClusterRole.
+  - ports:
+    - protocol: TCP
+      port: 8443
+
+  # Health probes.
+  - ports:
+    - protocol: TCP
+      port: 8081
+
+  # Callbacks (inspection, bootstrap, provisioned, /boot). Hosts boot from
+  # addresses that cannot be listed; the per-host token and boot nonce are the
+  # access control, over TLS.
+  - ports:
+    - protocol: TCP
+      port: 8082
+
+  egress:
+  # DNS.
+  - ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+
+  # Kubernetes API server and HTTPS BMCs or checksum servers. Some CNIs (Cilium,
+  # Calico) check egress after the kubernetes Service is rewritten to the API
+  # server endpoint, which usually listens on 6443.
+  - ports:
+    - protocol: TCP
+      port: 443
+    - protocol: TCP
+      port: 6443
+
+  # Redfish on other common ports.
+  - ports:
+    - protocol: TCP
+      port: 8443
+    - protocol: TCP
+      port: 80
+    - protocol: TCP
+      port: 8000

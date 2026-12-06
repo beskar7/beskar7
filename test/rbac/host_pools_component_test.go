@@ -17,13 +17,9 @@ limitations under the License.
 package rbac
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
-
-	appsv1 "k8s.io/api/apps/v1"
-	"sigs.k8s.io/yaml"
 )
 
 // enableHostPoolsArg is the manager flag the config/host-pools component adds.
@@ -32,18 +28,13 @@ const enableHostPoolsArg = "--enable-host-pools=true"
 // managerArgs returns the args of the manager container in built.
 func managerArgs(t *testing.T, built []byte) []string {
 	t.Helper()
-	for _, doc := range splitYAMLDocs(built) {
-		var d appsv1.Deployment
-		if err := yaml.Unmarshal(doc, &d); err != nil || d.Kind != "Deployment" || d.Name != managerDeploymentName {
-			continue
-		}
-		for _, c := range d.Spec.Template.Spec.Containers {
-			if c.Name == "manager" {
-				return c.Args
-			}
+	d := managerDeployment(t, built)
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name == "manager" {
+			return c.Args
 		}
 	}
-	t.Fatalf("no Deployment %s with a manager container", managerDeploymentName)
+	t.Fatalf("Deployment %s has no manager container", managerDeploymentName)
 	return nil
 }
 
@@ -65,20 +56,7 @@ func TestHostPoolsComponent(t *testing.T) {
 		t.Errorf("config/default starts the manager with %s; pools must be opt-in", enableHostPoolsArg)
 	}
 
-	dir := t.TempDir()
-	rel := func(target string) string {
-		r, err := filepath.Rel(dir, target)
-		if err != nil {
-			t.Fatalf("relative path to %s: %v", target, err)
-		}
-		return r
-	}
-	overlay := "resources:\n- " + rel(filepath.Join(root, "config", "default")) + "\n" +
-		"components:\n- " + rel(filepath.Join(root, "config", "host-pools")) + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(overlay), 0o600); err != nil {
-		t.Fatalf("write overlay: %v", err)
-	}
-	built := kustomizeBuild(t, dir)
+	built := buildWithComponent(t, root, "host-pools")
 
 	crs, roles := collectRoles(t, built)
 	cr := findClusterRoleBySuffix(t, crs, "-host-pool-role")

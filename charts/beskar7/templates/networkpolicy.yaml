@@ -9,8 +9,10 @@ metadata:
     {{- include "beskar7.labels" . | nindent 4 }}
     app.kubernetes.io/component: network-policy
 spec:
+  # Same labels as the Deployment selector, so other releases in the namespace stay out.
   podSelector:
     matchLabels:
+      {{- include "beskar7.selectorLabels" . | nindent 6 }}
       control-plane: controller-manager
   policyTypes:
   - Ingress
@@ -24,11 +26,9 @@ spec:
     - protocol: TCP
       port: 9443
   
-  # Allow metrics scraping from monitoring systems
-  - from:
-    - namespaceSelector:
-        matchLabels:
-          name: monitoring
+  # Allow metrics scraping. With the default --secure-metrics a scrape still
+  # needs the metrics-reader ClusterRole.
+  - from: []
     ports:
     - protocol: TCP
       port: 8443
@@ -39,10 +39,9 @@ spec:
     - protocol: TCP
       port: 8081
 
-  # Allow callback traffic (inspection POST + bootstrap GET) from inspection
-  # images and the bootstrap GET clients. Authorization is enforced by the
-  # per-host bearer token (D-004); bare-metal hosts boot from arbitrary IPs
-  # that cannot be allow-listed by NetworkPolicy. TLS is mandatory.
+  # Allow callbacks from booting hosts (inspection, bootstrap, provisioned,
+  # /boot). Bare-metal hosts boot from addresses that cannot be listed; the
+  # per-host token and boot nonce are the access control, over TLS.
   - from: []
     ports:
     - protocol: TCP
@@ -58,11 +57,15 @@ spec:
     - protocol: TCP
       port: 53
   
-  # Allow HTTPS to Kubernetes API server
+  # Allow the Kubernetes API server. Some CNIs (Cilium, Calico) check egress
+  # after the kubernetes Service is rewritten to the API server endpoint, which
+  # usually listens on 6443.
   - to: []
     ports:
     - protocol: TCP
       port: 443
+    - protocol: TCP
+      port: 6443
   
   # Allow HTTP/HTTPS to BMC endpoints (Redfish)
   - to: []
@@ -84,64 +87,4 @@ spec:
       port: {{ . }}
     {{- end }}
   {{- end }}
-
-  # Allow LDAP/AD authentication if needed
-  - to: []
-    ports:
-    - protocol: TCP
-      port: 389
-    - protocol: TCP
-      port: 636
-    - protocol: TCP
-      port: 3268
-    - protocol: TCP
-      port: 3269
-
----
-# NOTE: The namespace-scoped allow policy has been removed because:
-# 1. It was too restrictive, only allowing egress within the namespace
-# 2. It blocked the controller from reaching the Kubernetes API server  
-# 3. The manager-specific policy already provides proper egress controls
-# 4. Having overlapping NetworkPolicies can cause unexpected denials
-#
-# The beskar7-manager NetworkPolicy provides all necessary rules.
-
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "beskar7.fullname" . }}-allow-monitoring
-  namespace: {{ include "beskar7.namespace" . }}
-  labels:
-    {{- include "beskar7.labels" . | nindent 4 }}
-    app.kubernetes.io/component: network-policy
-spec:
-  podSelector:
-    matchLabels:
-      control-plane: controller-manager
-  policyTypes:
-  - Ingress
-  
-  # Allow monitoring systems to scrape metrics
-  ingress:
-  - from:
-    - namespaceSelector:
-        matchLabels:
-          name: monitoring
-    - namespaceSelector:
-        matchLabels:
-          name: prometheus
-    - namespaceSelector:
-        matchLabels:
-          name: observability
-    - podSelector:
-        matchLabels:
-          app.kubernetes.io/name: prometheus
-    - podSelector:
-        matchLabels:
-          app: prometheus
-    ports:
-    - protocol: TCP
-      port: 8443
 {{- end }}
-
