@@ -345,6 +345,11 @@ const (
 	goldenBootCAB64              = "dGVzdC1jYS1wZW0tcGxhY2Vob2xkZXI="                                 // base64("test-ca-pem-placeholder")
 	goldenBootDisk               = "/dev/vda"
 	goldenBootBootif             = "01-52-54-00-12-34-56"
+
+	// goldenGenericBootCmdlinePath is the byte-exact /boot render of a Generic machine (contract v5).
+	goldenGenericBootCmdlinePath = "../test/contract/golden_generic_boot_cmdline.txt"
+	goldenGenericTargetImageURL  = "http://images.example.invalid/generic.raw"
+	goldenGenericMachine         = "machine-01"
 )
 
 // TestBuildBootIPXEScript_GoldenCmdline is the byte-exact deploy-path guard
@@ -382,6 +387,35 @@ func TestBuildBootIPXEScript_GoldenCmdline(t *testing.T) {
 	if got != string(golden) {
 		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n--- got ---\n%q\n--- want ---\n%q",
 			goldenBootCmdlinePath, got, string(golden))
+	}
+}
+
+// TestBuildBootIPXEScript_GoldenGenericCmdline pins the Generic render to golden_generic_boot_cmdline.txt.
+func TestBuildBootIPXEScript_GoldenGenericCmdline(t *testing.T) {
+	golden, err := os.ReadFile(filepath.Clean(goldenGenericBootCmdlinePath))
+	if err != nil {
+		t.Fatalf("read golden generic boot cmdline at %s: %v", goldenGenericBootCmdlinePath, err)
+	}
+
+	got := buildBootIPXEScript(bootScriptParams{
+		InspectionImageURL: goldenBootInspectionImageURL,
+		APIBase:            goldenBootAPIBase,
+		Namespace:          goldenBootNamespace,
+		HostName:           goldenBootHost,
+		Token:              goldenBootToken,
+		TargetImageURL:     goldenGenericTargetImageURL,
+		TargetDigest:       goldenBootTargetDigest,
+		ProviderID:         providerID(goldenBootNamespace, goldenBootHost),
+		CABase64:           goldenBootCAB64,
+		Layout:             bootLayoutGeneric,
+		Hostname:           goldenGenericMachine,
+		TargetDisk:         goldenBootDisk,
+		Bootif:             goldenBootBootif,
+	})
+
+	if got != string(golden) {
+		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n--- got ---\n%q\n--- want ---\n%q",
+			goldenGenericBootCmdlinePath, got, string(golden))
 	}
 }
 
