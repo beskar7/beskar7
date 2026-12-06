@@ -11,6 +11,13 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **`--namespace` manager flag, the single-namespace flag the Cluster API provider contract requires.**
   `--namespace=<ns>` scopes the manager exactly as `--watch-namespaces=<ns>` does; empty (the default) watches all
   namespaces. Setting both flags is a startup error. `--watch-namespaces` is unchanged.
+- `PhysicalHost` onboarding API: `spec.inspection` (`imageURL`, `request`), `status.inspection`, the `Onboarding`
+  state and the `HardwareInventoried` condition. The controller does not start onboarding runs yet.
+- `status.inspectionReport` records the contract `v4.5` fields `contractVersion`, `systemUUID`, `bootMACAddress`
+  and `targetDisk`.
+- `kubectl get physicalhost` shows an `Inspected` column with the time of the stored report.
+- Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
+  without an error.
 
 ## [v0.14.0] - 2026-11-28
 

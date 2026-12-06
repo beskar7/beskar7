@@ -33,6 +33,9 @@ const (
 	// StateCleaning indicates a released host is booting the inspector in clean
 	// mode to wipe its disks before it becomes Available again.
 	StateCleaning = "Cleaning"
+	// StateOnboarding indicates an unclaimed host is booting the inspector in
+	// inspect mode to report its hardware before any claim (spec.inspection).
+	StateOnboarding = "Onboarding"
 )
 
 // Inspection phases
@@ -174,6 +177,11 @@ type PhysicalHostSpec struct {
 	// +optional
 	Cleaning *CleaningSpec `json:"cleaning,omitempty"`
 
+	// Inspection configures onboarding: inspecting the host while it is
+	// Available and unclaimed. When unset, the host is inspected only by a claim.
+	// +optional
+	Inspection *InspectionSpec `json:"inspection,omitempty"`
+
 	// ConsumerPool is the PhysicalHostPool the current claim was made through.
 	// Set and cleared by the controller together with ConsumerRef; a ConsumerRef
 	// in another namespace is valid only while this pool still holds the host
@@ -242,6 +250,26 @@ type InspectionReport struct {
 	// NICs contains network interface information
 	// +optional
 	NICs []NICInfo `json:"nics,omitempty"`
+
+	// ContractVersion is the inspector contract version the inspector
+	// implements, such as "v4.5". Empty for an inspector older than v4.5.
+	// +optional
+	ContractVersion string `json:"contractVersion,omitempty"`
+
+	// SystemUUID is the SMBIOS system UUID as reported by the inspector; the
+	// controller does not check its form.
+	// +optional
+	SystemUUID string `json:"systemUUID,omitempty"`
+
+	// BootMACAddress is the MAC address of the NIC the inspector brought up, as
+	// reported; the controller does not check that it is one of nics[].macAddress.
+	// +optional
+	BootMACAddress string `json:"bootMACAddress,omitempty"`
+
+	// TargetDisk is the disk the inspector would write the image to, as
+	// reported; the controller does not check that it is one of disks[].name.
+	// +optional
+	TargetDisk string `json:"targetDisk,omitempty"`
 }
 
 // CPUInfo contains information about a CPU
@@ -383,6 +411,12 @@ type PhysicalHostStatus struct {
 	// Cleaning is the state of the host's disk wipe runs.
 	// +optional
 	Cleaning *CleaningStatus `json:"cleaning,omitempty"`
+
+	// Inspection is the state of the host's onboarding runs. Unlike
+	// InspectionPhase and InspectionTimestamp, which describe a claim's run, it
+	// is kept when a claim is released.
+	// +optional
+	Inspection *InspectionStatus `json:"inspection,omitempty"`
 
 	// Bootstrap holds the per-host data the inspection image and target OS use
 	// to fetch bootstrap data (cloud-init / Ignition) from the manager, a
@@ -613,6 +647,7 @@ const (
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="State",type="string",JSONPath=".status.state",description="Current state of the Physical Host"
 // +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=".status.ready",description="Indicates if the host is ready"
+// +kubebuilder:printcolumn:name="Inspected",type="date",JSONPath=".status.inspectionReport.timestamp",description="When the stored inspection report was produced"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp",description="Creation timestamp"
 // +kubebuilder:storageversion
 // +kubebuilder:metadata:labels="clusterctl.cluster.x-k8s.io="

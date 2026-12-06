@@ -227,6 +227,10 @@ func TestInspectorReportContract(t *testing.T) {
 			t.Errorf("NIC IP list not carried through: %v != %v",
 				report.NICs[0].IPAddresses, req.NICs[0].IPAddresses)
 		}
+		if report.ContractVersion != req.ContractVersion || report.SystemUUID != req.SystemUUID ||
+			report.BootMACAddress != req.BootMACAddress || report.TargetDisk != req.TargetDisk {
+			t.Errorf("v4.5 fields not carried through: %+v", report)
+		}
 	})
 
 	// 5. Hardware-requirement aggregates — the controller validates by summing
