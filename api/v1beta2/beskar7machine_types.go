@@ -136,6 +136,11 @@ const (
 	// Secret's format key names something other than cloud-config, which neither
 	// image layout can place. The bootstrap config has to change.
 	BootstrapFormatUnsupportedReason string = "BootstrapFormatUnsupported"
+	// InspectorContractUnsupportedReason (terminal) indicates that a Generic
+	// machine's inspection report declared no contractVersion, or one below v5:
+	// that inspector cannot write the config drive, so the host is not deployed
+	// and /bootstrap is never served for the run. Upgrade the inspector image.
+	InspectorContractUnsupportedReason string = "InspectorContractUnsupported"
 	// NodeProviderIDRequiredReason (not terminal) indicates that a Generic machine
 	// waits for the controller to be allowed to set its Node's providerID:
 	// spec.setNodeProviderID on the Beskar7Cluster and --enable-node-provider-id

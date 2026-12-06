@@ -275,8 +275,12 @@ type InspectionReport struct {
 	NICs []NICInfo `json:"nics,omitempty"`
 
 	// ContractVersion is the inspector contract version the inspector
-	// implements, such as "v4.5". Empty for an inspector older than v4.5.
+	// implements, such as "v4.5". Empty for an inspector older than v4.5, or
+	// when the reported value is not "v" and a version number. A machine with
+	// targetImageLayout Generic needs v5 or later.
 	// +optional
+	// +kubebuilder:validation:MaxLength=16
+	// +kubebuilder:validation:Pattern=`^v[0-9]{1,4}(\.[0-9]{1,4}){0,2}$`
 	ContractVersion string `json:"contractVersion,omitempty"`
 
 	// SystemUUID is the SMBIOS system UUID as reported by the inspector; the

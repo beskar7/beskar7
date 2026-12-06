@@ -1,0 +1,218 @@
+/*
+Copyright 2024 The Beskar7 Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controllers
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	"github.com/beskar7/beskar7/internal/auth"
+)
+
+const (
+	contractV45 = "v4.5"
+	contractV5  = "v5"
+)
+
+func TestRecordableContractVersion(t *testing.T) {
+	cases := map[string]string{
+		"v4":           "v4",
+		contractV45:    contractV45,
+		contractV5:     contractV5,
+		"v5.0.1":       "v5.0.1",
+		"":             "",
+		"4.5":          "",
+		"V5":           "",
+		"v5-rc1":       "",
+		"v5.0.0.0":     "",
+		"v12345":       "",
+		"v5 injected":  "",
+		"vfive":        "",
+		"v5.":          "",
+		"v5.0.1.dirty": "",
+	}
+	for in, want := range cases {
+		t.Run(in, func(t *testing.T) {
+			NewWithT(t).Expect(recordableContractVersion(in)).To(Equal(want))
+		})
+	}
+}
+
+func TestReportSupportsGenericLayout(t *testing.T) {
+	cases := map[string]struct {
+		report *infrav1.InspectionReport
+		want   bool
+	}{
+		"no report":                  {},
+		"report without the version": {report: &infrav1.InspectionReport{}},
+		"v4.5":                       {report: &infrav1.InspectionReport{ContractVersion: contractV45}},
+		"v5":                         {report: &infrav1.InspectionReport{ContractVersion: contractV5}, want: true},
+		"v5.1":                       {report: &infrav1.InspectionReport{ContractVersion: "v5.1"}, want: true},
+		"v6":                         {report: &infrav1.InspectionReport{ContractVersion: "v6"}, want: true},
+		"unparsable":                 {report: &infrav1.InspectionReport{ContractVersion: "five"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			NewWithT(t).Expect(reportSupportsGenericLayout(tc.report)).To(Equal(tc.want))
+		})
+	}
+}
+
+func TestGenericBootstrapAllowed_NeedsThisRunsReport(t *testing.T) {
+	g := NewWithT(t)
+	host := &infrav1.PhysicalHost{}
+	host.Status.InspectionReport = &infrav1.InspectionReport{ContractVersion: contractV5}
+
+	host.Status.InspectionPhase = infrav1.InspectionPhaseBooting
+	g.Expect(genericBootstrapAllowed(host)).To(BeFalse(), "a report from before this run's boot must not open /bootstrap")
+
+	host.Status.InspectionPhase = infrav1.InspectionPhaseComplete
+	g.Expect(genericBootstrapAllowed(host)).To(BeTrue())
+
+	host.Status.InspectionReport.ContractVersion = contractV45
+	g.Expect(genericBootstrapAllowed(host)).To(BeFalse())
+}
+
+func TestBuildInspectionReport_RecordsOnlyAWellFormedContractVersion(t *testing.T) {
+	g := NewWithT(t)
+	g.Expect(buildInspectionReport(InspectionReportRequest{ContractVersion: contractV5}).ContractVersion).To(Equal(contractV5))
+	g.Expect(buildInspectionReport(InspectionReportRequest{ContractVersion: "v5 bogus"}).ContractVersion).To(BeEmpty())
+	g.Expect(buildInspectionReport(InspectionReportRequest{}).ContractVersion).To(BeEmpty())
+}
+
+func TestValidateInspectionReport_FailsAGenericMachineOnAnOldInspector(t *testing.T) {
+	for _, version := range []string{"", contractV45} {
+		t.Run("contractVersion "+version, func(t *testing.T) {
+			g := NewWithT(t)
+			b7m, _ := layoutTestMachines(infrav1.TargetImageLayoutGeneric)
+			host := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: "contract-host", Namespace: b7m.Namespace}}
+			host.Status.InspectionReport = &infrav1.InspectionReport{ContractVersion: version}
+			r := &Beskar7MachineReconciler{}
+
+			result, err := r.validateInspectionReport(t.Context(), ctrl.Log, b7m, host)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(result.IsZero()).To(BeTrue())
+			g.Expect(isTerminallyFailed(b7m)).To(BeTrue())
+			g.Expect(b7m.Status.Conditions).To(ContainElement(HaveField("Reason", infrav1.InspectorContractUnsupportedReason)))
+		})
+	}
+}
+
+var _ = Describe("Bootstrap GET handler, Generic layout gate (contract v5 §4.3)", func() {
+	const gateMarker = "generic-gate-marker"
+
+	var (
+		testNs *corev1.Namespace
+		host   *infrav1.PhysicalHost
+		b7m    *infrav1.Beskar7Machine
+		token  string
+	)
+
+	BeforeEach(func() {
+		testNs = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "bootstrap-gate-test-"}}
+		Expect(k8sClient.Create(ctx, testNs)).To(Succeed())
+		b7m, _ = consumerWithBootstrapData(testNs.Name, "gate-machine", gateMarker)
+
+		host = &infrav1.PhysicalHost{
+			ObjectMeta: metav1.ObjectMeta{Name: "gate-host", Namespace: testNs.Name},
+			Spec: infrav1.PhysicalHostSpec{
+				RedfishConnection: infrav1.RedfishConnection{Address: "https://192.0.2.40", CredentialsSecretRef: "irrelevant"},
+				ConsumerRef: &corev1.ObjectReference{
+					Kind: "Beskar7Machine", APIVersion: InfrastructureAPIVersion,
+					Name: b7m.Name, Namespace: b7m.Namespace, UID: b7m.UID,
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, host)).To(Succeed())
+
+		var err error
+		token, _, err = auth.MintToken()
+		Expect(err).NotTo(HaveOccurred())
+		putCredentialSecret(client.ObjectKeyFromObject(host), boundCredentialData(b7m.Name, token, 30*time.Minute, "", 0))
+	})
+
+	AfterEach(func() {
+		Expect(k8sClient.Delete(ctx, testNs)).To(Succeed())
+	})
+
+	setLayout := func(layout infrav1.TargetImageLayout) {
+		fresh := &infrav1.Beskar7Machine{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(b7m), fresh)).To(Succeed())
+		fresh.Spec.TargetImageLayout = layout
+		Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
+	}
+
+	setReport := func(phase infrav1.InspectionPhase, version string) {
+		fresh := &infrav1.PhysicalHost{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(host), fresh)).To(Succeed())
+		fresh.Status.InspectionPhase = phase
+		fresh.Status.InspectionReport = &infrav1.InspectionReport{Timestamp: metav1.Now(), ContractVersion: version}
+		Expect(k8sClient.Status().Update(ctx, fresh)).To(Succeed())
+	}
+
+	serve := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap/"+host.Namespace+"/"+host.Name, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.SetPathValue("namespace", host.Namespace)
+		req.SetPathValue("hostName", host.Name)
+		w := httptest.NewRecorder()
+		(&BootstrapHandler{Client: k8sClient, Log: ctrl.Log.WithName("bootstrap-gate")}).ServeHTTP(w, req)
+		return w
+	}
+
+	It("serves a Kairos machine without any report", func() {
+		w := serve()
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).To(ContainSubstring(gateMarker))
+	})
+
+	It("holds a Generic machine until the host has a report", func() {
+		setLayout(infrav1.TargetImageLayoutGeneric)
+		Expect(serve().Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("never serves a Generic machine to an inspector that declared less than v5", func() {
+		setLayout(infrav1.TargetImageLayoutGeneric)
+		setReport(infrav1.InspectionPhaseComplete, contractV45)
+		Expect(serve().Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("does not take a v5 report from before this run's boot", func() {
+		setLayout(infrav1.TargetImageLayoutGeneric)
+		setReport(infrav1.InspectionPhaseBooting, contractV5)
+		Expect(serve().Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("serves a Generic machine once this run's report declared v5", func() {
+		setLayout(infrav1.TargetImageLayoutGeneric)
+		setReport(infrav1.InspectionPhaseComplete, contractV5)
+		w := serve()
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).To(ContainSubstring(gateMarker))
+	})
+})

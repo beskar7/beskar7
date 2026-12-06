@@ -334,6 +334,15 @@ func (r *Beskar7MachineReconciler) validateInspectionReport(ctx context.Context,
 
 	logger.Info("Hardware validation passed")
 
+	// Terminal: the inspector cannot write the Generic config drive, and only a new inspector image fixes it.
+	if b7machine.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric && !reportSupportsGenericLayout(report) {
+		msg := fmt.Sprintf("targetImageLayout Generic needs an inspector at contract v%d or later; the inspection report declared %q",
+			genericLayoutMinContractMajor, report.ContractVersion)
+		logger.Info("Inspector contract does not support the Generic layout (terminal)", "contractVersion", report.ContractVersion)
+		r.markTerminalFailure(b7machine, infrav1.InspectorContractUnsupportedReason, msg)
+		return ctrl.Result{}, nil
+	}
+
 	// Mark HostInspectedCondition on PhysicalHost via a spec annotation signal.
 	// PhysicalHost owns its own status; we must not call r.Status().Update on it here (BUG-1 fix).
 	// The "inspect-complete" value tells the PhysicalHost controller to set StateReady and
