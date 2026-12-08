@@ -6,33 +6,23 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
-### Added
-
-- **`--namespace` manager flag, the single-namespace flag the Cluster API provider contract requires.**
-  `--namespace=<ns>` scopes the manager exactly as `--watch-namespaces=<ns>` does; empty (the default) watches all
-  namespaces. Setting both flags is a startup error. `--watch-namespaces` is unchanged.
-- `PhysicalHost` onboarding API: `spec.inspection` (`imageURL`, `request`), `status.inspection`, the `Onboarding`
-  state and the `HardwareInventoried` condition. The controller does not start onboarding runs yet.
-- `status.inspectionReport` records the contract `v4.5` fields `contractVersion`, `systemUUID`, `bootMACAddress`
-  and `targetDisk`.
-- `kubectl get physicalhost` shows an `Inspected` column with the time of the stored report.
-- Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
-  without an error.
-
-## [v0.14.0] - 2026-11-28
+## [v0.14.0] - 2026-12-08
 
 Adds `PhysicalHostPool`, which shares `PhysicalHost`s across namespaces (off by default, `--enable-host-pools`),
 and fixes a machine that could claim a second host. New CRD, new fields on `PhysicalHost` and `Beskar7Machine`, and
 a new ClusterRole when pools are on. One behaviour change applies with pools off too: a wipe now drops the host's
-inspection report. The contract moves to `v4.5`, which is additive: keep inspector **`v0.5.2`** (`contract-v4.4`),
-no `v4.5` inspector is needed yet. Built with Go 1.27.4.
+inspection report. Also adds the `--namespace` flag of the Cluster API provider contract and the `PhysicalHost`
+onboarding API (no onboarding runs yet). The contract moves to `v4.5`, which is additive: inspector **`v0.5.2`**
+(`contract-v4.4`) keeps working, and **`v0.6.0`** (`contract-v4.5`) also reports the four new report fields. Built
+with Go 1.27.4.
 
 > **Upgrade notes.** Details are in
 > [`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.14.0/docs/upgrading.md#v0130--v0140-host-pools),
 > section `v0.13.0` → `v0.14.0`.
 >
 > 1. **Apply the CRDs before the controller.** The release adds the cluster-scoped `PhysicalHostPool` and new
->    fields on `PhysicalHost` and `Beskar7Machine`.
+>    fields on `PhysicalHost` and `Beskar7Machine`. The controller also writes four new inspection report fields,
+>    which an older `PhysicalHost` CRD drops without an error.
 > 2. **`hardwareRequirements.matchAt: Claim` with `spec.cleaning.mode: Metadata` hosts** stops matching after the
 >    host's next wipe. Steer those claims with `hostSelector` labels instead.
 > 3. **Host pools stay off** until you start the manager with `--enable-host-pools` (Helm `hostPools.enabled`).
@@ -68,18 +58,30 @@ no `v4.5` inspector is needed yet. Built with Go 1.27.4.
   tenants. **RBAC:** a new ClusterRole, only with pools on, `config/host-pools/host_pool_role.yaml` (Helm
   `rbac-host-pools.yaml`): read `physicalhostpools` and `namespaces`, the pool finalizer and status.
   `examples/host-pools.yaml` is now `examples/host-selector.yaml`. See [`docs/physicalhostpool.md`](docs/physicalhostpool.md).
+- **`--namespace` manager flag, the single-namespace flag the Cluster API provider contract requires (#370).**
+  `--namespace=<ns>` scopes the manager exactly as `--watch-namespaces=<ns>` does; empty (the default) watches all
+  namespaces. Setting both flags is a startup error. `--watch-namespaces` is unchanged.
+- **`PhysicalHost` onboarding API (#364):** `spec.inspection` (`imageURL`, `request`), `status.inspection`, the
+  `Onboarding` state and the `HardwareInventoried` condition. The controller does not start onboarding runs yet.
+- `status.inspectionReport` records the contract `v4.5` fields `contractVersion`, `systemUUID`, `bootMACAddress`
+  and `targetDisk` (#364). A `v4.4` inspector does not send them, so they stay empty.
+- `kubectl get physicalhost` shows an `Inspected` column with the time of the stored report (#364).
 
 ### Changed
 
 - **Contract `v4.5` (#344).** Adds inspect mode (`beskar7.mode=inspect`, for onboarding a host before any claim)
   and four optional report fields: `contractVersion`, `systemUUID`, `bootMACAddress` and `targetDisk`. The controller
-  decodes the new fields but does not store them or render an inspect boot yet, so a `v4.4` inspector keeps working.
+  stores the new fields but does not render an inspect boot yet, so a `v4.4` inspector keeps working.
   See [`docs/inspector-contract.md`](docs/inspector-contract.md).
-- **Dependencies:** `golang.org/x/net` 0.63.0, and new digests for the `golang:1.27.4` and `distroless/static` base
-  images.
+- **Dependencies:** `golang.org/x/net` 0.63.0, the Kubernetes libraries 0.35.11, and new digests for the
+  `golang:1.27.4` and `distroless/static` base images.
 
 ### Fixed
 
+- **A cleaning run boots once when the cache lags the boot (#366).** A pass that read the host before the cache saw
+  the boot could boot the run again and mint new credentials. The `/cleaned` report bound to the first credentials
+  was then rejected, and the host stayed `Cleaning` until the cleaning timeout. The controller now requeues when its
+  read is behind the API server.
 - **A machine no longer claims a second host when the cache hasn't seen its first claim yet.** A `Beskar7Machine`
   reconciled again before the cache showed its claim could claim a second `PhysicalHost`, or lose its host on
   deletion. Either way a host stayed `InUse` with nothing to release it. The controller now remembers the host it
