@@ -17,19 +17,19 @@ limitations under the License.
 package controllers
 
 import (
+	"testing"
 	"time"
 
+	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
 
 // Releases up to v0.5.0 used Cluster API's deprecated clusterv1.Conditions,
@@ -170,3 +170,97 @@ var _ = Describe("Conditions written by a pre-v0.6.0 controller", func() {
 		Expect(repairLegacyConditions(host, log)).To(BeFalse())
 	})
 })
+
+// Utils tests are integrated into the main controller suite
+// No separate test function needed - Ginkgo will find the Describe blocks
+
+var _ = Describe("Utils", func() {
+	Describe("isPaused", func() {
+		It("should return false when no pause annotation is present", func() {
+			obj := &infrav1.PhysicalHost{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-host",
+					Namespace: "default",
+				},
+			}
+			Expect(isPaused(obj)).To(BeFalse())
+		})
+
+		It("should return true when pause annotation is set to false", func() {
+			obj := &infrav1.PhysicalHost{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-host",
+					Namespace: "default",
+					Annotations: map[string]string{
+						clusterv1.PausedAnnotation: "false",
+					},
+				},
+			}
+			Expect(isPaused(obj)).To(BeTrue())
+		})
+
+		It("should return true when pause annotation is set to true", func() {
+			obj := &infrav1.PhysicalHost{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-host",
+					Namespace: "default",
+					Annotations: map[string]string{
+						clusterv1.PausedAnnotation: "true",
+					},
+				},
+			}
+			Expect(isPaused(obj)).To(BeTrue())
+		})
+
+		It("should return true when pause annotation has invalid value", func() {
+			obj := &infrav1.PhysicalHost{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-host",
+					Namespace: "default",
+					Annotations: map[string]string{
+						clusterv1.PausedAnnotation: "invalid",
+					},
+				},
+			}
+			Expect(isPaused(obj)).To(BeTrue())
+		})
+	})
+
+})
+
+// TestMaxConcurrentOrDefault pins the normalisation rule the three
+// SetupWithManager implementations rely on: an unset (zero) or nonsensical
+// worker count must collapse to the historical single-worker behaviour rather
+// than to controller-runtime's "0 means default" implicit handling, so the
+// value we pass is always explicit and auditable.
+func TestMaxConcurrentOrDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"unset zero value falls back to the default", 0, DefaultMaxConcurrentReconciles},
+		{"negative is treated as unset", -1, DefaultMaxConcurrentReconciles},
+		{"large negative is treated as unset", -9999, DefaultMaxConcurrentReconciles},
+		{"one is preserved", 1, 1},
+		{"explicit higher value is preserved", 8, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := maxConcurrentOrDefault(tc.in); got != tc.want {
+				t.Errorf("maxConcurrentOrDefault(%d) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDefaultMaxConcurrentReconcilesMatchesControllerRuntime documents why the
+// default is 1: it is the value controller-runtime itself uses, so adding this
+// flag is a no-op for every existing deployment. A change here is a behaviour
+// change for operators who never set the flag, and should be deliberate.
+func TestDefaultMaxConcurrentReconcilesMatchesControllerRuntime(t *testing.T) {
+	if DefaultMaxConcurrentReconciles != 1 {
+		t.Fatalf("DefaultMaxConcurrentReconciles = %d, want 1 — raising the default "+
+			"silently changes concurrency for deployments that never set the flag",
+			DefaultMaxConcurrentReconciles)
+	}
+}

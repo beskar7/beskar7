@@ -25,18 +25,21 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"strings"
 	"time"
 
+	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	"github.com/beskar7/beskar7/internal/auth"
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-
-	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
-	"github.com/beskar7/beskar7/internal/auth"
 )
 
 // The per-host bootstrap-token Secret is the only source of the credentials
@@ -415,4 +418,217 @@ func bootNonceRetryAllowed(bs *infrav1.BootstrapStatus, clientHash string, now t
 		return false
 	}
 	return now.Before(bs.BootNonceConsumedAt.Add(auth.BootNonceRetryWindow))
+}
+
+// mirrorBootstrapCredentials copies the hashes and lifetimes of the credentials
+// in the host's bootstrap-token Secret into Status.Bootstrap, for operators and
+// tooling (hack/smoke, cmd/mock-inspector) to read, and publishes the host's
+// bootstrap URL with them. It is a mirror and never an input to authentication:
+// the bearer verifier and /boot read the Secret itself (D-029).
+// SetupWithManager maps a change to the Secret onto this host, so the mirror
+// follows the Secret.
+//
+// The URL is not copied from anywhere: the reconciler derives it from its
+// BootstrapURLBase and the host's namespace and name. It appears in the pass
+// that mirrors live credentials, so it is never published before the hashes it
+// belongs with, and an annotation cannot supply or change it.
+//
+// A Secret with no consumer binding was written before D-029 and is left
+// unmirrored: it authenticates nothing (boundBootstrapCredentials), so there is
+// no live credential to show, and status keeps what the release that wrote it
+// put there until the next claim mints fresh credentials over the Secret. A
+// missing Secret clears the hashes and lifetimes and leaves the URL, which
+// names the host and not a claim, like the consume record the /boot handler
+// owns (D-010). The plaintexts never leave the Secret.
+func (r *PhysicalHostReconciler) mirrorBootstrapCredentials(ctx context.Context, logger logr.Logger, physicalHost *infrav1.PhysicalHost) {
+	secret := &corev1.Secret{}
+	key := types.NamespacedName{Namespace: physicalHost.Namespace, Name: bootstrapTokenSecretName(physicalHost.Name)}
+	var creds bootstrapCredentials
+	if err := r.Get(ctx, key, secret); err != nil {
+		if !apierrors.IsNotFound(err) {
+			logger.Error(err, "Failed to read the bootstrap-token Secret to mirror it into status", "secret", key.Name)
+			return
+		}
+		if physicalHost.Status.Bootstrap == nil {
+			return
+		}
+	} else {
+		creds = readBootstrapCredentials(secret)
+		if creds.consumer == "" && !creds.forCleaning() {
+			return
+		}
+	}
+
+	setBootstrapMirror(physicalHost, creds)
+	if creds.consumer != "" && r.BootstrapURLBase != "" {
+		physicalHost.Status.Bootstrap.URL = bootstrapURL(r.BootstrapURLBase, physicalHost)
+	}
+}
+
+// setBootstrapMirror copies the hashes and lifetimes of creds into Status.Bootstrap.
+func setBootstrapMirror(host *infrav1.PhysicalHost, creds bootstrapCredentials) {
+	if host.Status.Bootstrap == nil {
+		host.Status.Bootstrap = &infrav1.BootstrapStatus{}
+	}
+	bs := host.Status.Bootstrap
+	bs.TokenHash = mirroredHash(creds.token)
+	bs.IssuedAt = mirroredTime(creds.tokenIssuedAt)
+	bs.ExpiresAt = mirroredTime(creds.tokenExpiresAt)
+	bs.BootNonceHash = mirroredHash(creds.nonce)
+	bs.BootNonceExpiresAt = mirroredTime(creds.nonceExpiresAt)
+}
+
+// bootstrapURL is where the host fetches its bootstrap data from the callback
+// server at base: the route GET /api/v1/bootstrap/{namespace}/{hostName}.
+func bootstrapURL(base string, host *infrav1.PhysicalHost) string {
+	return fmt.Sprintf("%s/api/v1/bootstrap/%s/%s", strings.TrimRight(base, "/"), host.Namespace, host.Name)
+}
+
+func mirroredHash(plaintext string) string {
+	if plaintext == "" {
+		return ""
+	}
+	return auth.Hash(plaintext)
+}
+
+func mirroredTime(t time.Time) *metav1.Time {
+	if t.IsZero() {
+		return nil
+	}
+	mt := metav1.NewTime(t)
+	return &mt
+}
+
+// bootstrapDataSecretKey is the canonical key under which CAPI bootstrap
+// providers store user-data in the bootstrap Secret. Defined by the CAPI
+// bootstrap-provider contract.
+const bootstrapDataSecretKey = "value"
+
+// maxBootstrapDataSize is a defensive cap on bootstrap user-data size. Real
+// kubeadm / cloud-init payloads are well under 64 KiB; anything above 1 MiB is
+// a sign of operator misconfiguration (e.g. an entire image baked into the
+// secret) and we refuse to serve it. The 1 MiB cap also matches
+// inspectionMaxBodyBytes — same envelope on both sides of the callback server.
+const maxBootstrapDataSize = 1 << 20
+
+// BootstrapHandler serves the bootstrap data Secret bytes for the
+// Beskar7Machine that consumes a given PhysicalHost.
+//
+// Authentication: callers must present "Authorization: Bearer <token>" with the
+// unexpired token held in the targeted PhysicalHost's bootstrap-token Secret,
+// bound to the Beskar7Machine the host's ConsumerRef names (D-029). The bearer
+// middleware (auth.RequireBearer + newBearerTokenVerifier) enforces this
+// before ServeHTTP is invoked. The same bearer token authorises the inspection
+// POST and the bootstrap GET on the same host — by design (D-004).
+//
+// Resolution chain (handler internals):
+//
+//	PhysicalHost(ns,host)
+//	  └─ Spec.ConsumerRef → Beskar7Machine, only the one the host's
+//	     bootstrap-token Secret is bound to
+//	       └─ OwnerReferences → cluster.x-k8s.io/Machine
+//	            └─ Spec.Bootstrap.DataSecretName → Secret
+//	                 └─ data["value"] → response body
+//
+// Every failure path returns the same opaque "404 not found" body so that
+// callers cannot use the response to distinguish "host doesn't exist" from
+// "host has no consumer" from "secret missing" from "secret has no value
+// key". Specific reasons are logged at V(1) only. The single 500 case
+// (oversize secret) is operator-fault, not host-fault.
+type BootstrapHandler struct {
+	Client client.Client
+	Log    logr.Logger
+	// HostPools is --enable-host-pools: without it no claim in another namespace is valid.
+	HostPools bool
+}
+
+// claims is what this handler checks a host's claim with.
+func (h *BootstrapHandler) claims() claimReader {
+	return claimReader{Reader: h.Client, hostPools: h.HostPools}
+}
+
+// ServeHTTP serves the bootstrap data Secret bytes for the host identified by
+// the URL path. Authentication has already been validated by the bearer
+// middleware before this method runs.
+func (h *BootstrapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	log := h.Log.WithValues("method", r.Method, "namespace", r.PathValue("namespace"), "host", r.PathValue("hostName"), "remote", r.RemoteAddr)
+	ctx := r.Context()
+
+	// 1-2. The host, the Beskar7Machine its credentials are bound to, and the
+	// token checked again against them (boundCallbackHost). A host in
+	// namespace A can never serve namespace B's bootstrap data, and a
+	// ConsumerRef re-pointed after the verifier ran cannot reach another
+	// machine's data.
+	_, consumerKey, err := boundCallbackHost(h.claims(), r)
+	if err != nil {
+		log.V(1).Info("bootstrap GET: refused", "err", err.Error())
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	b7m := &infrav1.Beskar7Machine{}
+	if err := h.Client.Get(ctx, consumerKey, b7m); err != nil {
+		log.V(1).Info("bootstrap GET: Beskar7Machine lookup failed", "err", err.Error())
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	// 3. Walk to the owner CAPI Machine via OwnerReferences.
+	machine, err := util.GetOwnerMachine(ctx, h.Client, b7m.ObjectMeta)
+	if err != nil {
+		log.V(1).Info("bootstrap GET: owner Machine lookup failed", "err", err.Error())
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if machine == nil {
+		log.V(1).Info("bootstrap GET: Beskar7Machine has no owner Machine yet")
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if machine.Spec.Bootstrap.DataSecretName == nil {
+		log.V(1).Info("bootstrap GET: owner Machine has no Spec.Bootstrap.DataSecretName")
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	// 4. Fetch the bootstrap data Secret. CAPI convention places it in the
+	// owner Machine's namespace, which equals the Beskar7Machine's namespace
+	// (CAPI controllers reject cross-namespace bootstrap-data secrets).
+	secret := &corev1.Secret{}
+	secretKey := types.NamespacedName{Namespace: b7m.Namespace, Name: *machine.Spec.Bootstrap.DataSecretName}
+	if err := h.Client.Get(ctx, secretKey, secret); err != nil {
+		log.V(1).Info("bootstrap GET: bootstrap data Secret lookup failed", "err", err.Error())
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	// 5. Extract the bytes.
+	data, ok := secret.Data[bootstrapDataSecretKey]
+	if !ok || len(data) == 0 {
+		log.V(1).Info("bootstrap GET: bootstrap data Secret has no usable 'value' key")
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	// 6. Sanity cap. >1 MiB of bootstrap user-data is operator-fault, not
+	// host-fault: differentiate this case with 500 so an oncall sees it
+	// distinctly from the 404 chain-walk failures. We never echo the size to
+	// the client.
+	if len(data) > maxBootstrapDataSize {
+		log.Error(nil, "bootstrap GET: bootstrap data Secret exceeds size cap",
+			"limit", maxBootstrapDataSize, "size", len(data))
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	// 7. Serve the bytes. Cache-Control: no-store so reverse proxies and
+	// HTTP-cache-aware clients do not retain bootstrap data on disk. We do
+	// not log the bytes nor any digest of them — the manager logs say only
+	// that a bootstrap fetch happened, not what it returned.
+	if err := writeNoStore(w, data); err != nil {
+		// Client disconnect mid-write is the typical case. V(1) — not actionable
+		// at INFO. Do not include any bytes-related detail in the log.
+		log.V(1).Info("bootstrap GET: response write failed", "err", err.Error())
+		return
+	}
+	log.V(1).Info("bootstrap GET: served bootstrap data")
 }

@@ -17,18 +17,19 @@ limitations under the License.
 package controllers
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"path"
 	"regexp"
 	"strings"
+
+	"context"
+	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -75,6 +76,193 @@ const (
 	digestPinMemory = 2 * time.Minute
 )
 
+// digestRetry is what the reconciler remembers about a digest that did not
+// resolve, so it asks the checksum server no more often than the backoff allows
+// however often the machine is reconciled.
+type digestRetry struct {
+	uid      types.UID
+	url      string
+	failures int
+	next     time.Time
+	message  string
+}
+
+// digestPin is a digest this process resolved and has written to status, kept
+// for digestPinMemory (see there).
+type digestPin struct {
+	uid    types.UID
+	url    string
+	digest string
+	at     time.Time
+}
+
+// digestRetryDelay is the wait after the nth failed attempt in a row.
+func digestRetryDelay(failures int) time.Duration {
+	d := digestRetryMin
+	for i := 1; i < failures && d < digestRetryMax; i++ {
+		d *= 2
+	}
+	return min(d, digestRetryMax)
+}
+
+// effectiveTargetImageDigest is the digest /boot renders for b7m: the spec's
+// when it names one, else the one the controller pinned from the checksum URL.
+// It is not validated here; the caller does (validateBootDigest).
+func effectiveTargetImageDigest(b7m *infrav1.Beskar7Machine) string {
+	if b7m.Spec.TargetImageDigest != "" {
+		return b7m.Spec.TargetImageDigest
+	}
+	return b7m.Status.TargetImageDigest
+}
+
+func (r *Beskar7MachineReconciler) checksumClient() *http.Client {
+	r.checksumClientOnce.Do(func() { r.checksumHTTPClient = newChecksumClient(r.ChecksumRootCAs) })
+	return r.checksumHTTPClient
+}
+
+// forgetTargetImageDigest drops what the reconciler remembers, in memory, of a
+// machine's digest: its backoff and its recent resolution.
+func (r *Beskar7MachineReconciler) forgetTargetImageDigest(key types.NamespacedName) {
+	r.digestRetries.Delete(key)
+	r.digestPins.Delete(key)
+}
+
+// ensureTargetImageDigest makes the digest of a machine's image known before a
+// host is claimed, when the machine names it by URL (D-038). proceed is true
+// when the reconcile may go on to claim a host. When it is false the returned
+// result and error are the reconcile's, and no host has been claimed.
+//
+//   - spec.targetImageDigest set: there is nothing to resolve and nothing is
+//     fetched. A pin left over from before the spec changed is dropped, so
+//     status never shows a digest /boot does not use.
+//   - spec.providerID set: the machine's host reached Ready, so the digest is no
+//     longer needed (a Ready host is never booted again for this machine, D-028),
+//     and a status that a clusterctl move dropped need not be rebuilt. Nothing is
+//     fetched.
+//   - a pin made from this very URL: kept. The file is not read again, whatever
+//     it holds now.
+//   - a pin made from another URL: the spec changed after the pin. If a host is
+//     claimed the run keeps the pin, and says so in a log line; if none is, the
+//     pin is dropped and the new URL resolved, because nothing has been booted
+//     with it.
+//   - no pin: the URL is fetched. On success the digest is pinned and the pass
+//     ends with a short requeue, so the pin is persisted before any host is
+//     claimed; a pass that reads a status older than that write reuses the digest
+//     it resolved (digestPin) instead of fetching again. On failure the machine reports InfrastructureReady=False with
+//     reason WaitingForTargetImageDigest and retries with a backoff of
+//     digestRetryMin to digestRetryMax; it is not a terminal failure, since
+//     the operator can fix the file or the URL.
+//
+// A machine that holds a host but has lost its pin (status wiped by a restore)
+// is in the last case: the pin is rebuilt from the spec, because /boot cannot
+// render the machine without one.
+func (r *Beskar7MachineReconciler) ensureTargetImageDigest(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine) (ctrl.Result, bool, error) {
+	spec, status := &b7machine.Spec, &b7machine.Status
+	key := types.NamespacedName{Namespace: b7machine.Namespace, Name: b7machine.Name}
+
+	if spec.TargetImageDigest != "" {
+		status.TargetImageDigest, status.TargetImageDigestURL = "", ""
+		r.forgetTargetImageDigest(key)
+		return ctrl.Result{}, true, nil
+	}
+	if spec.ProviderID != "" {
+		r.forgetTargetImageDigest(key)
+		clearWaitingForTargetImageDigest(b7machine)
+		return ctrl.Result{}, true, nil
+	}
+
+	if status.TargetImageDigest != "" {
+		if status.TargetImageDigestURL == spec.TargetImageDigestURL {
+			r.digestPins.Delete(key)
+			clearWaitingForTargetImageDigest(b7machine)
+			return ctrl.Result{}, true, nil
+		}
+		held, err := r.findClaimedHostForRelease(ctx, logger, b7machine)
+		if err != nil {
+			return ctrl.Result{}, false, fmt.Errorf("check whether the machine holds a host: %w", err)
+		}
+		if held != nil {
+			logger.Info("spec.targetImageDigestURL changed after a host was claimed; keeping the pinned digest, which only a new machine takes up",
+				"pinnedFrom", redactedURL(status.TargetImageDigestURL), "specURL", redactedURL(spec.TargetImageDigestURL), "host", held.Name)
+			clearWaitingForTargetImageDigest(b7machine)
+			return ctrl.Result{}, true, nil
+		}
+		logger.Info("spec.targetImageDigestURL changed before a host was claimed; resolving the new one",
+			"pinnedFrom", redactedURL(status.TargetImageDigestURL), "specURL", redactedURL(spec.TargetImageDigestURL))
+		status.TargetImageDigest, status.TargetImageDigestURL = "", ""
+	}
+
+	now := time.Now()
+	if v, ok := r.digestPins.Load(key); ok {
+		if p, ok := v.(digestPin); ok && p.uid == b7machine.UID && p.url == spec.TargetImageDigestURL && now.Sub(p.at) < digestPinMemory {
+			status.TargetImageDigest, status.TargetImageDigestURL = p.digest, p.url
+			clearWaitingForTargetImageDigest(b7machine)
+			return ctrl.Result{RequeueAfter: requeueShortly}, false, nil
+		}
+	}
+	var prev digestRetry
+	if v, ok := r.digestRetries.Load(key); ok {
+		if p, ok := v.(digestRetry); ok && p.uid == b7machine.UID && p.url == spec.TargetImageDigestURL {
+			prev = p
+		}
+	}
+	if prev.failures > 0 && now.Before(prev.next) {
+		setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.WaitingForTargetImageDigestReason, "%s", prev.message)
+		return ctrl.Result{RequeueAfter: prev.next.Sub(now)}, false, nil
+	}
+
+	started := time.Now()
+	digest, derr := r.fetchDigest(ctx, spec)
+	recordDigestResolution(b7machine.Namespace, derr, time.Since(started))
+	if derr != nil {
+		failures := prev.failures + 1
+		delay := digestRetryDelay(failures)
+		msg := fmt.Sprintf("Cannot resolve spec.targetImageDigestURL, retrying: %s", derr)
+		r.digestRetries.Store(key, digestRetry{uid: b7machine.UID, url: spec.TargetImageDigestURL, failures: failures, next: now.Add(delay), message: msg})
+		logger.Info("Cannot resolve the image digest from spec.targetImageDigestURL",
+			"url", redactedURL(spec.TargetImageDigestURL), "reason", derr.reason, "attempt", failures, "retryIn", delay.String())
+		setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.WaitingForTargetImageDigestReason, "%s", msg)
+		return ctrl.Result{RequeueAfter: delay}, false, nil
+	}
+
+	r.digestRetries.Delete(key)
+	r.digestPins.Store(key, digestPin{uid: b7machine.UID, url: spec.TargetImageDigestURL, digest: digest, at: now})
+	status.TargetImageDigest, status.TargetImageDigestURL = digest, spec.TargetImageDigestURL
+	clearWaitingForTargetImageDigest(b7machine)
+	logger.Info("Resolved and pinned the image digest from spec.targetImageDigestURL", "url", redactedURL(spec.TargetImageDigestURL))
+	return ctrl.Result{RequeueAfter: requeueShortly}, false, nil
+}
+
+// recordDigestResolution counts one attempt to resolve a digest URL, derr being
+// how it failed and nil when it did not. It is called once per fetch and nowhere
+// else: a pass that finds the digest pinned, remembered or inside a backoff
+// window made no attempt.
+func recordDigestResolution(namespace string, derr *digestError, took time.Duration) {
+	outcome := internalmetrics.DigestResolutionSuccess
+	if derr != nil {
+		outcome = derr.outcome
+	}
+	internalmetrics.RecordTargetImageDigestResolution(namespace, outcome, took)
+}
+
+// fetchDigest resolves spec's digest URL, or reports that it has none.
+func (r *Beskar7MachineReconciler) fetchDigest(ctx context.Context, spec *infrav1.Beskar7MachineSpec) (string, *digestError) {
+	if spec.TargetImageDigestURL == "" {
+		return "", digestFail(internalmetrics.DigestResolutionInvalidSpec, "", "neither spec.targetImageDigest nor spec.targetImageDigestURL is set")
+	}
+	return fetchTargetImageDigest(ctx, r.checksumClient(), spec.TargetImageDigestURL, spec.TargetImageURL)
+}
+
+// clearWaitingForTargetImageDigest removes InfrastructureReady when it reports
+// that the digest is awaited, so the condition does not outlive the wait. The
+// claim path sets InfrastructureReady where it is missing, and the Ready summary
+// ignores a missing condition.
+func clearWaitingForTargetImageDigest(b7machine *infrav1.Beskar7Machine) {
+	if conditions.GetReason(b7machine, infrav1.InfrastructureReadyCondition) == infrav1.WaitingForTargetImageDigestReason {
+		conditions.Delete(b7machine, infrav1.InfrastructureReadyCondition)
+	}
+}
+
 // digestError is a failure to resolve the digest. Its text is published in a
 // condition and a log line, so it is fixed wording plus things that come from the
 // spec (the URL's host, the image's file name), and never anything the server
@@ -104,11 +292,6 @@ func digestFetchFail(host string, err error) *digestError {
 	outcome, reason := describeFetchError(err)
 	return digestFail(outcome, host, "%s", reason)
 }
-
-var (
-	errRedirectOffHost  = errors.New("redirect to another host refused")
-	errTooManyRedirects = errors.New("too many redirects")
-)
 
 // newChecksumClient returns the HTTP client for the checksum fetch. It is its
 // own client, not http.DefaultClient: HTTPS only (the redirect policy and the
@@ -390,189 +573,7 @@ func fetchTargetImageDigest(ctx context.Context, client *http.Client, digestURL,
 	return digest, nil
 }
 
-// digestRetry is what the reconciler remembers about a digest that did not
-// resolve, so it asks the checksum server no more often than the backoff allows
-// however often the machine is reconciled.
-type digestRetry struct {
-	uid      types.UID
-	url      string
-	failures int
-	next     time.Time
-	message  string
-}
-
-// digestPin is a digest this process resolved and has written to status, kept
-// for digestPinMemory (see there).
-type digestPin struct {
-	uid    types.UID
-	url    string
-	digest string
-	at     time.Time
-}
-
-// digestRetryDelay is the wait after the nth failed attempt in a row.
-func digestRetryDelay(failures int) time.Duration {
-	d := digestRetryMin
-	for i := 1; i < failures && d < digestRetryMax; i++ {
-		d *= 2
-	}
-	return min(d, digestRetryMax)
-}
-
-// effectiveTargetImageDigest is the digest /boot renders for b7m: the spec's
-// when it names one, else the one the controller pinned from the checksum URL.
-// It is not validated here; the caller does (validateBootDigest).
-func effectiveTargetImageDigest(b7m *infrav1.Beskar7Machine) string {
-	if b7m.Spec.TargetImageDigest != "" {
-		return b7m.Spec.TargetImageDigest
-	}
-	return b7m.Status.TargetImageDigest
-}
-
-func (r *Beskar7MachineReconciler) checksumClient() *http.Client {
-	r.checksumClientOnce.Do(func() { r.checksumHTTPClient = newChecksumClient(r.ChecksumRootCAs) })
-	return r.checksumHTTPClient
-}
-
-// forgetTargetImageDigest drops what the reconciler remembers, in memory, of a
-// machine's digest: its backoff and its recent resolution.
-func (r *Beskar7MachineReconciler) forgetTargetImageDigest(key types.NamespacedName) {
-	r.digestRetries.Delete(key)
-	r.digestPins.Delete(key)
-}
-
-// ensureTargetImageDigest makes the digest of a machine's image known before a
-// host is claimed, when the machine names it by URL (D-038). proceed is true
-// when the reconcile may go on to claim a host. When it is false the returned
-// result and error are the reconcile's, and no host has been claimed.
-//
-//   - spec.targetImageDigest set: there is nothing to resolve and nothing is
-//     fetched. A pin left over from before the spec changed is dropped, so
-//     status never shows a digest /boot does not use.
-//   - spec.providerID set: the machine's host reached Ready, so the digest is no
-//     longer needed (a Ready host is never booted again for this machine, D-028),
-//     and a status that a clusterctl move dropped need not be rebuilt. Nothing is
-//     fetched.
-//   - a pin made from this very URL: kept. The file is not read again, whatever
-//     it holds now.
-//   - a pin made from another URL: the spec changed after the pin. If a host is
-//     claimed the run keeps the pin, and says so in a log line; if none is, the
-//     pin is dropped and the new URL resolved, because nothing has been booted
-//     with it.
-//   - no pin: the URL is fetched. On success the digest is pinned and the pass
-//     ends with a short requeue, so the pin is persisted before any host is
-//     claimed; a pass that reads a status older than that write reuses the digest
-//     it resolved (digestPin) instead of fetching again. On failure the machine reports InfrastructureReady=False with
-//     reason WaitingForTargetImageDigest and retries with a backoff of
-//     digestRetryMin to digestRetryMax; it is not a terminal failure, since
-//     the operator can fix the file or the URL.
-//
-// A machine that holds a host but has lost its pin (status wiped by a restore)
-// is in the last case: the pin is rebuilt from the spec, because /boot cannot
-// render the machine without one.
-func (r *Beskar7MachineReconciler) ensureTargetImageDigest(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine) (ctrl.Result, bool, error) {
-	spec, status := &b7machine.Spec, &b7machine.Status
-	key := types.NamespacedName{Namespace: b7machine.Namespace, Name: b7machine.Name}
-
-	if spec.TargetImageDigest != "" {
-		status.TargetImageDigest, status.TargetImageDigestURL = "", ""
-		r.forgetTargetImageDigest(key)
-		return ctrl.Result{}, true, nil
-	}
-	if spec.ProviderID != "" {
-		r.forgetTargetImageDigest(key)
-		clearWaitingForTargetImageDigest(b7machine)
-		return ctrl.Result{}, true, nil
-	}
-
-	if status.TargetImageDigest != "" {
-		if status.TargetImageDigestURL == spec.TargetImageDigestURL {
-			r.digestPins.Delete(key)
-			clearWaitingForTargetImageDigest(b7machine)
-			return ctrl.Result{}, true, nil
-		}
-		held, err := r.findClaimedHostForRelease(ctx, logger, b7machine)
-		if err != nil {
-			return ctrl.Result{}, false, fmt.Errorf("check whether the machine holds a host: %w", err)
-		}
-		if held != nil {
-			logger.Info("spec.targetImageDigestURL changed after a host was claimed; keeping the pinned digest, which only a new machine takes up",
-				"pinnedFrom", redactedURL(status.TargetImageDigestURL), "specURL", redactedURL(spec.TargetImageDigestURL), "host", held.Name)
-			clearWaitingForTargetImageDigest(b7machine)
-			return ctrl.Result{}, true, nil
-		}
-		logger.Info("spec.targetImageDigestURL changed before a host was claimed; resolving the new one",
-			"pinnedFrom", redactedURL(status.TargetImageDigestURL), "specURL", redactedURL(spec.TargetImageDigestURL))
-		status.TargetImageDigest, status.TargetImageDigestURL = "", ""
-	}
-
-	now := time.Now()
-	if v, ok := r.digestPins.Load(key); ok {
-		if p, ok := v.(digestPin); ok && p.uid == b7machine.UID && p.url == spec.TargetImageDigestURL && now.Sub(p.at) < digestPinMemory {
-			status.TargetImageDigest, status.TargetImageDigestURL = p.digest, p.url
-			clearWaitingForTargetImageDigest(b7machine)
-			return ctrl.Result{RequeueAfter: requeueShortly}, false, nil
-		}
-	}
-	var prev digestRetry
-	if v, ok := r.digestRetries.Load(key); ok {
-		if p, ok := v.(digestRetry); ok && p.uid == b7machine.UID && p.url == spec.TargetImageDigestURL {
-			prev = p
-		}
-	}
-	if prev.failures > 0 && now.Before(prev.next) {
-		setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.WaitingForTargetImageDigestReason, "%s", prev.message)
-		return ctrl.Result{RequeueAfter: prev.next.Sub(now)}, false, nil
-	}
-
-	started := time.Now()
-	digest, derr := r.fetchDigest(ctx, spec)
-	recordDigestResolution(b7machine.Namespace, derr, time.Since(started))
-	if derr != nil {
-		failures := prev.failures + 1
-		delay := digestRetryDelay(failures)
-		msg := fmt.Sprintf("Cannot resolve spec.targetImageDigestURL, retrying: %s", derr)
-		r.digestRetries.Store(key, digestRetry{uid: b7machine.UID, url: spec.TargetImageDigestURL, failures: failures, next: now.Add(delay), message: msg})
-		logger.Info("Cannot resolve the image digest from spec.targetImageDigestURL",
-			"url", redactedURL(spec.TargetImageDigestURL), "reason", derr.reason, "attempt", failures, "retryIn", delay.String())
-		setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.WaitingForTargetImageDigestReason, "%s", msg)
-		return ctrl.Result{RequeueAfter: delay}, false, nil
-	}
-
-	r.digestRetries.Delete(key)
-	r.digestPins.Store(key, digestPin{uid: b7machine.UID, url: spec.TargetImageDigestURL, digest: digest, at: now})
-	status.TargetImageDigest, status.TargetImageDigestURL = digest, spec.TargetImageDigestURL
-	clearWaitingForTargetImageDigest(b7machine)
-	logger.Info("Resolved and pinned the image digest from spec.targetImageDigestURL", "url", redactedURL(spec.TargetImageDigestURL))
-	return ctrl.Result{RequeueAfter: requeueShortly}, false, nil
-}
-
-// recordDigestResolution counts one attempt to resolve a digest URL, derr being
-// how it failed and nil when it did not. It is called once per fetch and nowhere
-// else: a pass that finds the digest pinned, remembered or inside a backoff
-// window made no attempt.
-func recordDigestResolution(namespace string, derr *digestError, took time.Duration) {
-	outcome := internalmetrics.DigestResolutionSuccess
-	if derr != nil {
-		outcome = derr.outcome
-	}
-	internalmetrics.RecordTargetImageDigestResolution(namespace, outcome, took)
-}
-
-// fetchDigest resolves spec's digest URL, or reports that it has none.
-func (r *Beskar7MachineReconciler) fetchDigest(ctx context.Context, spec *infrav1.Beskar7MachineSpec) (string, *digestError) {
-	if spec.TargetImageDigestURL == "" {
-		return "", digestFail(internalmetrics.DigestResolutionInvalidSpec, "", "neither spec.targetImageDigest nor spec.targetImageDigestURL is set")
-	}
-	return fetchTargetImageDigest(ctx, r.checksumClient(), spec.TargetImageDigestURL, spec.TargetImageURL)
-}
-
-// clearWaitingForTargetImageDigest removes InfrastructureReady when it reports
-// that the digest is awaited, so the condition does not outlive the wait. The
-// claim path sets InfrastructureReady where it is missing, and the Ready summary
-// ignores a missing condition.
-func clearWaitingForTargetImageDigest(b7machine *infrav1.Beskar7Machine) {
-	if conditions.GetReason(b7machine, infrav1.InfrastructureReadyCondition) == infrav1.WaitingForTargetImageDigestReason {
-		conditions.Delete(b7machine, infrav1.InfrastructureReadyCondition)
-	}
-}
+var (
+	errRedirectOffHost  = errors.New("redirect to another host refused")
+	errTooManyRedirects = errors.New("too many redirects")
+)

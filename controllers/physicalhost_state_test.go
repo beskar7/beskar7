@@ -24,11 +24,13 @@ import (
 	"os"
 	"sync"
 	"syscall"
+	"testing"
 	"time"
 
+	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,11 +43,94 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/config"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
-
-	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
-	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
+
+func TestResolveConsumerBeskar7Machine(t *testing.T) {
+	t.Parallel()
+
+	host := func(cr *corev1.ObjectReference) *infrav1.PhysicalHost {
+		return &infrav1.PhysicalHost{
+			ObjectMeta: metav1.ObjectMeta{Name: "h1", Namespace: "team-a"},
+			Spec:       infrav1.PhysicalHostSpec{ConsumerRef: cr},
+		}
+	}
+
+	tests := []struct {
+		name    string
+		cr      *corev1.ObjectReference
+		wantKey types.NamespacedName
+		wantOK  bool
+	}{
+		{
+			name:   "nil ConsumerRef",
+			cr:     nil,
+			wantOK: false,
+		},
+		{
+			name: "same-namespace ConsumerRef",
+			cr: &corev1.ObjectReference{
+				Kind: "Beskar7Machine", APIVersion: InfrastructureAPIVersion,
+				Name: "m1", Namespace: "team-a",
+			},
+			wantKey: types.NamespacedName{Namespace: "team-a", Name: "m1"},
+			wantOK:  true,
+		},
+		{
+			// A ConsumerRef built before the machine controller always set
+			// Namespace explicitly (or hand-authored) is treated as implicitly
+			// same-namespace, not rejected.
+			name: "empty-namespace ConsumerRef treated as same-namespace",
+			cr: &corev1.ObjectReference{
+				Kind: "Beskar7Machine", APIVersion: InfrastructureAPIVersion,
+				Name: "m1", Namespace: "",
+			},
+			wantKey: types.NamespacedName{Namespace: "team-a", Name: "m1"},
+			wantOK:  true,
+		},
+		{
+			// SEC-12: the core regression case. A ConsumerRef naming a different
+			// namespace must resolve to no consumer, not to a cross-namespace Get.
+			name: "cross-namespace ConsumerRef rejected",
+			cr: &corev1.ObjectReference{
+				Kind: "Beskar7Machine", APIVersion: InfrastructureAPIVersion,
+				Name: "m1", Namespace: "team-b",
+			},
+			wantOK: false,
+		},
+		{
+			name: "wrong Kind rejected",
+			cr: &corev1.ObjectReference{
+				Kind: "Machine", APIVersion: InfrastructureAPIVersion,
+				Name: "m1", Namespace: "team-a",
+			},
+			wantOK: false,
+		},
+		{
+			name: "wrong APIVersion rejected",
+			cr: &corev1.ObjectReference{
+				Kind: "Beskar7Machine", APIVersion: "infrastructure.cluster.x-k8s.io/v1beta1",
+				Name: "m1", Namespace: "team-a",
+			},
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotKey, gotOK := resolveConsumerBeskar7Machine(host(tc.cr))
+			if gotOK != tc.wantOK {
+				t.Fatalf("resolveConsumerBeskar7Machine() ok = %v; want %v", gotOK, tc.wantOK)
+			}
+			if tc.wantOK && gotKey != tc.wantKey {
+				t.Errorf("resolveConsumerBeskar7Machine() key = %+v; want %+v", gotKey, tc.wantKey)
+			}
+		})
+	}
+}
 
 // refusedConnection builds the error gofish returns when the BMC endpoint
 // answers nothing at all — the exact shape seen in CI run 34458472589, where a
@@ -582,3 +667,48 @@ var _ = Describe("Beskar7Machine claim path against a host recovering from Error
 		Expect(unclaimed.Spec.ConsumerRef).To(BeNil())
 	})
 })
+
+// TestReconcileDelete_ClaimedHost_NilRecorder is a regression test for #103:
+// PhysicalHostReconciler was constructed in cmd/manager/main.go without a
+// Recorder, so deleting a still-claimed host (ConsumerRef != nil) dereferenced
+// a nil Recorder and panicked in reconcileDelete — before RemoveFinalizer ran,
+// leaving the host stranded in Terminating.
+//
+// reconcileDelete touches no API server (it only mutates the in-memory object
+// and emits an Event), so it can be exercised with a zero-value reconciler and
+// no envtest. The reconciler here deliberately leaves Recorder nil to assert
+// the guard added in the fix.
+func TestReconcileDelete_ClaimedHost_NilRecorder(t *testing.T) {
+	r := &PhysicalHostReconciler{} // Recorder intentionally nil
+
+	ph := &infrav1.PhysicalHost{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "claimed-host",
+			Namespace:  "default",
+			Finalizers: []string{PhysicalHostFinalizer},
+		},
+		Spec: infrav1.PhysicalHostSpec{
+			// A non-nil ConsumerRef is the condition that drives the
+			// Recorder.Event call that used to panic.
+			ConsumerRef: &corev1.ObjectReference{
+				Kind:       "Beskar7Machine",
+				Name:       "some-machine",
+				Namespace:  "default",
+				APIVersion: InfrastructureAPIVersion,
+			},
+		},
+	}
+
+	// Must not panic even though Recorder is nil.
+	if _, err := r.reconcileDelete(context.Background(), log.Log, ph); err != nil {
+		t.Fatalf("reconcileDelete returned error: %v", err)
+	}
+
+	// The finalizer must be removed so the deferred patch can let the object
+	// finalize (the whole point — a panic here would strand it).
+	for _, f := range ph.Finalizers {
+		if f == PhysicalHostFinalizer {
+			t.Fatalf("finalizer %q was not removed; host would be stranded in Terminating", PhysicalHostFinalizer)
+		}
+	}
+}
