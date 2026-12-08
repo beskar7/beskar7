@@ -8,9 +8,6 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Added
 
-- **`--namespace` manager flag, the single-namespace flag the Cluster API provider contract requires.**
-  `--namespace=<ns>` scopes the manager exactly as `--watch-namespaces=<ns>` does; empty (the default) watches all
-  namespaces. Setting both flags is a startup error. `--watch-namespaces` is unchanged.
 - `PhysicalHost` onboarding API: `spec.inspection` (`imageURL`, `request`), `status.inspection`, the `Onboarding`
   state and the `HardwareInventoried` condition. The controller does not start onboarding runs yet.
 - `status.inspectionReport` records the contract `v4.5` fields `contractVersion`, `systemUUID`, `bootMACAddress`
@@ -19,13 +16,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
   without an error.
 
-## [v0.14.0] - 2026-11-28
+## [v0.14.0] - 2026-12-08
 
 Adds `PhysicalHostPool`, which shares `PhysicalHost`s across namespaces (off by default, `--enable-host-pools`),
 and fixes a machine that could claim a second host. New CRD, new fields on `PhysicalHost` and `Beskar7Machine`, and
 a new ClusterRole when pools are on. One behaviour change applies with pools off too: a wipe now drops the host's
-inspection report. The contract moves to `v4.5`, which is additive: keep inspector **`v0.5.2`** (`contract-v4.4`),
-no `v4.5` inspector is needed yet. Built with Go 1.27.4.
+inspection report. Also adds the `--namespace` flag of the Cluster API provider contract. The contract moves to
+`v4.5`, which is additive: inspector **`v0.5.2`** (`contract-v4.4`) keeps working, and **`v0.6.0`** (`contract-v4.5`)
+works too. Built with Go 1.27.4.
 
 > **Upgrade notes.** Details are in
 > [`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.14.0/docs/upgrading.md#v0130--v0140-host-pools),
@@ -68,6 +66,9 @@ no `v4.5` inspector is needed yet. Built with Go 1.27.4.
   tenants. **RBAC:** a new ClusterRole, only with pools on, `config/host-pools/host_pool_role.yaml` (Helm
   `rbac-host-pools.yaml`): read `physicalhostpools` and `namespaces`, the pool finalizer and status.
   `examples/host-pools.yaml` is now `examples/host-selector.yaml`. See [`docs/physicalhostpool.md`](docs/physicalhostpool.md).
+- **`--namespace` manager flag, the single-namespace flag the Cluster API provider contract requires (#370).**
+  `--namespace=<ns>` scopes the manager exactly as `--watch-namespaces=<ns>` does; empty (the default) watches all
+  namespaces. Setting both flags is a startup error. `--watch-namespaces` is unchanged.
 
 ### Changed
 
@@ -75,11 +76,15 @@ no `v4.5` inspector is needed yet. Built with Go 1.27.4.
   and four optional report fields: `contractVersion`, `systemUUID`, `bootMACAddress` and `targetDisk`. The controller
   decodes the new fields but does not store them or render an inspect boot yet, so a `v4.4` inspector keeps working.
   See [`docs/inspector-contract.md`](docs/inspector-contract.md).
-- **Dependencies:** `golang.org/x/net` 0.63.0, and new digests for the `golang:1.27.4` and `distroless/static` base
-  images.
+- **Dependencies:** `golang.org/x/net` 0.63.0, the Kubernetes libraries 0.35.11, and new digests for the
+  `golang:1.27.4` and `distroless/static` base images.
 
 ### Fixed
 
+- **A cleaning run boots once when the cache lags the boot (#366).** A pass that read the host before the cache saw
+  the boot could boot the run again and mint new credentials. The `/cleaned` report bound to the first credentials
+  was then rejected, and the host stayed `Cleaning` until the cleaning timeout. The controller now requeues when its
+  read is behind the API server.
 - **A machine no longer claims a second host when the cache hasn't seen its first claim yet.** A `Beskar7Machine`
   reconciled again before the cache showed its claim could claim a second `PhysicalHost`, or lose its host on
   deletion. Either way a host stayed `InUse` with nothing to release it. The controller now remembers the host it
