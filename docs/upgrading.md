@@ -105,7 +105,7 @@ Each inspector release states its contract version, ships it as
 `contract-version.txt`, and tags its image accordingly:
 
 ```bash
-docker pull ghcr.io/beskar7/beskar7-inspector:contract-v4.4   # inspector v0.5.1 and later; up to v0.5.0: ghcr.io/projectbeskar/beskar7-inspector
+docker pull ghcr.io/beskar7/beskar7-inspector:contract-v4.5   # inspector v0.6.0 and later; v4.4: contract-v4.4 (v0.5.1+); up to v0.5.0: ghcr.io/projectbeskar/beskar7-inspector
 ```
 
 Within a frozen `v4.x` line the changes are additive, so a controller tolerates an
@@ -137,12 +137,12 @@ the provisioning run, because the inspector has no udev and those links don't ex
 picks the smallest eligible disk. A kernel name can point at a different disk on a host with several disks of one
 kind.
 
-### Inspector: keep `v0.5.2`
+### Inspector: `v0.5.2` or `v0.6.0`
 
 `v0.14.0` speaks contract `v4.5`, which only adds inspect mode and four optional report fields. The controller
 decodes the new fields and does not render an inspect boot yet, so the inspector you run today (`v0.5.2`,
-`contract-v4.4`) keeps working for provisioning and the wipe. There is no `v4.5` inspector release yet and you
-don't need one.
+`contract-v4.4`) keeps working for provisioning and the wipe. Inspector `v0.6.0` (`contract-v4.5`) works too.
+Upgrading it is optional.
 
 ## `v0.12.0` → `v0.13.0` — moved to `github.com/beskar7`
 
