@@ -18,10 +18,15 @@ package controllers
 
 import (
 	"context"
+	"testing"
 	"time"
 
+	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stmcginnis/gofish/schemas"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
@@ -31,9 +36,183 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-
-	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
+
+// A host that is powered off cannot be running the inspector. That state is
+// reachable without anything being broken: when a host is re-claimed straight
+// after a release, the power-on decision can be made from a reading taken while
+// the previous consumer's shutdown is still in flight — the read returns On, the
+// power-on is skipped, and the host powers itself off moments later. Measured on
+// bare metal (2026-09-14): reads said On at 08:44:46-47, the serial console
+// printed "reboot: Power down" at 08:44:49, and the machine then sat through the
+// full 10-minute inspection timeout before being failed terminally.
+var _ = Describe("Beskar7Machine inspection when the host is powered off", func() {
+	const pastTheRecheckDelay = InspectionPowerRecheckDelay + time.Minute
+
+	var (
+		testNs *corev1.Namespace
+		mockRf *internalredfish.MockClient
+		r      *Beskar7MachineReconciler
+		host   *infrav1.PhysicalHost
+		b7m    *infrav1.Beskar7Machine
+	)
+
+	BeforeEach(func() {
+		testNs = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "insp-power-"}}
+		Expect(k8sClient.Create(ctx, testNs)).To(Succeed())
+
+		Expect(k8sClient.Create(ctx, bmcCredentialsSecretNamed(testNs.Name, "bmc-creds"))).To(Succeed())
+
+		mockRf = internalredfish.NewMockClient()
+		r = &Beskar7MachineReconciler{
+			Client: k8sClient,
+			Scheme: k8sClient.Scheme(),
+			Log:    ctrl.Log.WithName("insp-power-test"),
+			RedfishClientFactory: func(_ context.Context, _, _, _ string, _ bool, _ []byte) (internalredfish.Client, error) {
+				return mockRf, nil
+			},
+		}
+
+		b7m = &infrav1.Beskar7Machine{
+			ObjectMeta: metav1.ObjectMeta{Name: "insp-power-machine", Namespace: testNs.Name},
+			Spec: infrav1.Beskar7MachineSpec{
+				InspectionImageURL: "http://boot/inspect.ipxe",
+				TargetImageURL:     "http://boot/kairos.raw",
+				TargetImageDigest:  bootTestDigest,
+			},
+		}
+		Expect(k8sClient.Create(ctx, b7m)).To(Succeed())
+
+		host = &infrav1.PhysicalHost{
+			ObjectMeta: metav1.ObjectMeta{Name: "insp-power-host", Namespace: testNs.Name},
+			Spec: infrav1.PhysicalHostSpec{
+				RedfishConnection: infrav1.RedfishConnection{
+					Address:              "https://192.168.2.240",
+					CredentialsSecretRef: "bmc-creds",
+				},
+				ConsumerRef: &corev1.ObjectReference{
+					Kind: "Beskar7Machine", Name: b7m.Name, Namespace: testNs.Name,
+					APIVersion: infrav1.GroupVersion.String(),
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, host)).To(Succeed())
+	})
+
+	AfterEach(func() {
+		Expect(k8sClient.Delete(ctx, testNs)).To(Succeed())
+	})
+
+	// inspecting puts the host in the state handleInspectingHost monitors, with
+	// the inspection started `age` ago and the given cached power reading.
+	inspecting := func(age time.Duration, observed schemas.PowerState) {
+		stamp := metav1.NewTime(time.Now().Add(-age))
+		host.Status.State = infrav1.StateInspecting
+		host.Status.InspectionPhase = infrav1.InspectionPhasePending
+		host.Status.InspectionTimestamp = &stamp
+		host.Status.ObservedPowerState = string(observed)
+		Expect(k8sClient.Status().Update(ctx, host)).To(Succeed())
+	}
+
+	It("powers the host back on instead of waiting out the inspection timeout", func() {
+		inspecting(pastTheRecheckDelay, schemas.OffPowerState)
+		mockRf.PowerState = schemas.OffPowerState
+
+		result, err := r.handleInspectingHost(ctx, r.Log, b7m, host)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(mockRf.SetPowerStateCalled).To(BeTrue(),
+			"a host that is off cannot be running the inspector; it must be powered back on")
+		Expect(mockRf.PowerState).To(Equal(schemas.OnPowerState))
+
+		By("leaving the machine still inspecting rather than failing it")
+		Expect(isTerminallyFailed(b7m)).To(BeFalse())
+		Expect(result.RequeueAfter).NotTo(BeZero(), "it must keep monitoring")
+	})
+
+	It("does not touch a host that is running normally", func() {
+		inspecting(pastTheRecheckDelay, schemas.OnPowerState)
+		mockRf.PowerState = schemas.OnPowerState
+
+		_, err := r.handleInspectingHost(ctx, r.Log, b7m, host)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mockRf.SetPowerStateCalled).To(BeFalse(),
+			"the cached reading says the host is up, so nothing should be sent to the BMC")
+		Expect(mockRf.GetPowerStateCalled).To(BeFalse())
+	})
+
+	It("trusts the BMC over a stale cached reading", func() {
+		// The other reconciler maintains ObservedPowerState on its own cadence,
+		// so it can still say Off just after a successful power-on. Confirming
+		// over Redfish is what stops that becoming a spurious power cycle.
+		inspecting(pastTheRecheckDelay, schemas.OffPowerState)
+		mockRf.PowerState = schemas.OnPowerState
+
+		_, err := r.handleInspectingHost(ctx, r.Log, b7m, host)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mockRf.GetPowerStateCalled).To(BeTrue(), "it should check before acting")
+		Expect(mockRf.SetPowerStateCalled).To(BeFalse(), "the host is already on; nothing to correct")
+	})
+
+	It("gives a freshly started inspection time to settle before believing an Off", func() {
+		inspecting(10*time.Second, schemas.OffPowerState)
+		mockRf.PowerState = schemas.OffPowerState
+
+		_, err := r.handleInspectingHost(ctx, r.Log, b7m, host)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mockRf.SetPowerStateCalled).To(BeFalse(),
+			"a stale Off right after the power-on must not trigger a power cycle")
+	})
+
+	It("still fails the machine when the host never comes up at all", func() {
+		// The power-on is a recovery attempt, not a replacement for the timeout.
+		inspecting(r.inspectionTimeout()+time.Minute, schemas.OffPowerState)
+		mockRf.PowerState = schemas.OffPowerState
+
+		_, err := r.handleInspectingHost(ctx, r.Log, b7m, host)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mockRf.SetPowerStateCalled).To(BeTrue(), "it should still try to recover the host")
+		Expect(isTerminallyFailed(b7m)).To(BeTrue(), "but the timeout is still the backstop")
+	})
+})
+
+func TestInspectionTimeoutResolver(t *testing.T) {
+	cases := []struct {
+		name string
+		set  time.Duration
+		want time.Duration
+	}{
+		{
+			name: "zero falls back to the default",
+			set:  0,
+			want: DefaultInspectionTimeout,
+		},
+		{
+			name: "negative falls back to the default",
+			set:  -5 * time.Minute,
+			want: DefaultInspectionTimeout,
+		},
+		{
+			name: "positive value is honored",
+			set:  30 * time.Minute,
+			want: 30 * time.Minute,
+		},
+		{
+			name: "small positive value is honored",
+			set:  1 * time.Second,
+			want: 1 * time.Second,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Beskar7MachineReconciler{InspectionTimeout: tc.set}
+			if got := r.inspectionTimeout(); got != tc.want {
+				t.Errorf("inspectionTimeout() with InspectionTimeout=%v = %v, want %v", tc.set, got, tc.want)
+			}
+		})
+	}
+}
 
 var _ = Describe("Claim-time hardware matching (hardwareRequirements.matchAt: Claim)", func() {
 	// 8 cores, 32 GB, 500 GB: meets claimReqs.
@@ -304,3 +483,123 @@ var _ = Describe("Claim-time hardware matching (hardwareRequirements.matchAt: Cl
 		})
 	})
 })
+
+// TestParseMemoryCapacityGB exercises parseMemoryCapacityGB with the full range of
+// BMC-reported formats.  See the helper's doc comment for the GB-vs-GiB convention:
+// SI suffixes (GB/MB/TB) → powers of 1000; IEC suffixes (GiB/MiB/TiB) → powers of
+// 1024; result is always truncated decimal GB (÷1e9) to match MinMemoryGB semantics.
+func TestParseMemoryCapacityGB(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		in      string
+		wantGB  int
+		wantErr bool
+	}{
+		// --- happy-path SI decimal ---
+		{
+			name:   "32GB no space",
+			in:     "32GB",
+			wantGB: 32, // 32×10^9 / 10^9 = 32
+		},
+		{
+			name:   "32 GB with space",
+			in:     "32 GB",
+			wantGB: 32,
+		},
+		{
+			name:   "32768MB — converts to 32 decimal GB",
+			in:     "32768MB",
+			wantGB: 32, // 32768×10^6 / 10^9 = 32.768, truncated → 32
+		},
+		{
+			name:   "32768 MB with space",
+			in:     "32768 MB",
+			wantGB: 32,
+		},
+		{
+			name:   "1TB decimal",
+			in:     "1TB",
+			wantGB: 1000, // 1×10^12 / 10^9 = 1000
+		},
+
+		// --- happy-path IEC binary ---
+		// 32 GiB = 32×2^30 = 34_359_738_368 bytes → ÷10^9 = 34 (truncated)
+		{
+			name:   "32GiB no space",
+			in:     "32GiB",
+			wantGB: 34,
+		},
+		{
+			name:   "32 GiB with space",
+			in:     "32 GiB",
+			wantGB: 34,
+		},
+		// 32768 MiB = 32768×2^20 = 34_359_738_368 bytes → same as 32 GiB → 34
+		{
+			name:   "32768MiB — same bytes as 32GiB",
+			in:     "32768MiB",
+			wantGB: 34,
+		},
+		{
+			name:   "32768 MiB with space",
+			in:     "32768 MiB",
+			wantGB: 34,
+		},
+		// 1 TiB = 2^40 = 1_099_511_627_776 bytes → ÷10^9 = 1099
+		{
+			name:   "1TiB binary",
+			in:     "1TiB",
+			wantGB: 1099,
+		},
+
+		// --- error cases ---
+		{
+			name:    "bare integer without unit",
+			in:      "32",
+			wantErr: true,
+		},
+		{
+			name:    "empty string",
+			in:      "",
+			wantErr: true,
+		},
+		{
+			name:    "non-numeric string",
+			in:      "abc",
+			wantErr: true,
+		},
+		{
+			name:    "only whitespace",
+			in:      "   ",
+			wantErr: true,
+		},
+		{
+			// "32PB" → strip trailing B → "32P"; 'P' is not in the allowlist (GB/GiB/MB/MiB/TB/TiB).
+			name:    "unknown unit PB — not in allowlist",
+			in:      "32 PB",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseMemoryCapacityGB(tc.in)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseMemoryCapacityGB(%q) = %d, nil; want error", tc.in, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseMemoryCapacityGB(%q) unexpected error: %v", tc.in, err)
+			}
+			if got != tc.wantGB {
+				t.Errorf("parseMemoryCapacityGB(%q) = %d; want %d", tc.in, got, tc.wantGB)
+			}
+		})
+	}
+}

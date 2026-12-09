@@ -48,7 +48,7 @@ import (
 
 // A BMC that stops answering is a fact about the world, not about the
 // Beskar7Machine holding the host: it usually clears by itself, and the
-// PhysicalHost retries until it does (physicalhost_transient_retry_test.go).
+// PhysicalHost retries until it does (physicalhost_state_test.go).
 // These specs pin the machine's half of that: it waits the outage out and
 // carries on, a host part-way through provisioning comes back where it was,
 // and every host error that needs a change to clear stays terminal.

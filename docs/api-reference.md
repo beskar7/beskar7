@@ -84,7 +84,7 @@ If the Secret does not authorise the address, or the host's `caBundleSecretRef`,
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `consumerRef` | `*ObjectReference` | no | Set by the `Beskar7Machine` reconciler when it claims the host. Acts as the lock. Cleared on Beskar7Machine deletion (best-effort BMC cleanup runs first; see `controllers/beskar7machine_controller.go:reconcileDelete`). |
+| `consumerRef` | `*ObjectReference` | no | Set by the `Beskar7Machine` reconciler when it claims the host. Acts as the lock. Cleared on Beskar7Machine deletion (best-effort BMC cleanup runs first; see `controllers/beskar7machine_host.go:reconcileDelete`). |
 | `consumerPool` | string | no | The `PhysicalHostPool` the claim went through. Set and cleared by the controller together with `consumerRef`. A `consumerRef` in another namespace is valid only while this pool holds the host and grants that namespace, and the machine it names proves the claim. See [PhysicalHostPool](physicalhostpool.md). |
 
 #### `spec.networkDataSecretRef`
@@ -498,7 +498,7 @@ Standard Kubernetes `metav1.Condition` (`k8s.io/apimachinery/pkg/apis/meta/v1`):
 
 Both `Beskar7Machine.Ready` and `Beskar7Cluster.Ready` are themselves *summary* conditions the controller computes every reconcile from the resource's own other conditions (`conditions.SetSummaryCondition`, worst status wins) — they are not one of the hand-set conditions. This is why a `Beskar7Machine`'s own `InfrastructureReady` condition (one of three inputs to its `Ready` summary) and the *owning* `Machine`'s `InfrastructureReady` condition (mirrored from `Beskar7Machine.Ready`) share a name but are not the same condition on the same object — a `MachineHealthCheck` targeting Machines keys on the latter. See [Beskar7Machine → Terminal failures](beskar7machine.md#terminal-failures) and [Upgrading](upgrading.md) for how to write `unhealthyMachineConditions` against it.
 
-`PhysicalHost` is not a contract resource: it has no `Ready` summary condition (only its three named conditions) and no `Paused` condition (its pause check is the `cluster.x-k8s.io/paused` annotation on the host itself, via `controllers/utils.go:isPaused` — `PhysicalHost` has no owning `Cluster` to read `spec.paused` from).
+`PhysicalHost` is not a contract resource: it has no `Ready` summary condition (only its three named conditions) and no `Paused` condition (its pause check is the `cluster.x-k8s.io/paused` annotation on the host itself, via `controllers/conditions.go:isPaused` — `PhysicalHost` has no owning `Cluster` to read `spec.paused` from).
 
 ---
 

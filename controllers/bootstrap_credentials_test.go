@@ -17,20 +17,21 @@ limitations under the License.
 package controllers
 
 import (
+	"fmt"
 	"time"
-
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 // Pure unit specs for the per-host bootstrap-token Secret (D-029); the
@@ -202,5 +203,300 @@ var _ = Describe("bootstrap-token Secret credentials", func() {
 			_, _, err := boundBootstrapCredentials(ctx, claimReader{Reader: reader(credentialSecret(host, bound()))}, host)
 			Expect(err).To(HaveOccurred())
 		})
+	})
+})
+
+// mirrorBootstrapCredentials copies the Secret's hashes and lifetimes into
+// status for operators; nothing authenticates against the copy (D-029). Pure
+// unit against a fake client.
+var _ = Describe("mirrorBootstrapCredentials", func() {
+	const ns, hostName = "mirror-ns", "mirror-host"
+	var (
+		now        time.Time
+		consumedAt metav1.Time
+	)
+	BeforeEach(func() {
+		now = time.Now().Truncate(time.Second)
+		consumedAt = metav1.NewTime(now.Add(-time.Minute))
+	})
+
+	const (
+		mirrorBase = "https://callback.example.com"
+		derivedURL = mirrorBase + "/api/v1/bootstrap/mirror-ns/mirror-host"
+	)
+	mirrorWith := func(base string, ph *infrav1.PhysicalHost, objs ...client.Object) {
+		r := &PhysicalHostReconciler{
+			Client:           fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(objs...).Build(),
+			Log:              ctrl.Log.WithName("mirror-test"),
+			BootstrapURLBase: base,
+		}
+		r.mirrorBootstrapCredentials(ctx, r.Log, ph)
+	}
+	mirror := func(ph *infrav1.PhysicalHost, objs ...client.Object) {
+		mirrorWith(mirrorBase, ph, objs...)
+	}
+	hostWithStatus := func() *infrav1.PhysicalHost {
+		return &infrav1.PhysicalHost{
+			ObjectMeta: metav1.ObjectMeta{Name: hostName, Namespace: ns},
+			Status: infrav1.PhysicalHostStatus{Bootstrap: &infrav1.BootstrapStatus{
+				URL:                   "https://older-callback.example.com/api/v1/bootstrap/mirror-ns/mirror-host",
+				TokenHash:             auth.Hash("older-token"),
+				BootNonceHash:         auth.Hash("older-nonce"),
+				BootNonceConsumedAt:   &consumedAt,
+				BootNonceConsumedHash: auth.Hash("older-nonce"),
+			}},
+		}
+	}
+
+	It("mirrors the bound Secret's hashes and lifetimes with the URL it derives, and leaves the consume record alone", func() {
+		ph := hostWithStatus()
+		data := boundCredentialData("mirror-machine", "token", time.Hour, "nonce", 10*time.Minute)
+		data[bootstrapTokenIssuedAtSecretKey] = credentialTime(now)
+		mirror(ph, credentialSecret(ph, data))
+
+		bs := ph.Status.Bootstrap
+		Expect(bs.TokenHash).To(Equal(auth.Hash("token")))
+		Expect(bs.IssuedAt.Time).To(BeTemporally("==", now))
+		Expect(bs.ExpiresAt.Time).To(BeTemporally("~", now.Add(time.Hour), 2*time.Second))
+		Expect(bs.BootNonceHash).To(Equal(auth.Hash("nonce")))
+		Expect(bs.BootNonceExpiresAt.Time).To(BeTemporally("~", now.Add(10*time.Minute), 2*time.Second))
+		Expect(bs.URL).To(Equal(derivedURL), "derived from the reconciler's base, replacing the older base's URL")
+		Expect(bs.BootNonceConsumedAt).To(Equal(&consumedAt), "the consume record is the /boot handler's (D-010)")
+		Expect(bs.BootNonceConsumedHash).To(Equal(auth.Hash("older-nonce")))
+	})
+
+	It("publishes the URL with the hashes on a host that has no Status.Bootstrap yet", func() {
+		ph := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: hostName, Namespace: ns}}
+		mirror(ph, credentialSecret(ph, boundCredentialData("mirror-machine", "token", time.Hour, "nonce", 10*time.Minute)))
+		Expect(ph.Status.Bootstrap).NotTo(BeNil())
+		Expect(ph.Status.Bootstrap.TokenHash).To(Equal(auth.Hash("token")))
+		Expect(ph.Status.Bootstrap.URL).To(Equal(derivedURL))
+	})
+
+	It("publishes no URL when the reconciler has no base, and leaves the one the status holds", func() {
+		ph := hostWithStatus()
+		older := ph.Status.Bootstrap.URL
+		mirrorWith("", ph, credentialSecret(ph, boundCredentialData("mirror-machine", "token", time.Hour, "nonce", 10*time.Minute)))
+		Expect(ph.Status.Bootstrap.TokenHash).To(Equal(auth.Hash("token")))
+		Expect(ph.Status.Bootstrap.URL).To(Equal(older))
+	})
+
+	It("mirrors a missing or malformed expiry as absent, as the verifier reads it", func() {
+		ph := hostWithStatus()
+		data := boundCredentialData("mirror-machine", "token", time.Hour, "nonce", time.Minute)
+		data[bootstrapTokenExpiresAtSecretKey] = []byte("next tuesday")
+		delete(data, bootNonceExpiresAtSecretKey)
+		mirror(ph, credentialSecret(ph, data))
+		Expect(ph.Status.Bootstrap.TokenHash).To(Equal(auth.Hash("token")))
+		Expect(ph.Status.Bootstrap.ExpiresAt).To(BeNil())
+		Expect(ph.Status.Bootstrap.BootNonceExpiresAt).To(BeNil())
+	})
+
+	It("leaves status alone for a Secret written before the consumer binding, which authenticates nothing", func() {
+		ph := hostWithStatus()
+		before := ph.Status.DeepCopy()
+		mirror(ph, credentialSecret(ph, map[string][]byte{bootstrapTokenSecretKey: []byte("token")}))
+		Expect(ph.Status).To(Equal(*before))
+	})
+
+	It("clears the mirrored credentials when the Secret is gone, keeping the URL and the consume record", func() {
+		ph := hostWithStatus()
+		older := ph.Status.Bootstrap.URL
+		mirror(ph)
+		bs := ph.Status.Bootstrap
+		Expect(bs.TokenHash).To(BeEmpty())
+		Expect(bs.BootNonceHash).To(BeEmpty())
+		Expect(bs.ExpiresAt).To(BeNil())
+		Expect(bs.URL).To(Equal(older), "the URL names the host, not a claim, and is not cleared with the credentials")
+		Expect(bs.BootNonceConsumedHash).To(Equal(auth.Hash("older-nonce")))
+	})
+
+	It("writes nothing on a host that has no Status.Bootstrap and no Secret", func() {
+		ph := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: hostName, Namespace: ns}}
+		mirror(ph)
+		Expect(ph.Status.Bootstrap).To(BeNil())
+	})
+})
+
+// PhysicalHost.Status.Bootstrap.URL used to be copied from an annotation. The
+// Beskar7Machine controller computed the URL and left it in
+// infrastructure.cluster.x-k8s.io/bootstrap-url, and the PhysicalHost reconciler
+// copied whatever the annotation held, with no check on who wrote it: the one
+// annotation the reconciler turned into status without a binding (D-034,
+// D-037). The URL depends only on --bootstrap-url-base and the host's name, so
+// the reconciler now derives it itself and the annotation is retired. These
+// specs pin the three things that follow: the legitimate flow still publishes
+// the URL, an annotation changes nothing, and the URL's timing and lifetime are
+// the ones status.bootstrap always had.
+
+var _ = Describe("PhysicalHost.Status.Bootstrap.URL is derived by the reconciler, not copied from an annotation", func() {
+	const callbackBase = "https://callback.example.com:8082"
+
+	var (
+		ns       *corev1.Namespace
+		hostR    *PhysicalHostReconciler
+		machineR *Beskar7MachineReconciler
+	)
+
+	BeforeEach(func() {
+		ns = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "bootstrap-url-"}}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		Expect(k8sClient.Create(ctx, bmcCredentialsSecret(ns.Name))).To(Succeed())
+		hostR = &PhysicalHostReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(),
+			Log:                  ctrl.Log.WithName("bootstrap-url-host"),
+			Recorder:             events.NewFakeRecorder(100),
+			RedfishClientFactory: reachableBMC(),
+			BootstrapURLBase:     callbackBase,
+		}
+		machineR = &Beskar7MachineReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(),
+			Log:                  ctrl.Log.WithName("bootstrap-url-machine"),
+			RedfishClientFactory: reachableBMC(),
+		}
+	})
+
+	AfterEach(func() {
+		Expect(k8sClient.Delete(ctx, ns)).To(Succeed())
+	})
+
+	expectedURL := func(key client.ObjectKey) string {
+		return fmt.Sprintf("%s/api/v1/bootstrap/%s/%s", callbackBase, key.Namespace, key.Name)
+	}
+
+	// claimedUnminted creates a claimed InUse host whose machine has not minted
+	// its credentials yet, and returns it with the machine, the host as it stands
+	// before the machine's first pass.
+	claimedUnminted := func(name string) (client.ObjectKey, *infrav1.Beskar7Machine) {
+		machine, _ := consumerWithBootstrapData(ns.Name, name+"-machine", "BOOTSTRAP-URL-"+name)
+		return provisioningHost(ns.Name, name, machine.Name, infrav1.StateInUse, nil), machine
+	}
+
+	// mint has the machine mint the host's credentials through triggerInspection,
+	// as its first pass over a claimed host does.
+	mint := func(key client.ObjectKey, machine *infrav1.Beskar7Machine) {
+		_, err := machineR.triggerInspection(ctx, machineR.Log, machine, getPhysicalHost(key))
+		Expect(err).NotTo(HaveOccurred())
+	}
+
+	It("publishes the URL together with the credentials' hashes once the machine has minted them, and not before", func() {
+		key, machine := claimedUnminted("url-flow-host")
+
+		By("a claimed host whose machine has minted nothing yet: no URL, no hashes")
+		Expect(settlePhysicalHost(hostR, key).Status.Bootstrap).To(BeNil())
+
+		By("the machine minting the credentials, and the host taking them up")
+		mint(key, machine)
+		host := settlePhysicalHost(hostR, key)
+
+		Expect(host.Status.Bootstrap).NotTo(BeNil())
+		Expect(host.Status.Bootstrap.URL).To(Equal(expectedURL(key)))
+		Expect(host.Status.Bootstrap.TokenHash).To(Equal(auth.Hash(callbackTokenOf(key))),
+			"the URL and the token hash appear in the same write, which is what cmd/mock-inspector waits for")
+		Expect(host.Annotations).NotTo(HaveKey(BootstrapURLAnnotation), "nothing signals the URL through an annotation")
+	})
+
+	It("follows --bootstrap-url-base, whatever the trailing slash", func() {
+		key, machine := claimedUnminted("url-base-host")
+		mint(key, machine)
+		Expect(settlePhysicalHost(hostR, key).Status.Bootstrap.URL).To(Equal(expectedURL(key)))
+
+		hostR.BootstrapURLBase = "https://boot.example.net/"
+		Expect(settlePhysicalHost(hostR, key).Status.Bootstrap.URL).To(
+			Equal(fmt.Sprintf("https://boot.example.net/api/v1/bootstrap/%s/%s", key.Namespace, key.Name)))
+	})
+
+	It("keeps the URL when the host is released, as the status always did", func() {
+		key, machine := claimedUnminted("url-release-host")
+		mint(key, machine)
+		Expect(settlePhysicalHost(hostR, key).Status.Bootstrap.URL).To(Equal(expectedURL(key)))
+
+		releasePhysicalHost(key)
+		released := settlePhysicalHost(hostR, key)
+		Expect(released.Spec.ConsumerRef).To(BeNil())
+		Expect(released.Status.Bootstrap).NotTo(BeNil())
+		Expect(released.Status.Bootstrap.URL).To(Equal(expectedURL(key)))
+	})
+
+	DescribeTable("a hand-set bootstrap-url annotation changes nothing and is removed",
+		func(setup func(key client.ObjectKey, machine *infrav1.Beskar7Machine) string) {
+			key, machine := claimedUnminted("url-forged-host")
+			want := setup(key, machine)
+
+			annotateHost(key, BootstrapURLAnnotation, "https://attacker.example.com/api/v1/bootstrap/other/host")
+			host := settlePhysicalHost(hostR, key)
+
+			Expect(host.Annotations).NotTo(HaveKey(BootstrapURLAnnotation), "removed on sight")
+			if want == "" {
+				Expect(host.Status.Bootstrap).To(BeNil(), "an annotation is never promoted into status")
+				return
+			}
+			Expect(host.Status.Bootstrap).NotTo(BeNil())
+			Expect(host.Status.Bootstrap.URL).To(Equal(want), "the URL stays the one the reconciler derives")
+		},
+		Entry("on a claimed host before its machine has minted anything", func(client.ObjectKey, *infrav1.Beskar7Machine) string {
+			return ""
+		}),
+		Entry("on a host that already shows its URL", func(key client.ObjectKey, machine *infrav1.Beskar7Machine) string {
+			mint(key, machine)
+			Expect(settlePhysicalHost(hostR, key).Status.Bootstrap.URL).To(Equal(expectedURL(key)))
+			return expectedURL(key)
+		}),
+	)
+
+	It("removes a stale annotation an older manager left, even one carrying the right value, and derives the URL itself", func() {
+		key, machine := claimedUnminted("url-stale-host")
+		mint(key, machine)
+		annotateHost(key, BootstrapURLAnnotation, expectedURL(key))
+
+		host := settlePhysicalHost(hostR, key)
+
+		Expect(host.Annotations).NotTo(HaveKey(BootstrapURLAnnotation))
+		Expect(host.Status.Bootstrap.URL).To(Equal(expectedURL(key)))
+	})
+})
+
+// validateAndDefault tests — pure unit, no envtest needed.
+var _ = Describe("PhysicalHostReconciler.validateAndDefault", func() {
+	It("should fail when BootstrapURLBase is empty, so a host is never published without a URL", func() {
+		r := &PhysicalHostReconciler{RedfishClientFactory: reachableBMC()}
+		Expect(r.validateAndDefault()).To(MatchError(ContainSubstring("BootstrapURLBase is empty")))
+	})
+
+	It("should succeed when BootstrapURLBase and CleaningTimeout are set", func() {
+		r := &PhysicalHostReconciler{
+			RedfishClientFactory: reachableBMC(),
+			BootstrapURLBase:     "https://example.com:8082",
+			CleaningTimeout:      DefaultCleaningTimeout,
+		}
+		Expect(r.validateAndDefault()).To(Succeed())
+	})
+
+	DescribeTable("should fail on a cleaning timeout of zero or less instead of using the default",
+		func(timeout time.Duration) {
+			r := &PhysicalHostReconciler{
+				RedfishClientFactory: reachableBMC(),
+				BootstrapURLBase:     "https://example.com:8082",
+				CleaningTimeout:      timeout,
+			}
+			Expect(r.validateAndDefault()).To(MatchError(ContainSubstring("must be above zero")))
+		},
+		Entry("zero", time.Duration(0)),
+		Entry("negative", -time.Minute),
+	)
+})
+
+var _ = Describe("bootstrapURL", func() {
+	host := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: "host-01", Namespace: "my-ns"}}
+
+	It("is the same with and without a trailing slash on the base", func() {
+		withSlash := bootstrapURL("https://beskar7-controller-manager.capb7-system.svc:8082/", host)
+		withoutSlash := bootstrapURL("https://beskar7-controller-manager.capb7-system.svc:8082", host)
+		Expect(withSlash).To(Equal(withoutSlash))
+		Expect(withSlash).To(Equal("https://beskar7-controller-manager.capb7-system.svc:8082/api/v1/bootstrap/my-ns/host-01"))
+	})
+
+	It("names the route the callback server serves bootstrap data on", func() {
+		Expect(bootstrapURL("https://mgr:8082", host)).To(Equal("https://mgr:8082/api/v1/bootstrap/my-ns/host-01"))
 	})
 })

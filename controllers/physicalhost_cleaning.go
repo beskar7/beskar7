@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -163,69 +162,6 @@ func forgetCleaningOnClaim(host *infrav1.PhysicalHost) {
 		return
 	}
 	conditions.Delete(host, infrav1.HostCleanedCondition)
-}
-
-// applyCleaningRequest records a changed spec.cleaning.request and, on a held host, starts one new cleaning run.
-func (r *PhysicalHostReconciler) applyCleaningRequest(logger logr.Logger, host *infrav1.PhysicalHost) {
-	request := host.CleaningRequest()
-	if request == host.ObservedCleaningRequest() {
-		return
-	}
-	host.SetObservedCleaningRequest(request)
-	if request == "" || !cleaningHeld(host) || !cleaningEnabled(host) {
-		logger.Info("Recorded spec.cleaning.request without a new run: the host is not held after a failed cleaning run",
-			"request", request, "state", host.Status.State)
-		return
-	}
-	logger.Info("Retrying the cleaning run as requested by spec.cleaning.request", "request", request)
-	enterCleaning(host)
-	r.event(host, corev1.EventTypeNormal, eventCleaningStarted,
-		fmt.Sprintf("Cleaning retried by spec.cleaning.request %q", request))
-}
-
-// applyCleanedRequestAnnotation marks HostCleaned True for a bound /cleaned report on a booted run.
-func (r *PhysicalHostReconciler) applyCleanedRequestAnnotation(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) {
-	val, present := host.Annotations[CleanedRequestAnnotation]
-	if !present {
-		dropCallbackAnnotation(host, CleanedRequestAnnotation)
-		return
-	}
-	if r.verifyCleaningReport(ctx, logger, host, CleanedRequestAnnotation) != callbackBound {
-		return
-	}
-	dropCallbackAnnotation(host, CleanedRequestAnnotation)
-	if val != cleanedRequestValue || host.CleaningStartedAt() == nil {
-		logger.Info("Ignoring a cleaned report the host's cleaning run cannot have sent",
-			"booted", host.CleaningStartedAt() != nil)
-		return
-	}
-	logger.Info("Inspector reported the disks wiped")
-	setTrue(host, infrav1.HostCleanedCondition, infrav1.HostCleanedReason)
-}
-
-// applyCleanFailedRequestAnnotation fails a booted run on a bound /clean-failed report.
-func (r *PhysicalHostReconciler) applyCleanFailedRequestAnnotation(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) {
-	val, present := host.Annotations[CleanFailedRequestAnnotation]
-	if !present {
-		dropCallbackAnnotation(host, CleanFailedRequestAnnotation)
-		return
-	}
-	if r.verifyCleaningReport(ctx, logger, host, CleanFailedRequestAnnotation) != callbackBound {
-		return
-	}
-	dropCallbackAnnotation(host, CleanFailedRequestAnnotation)
-	if host.CleaningStartedAt() == nil || conditions.IsTrue(host, infrav1.HostCleanedCondition) {
-		logger.Info("Ignoring a clean-failed report the host's cleaning run cannot have sent")
-		return
-	}
-	if !strings.HasPrefix(val, cleanFailedReasonPrefix) {
-		val = sanitizeReportedReason(val, cleanFailedReasonPrefix)
-	}
-	r.failCleaning(ctx, logger, host, cleaningFailure{
-		Reason:  infrav1.CleaningFailedReason,
-		Message: val,
-		Outcome: internalmetrics.CleaningOutcomeFailed,
-	})
 }
 
 // cleaningFailure describes how a cleaning run failed.
@@ -426,6 +362,33 @@ func (r *PhysicalHostReconciler) powerOffAfterCleaning(ctx context.Context, pass
 	return nil
 }
 
+// validateCleaningConfig checks the cleaning flags at setup.
+func (r *PhysicalHostReconciler) validateCleaningConfig() error {
+	if r.CleaningTimeout <= 0 {
+		return fmt.Errorf("PhysicalHostReconciler: cleaning timeout %s must be above zero; set --cleaning-timeout",
+			r.CleaningTimeout)
+	}
+	if r.CleaningTimeout >= auth.CleaningTokenLifetime {
+		return fmt.Errorf("PhysicalHostReconciler: cleaning timeout %s must be below the cleaning token lifetime %s",
+			r.CleaningTimeout, auth.CleaningTokenLifetime)
+	}
+	if r.CleaningImageURL == "" {
+		return nil
+	}
+	return validateBootURL("--cleaning-image-url", r.CleaningImageURL)
+}
+
+// eventActionClean is the action of every cleaning event.
+const eventActionClean = "Clean"
+
+// event records a cleaning event when the reconciler has a recorder.
+func (r *PhysicalHostReconciler) event(host *infrav1.PhysicalHost, eventType, reason, message string) {
+	if r.Recorder == nil {
+		return
+	}
+	r.Recorder.Eventf(host, nil, eventType, reason, eventActionClean, "%s", message)
+}
+
 // mintCleaningCredentials replaces whatever the host's bootstrap-token Secret holds with fresh cleaning credentials.
 func (r *PhysicalHostReconciler) mintCleaningCredentials(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
 	existing, err := r.bootstrapTokenSecret(ctx, host)
@@ -496,37 +459,4 @@ func (r *PhysicalHostReconciler) bootstrapTokenSecret(ctx context.Context, host 
 		return nil, fmt.Errorf("get bootstrap-token Secret %s: %w", key.Name, err)
 	}
 	return secret, nil
-}
-
-// validateCleaningConfig checks the cleaning flags at setup.
-func (r *PhysicalHostReconciler) validateCleaningConfig() error {
-	if r.CleaningTimeout <= 0 {
-		return fmt.Errorf("PhysicalHostReconciler: cleaning timeout %s must be above zero; set --cleaning-timeout",
-			r.CleaningTimeout)
-	}
-	if r.CleaningTimeout >= auth.CleaningTokenLifetime {
-		return fmt.Errorf("PhysicalHostReconciler: cleaning timeout %s must be below the cleaning token lifetime %s",
-			r.CleaningTimeout, auth.CleaningTokenLifetime)
-	}
-	if r.CleaningImageURL == "" {
-		return nil
-	}
-	return validateBootURL("--cleaning-image-url", r.CleaningImageURL)
-}
-
-// eventActionClean is the action of every cleaning event.
-const eventActionClean = "Clean"
-
-// verifyCleaningReport checks a cleaning report annotation against the host's cleaning credentials.
-func (r *PhysicalHostReconciler) verifyCleaningReport(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost, key string) callbackVerdict {
-	creds, err := boundCleaningCredentials(ctx, r.bindingReader(), host)
-	return checkCallbackAnnotation(callbackCheck{Logger: logger, Host: host, Key: key, Creds: creds, CredsErr: err})
-}
-
-// event records a cleaning event when the reconciler has a recorder.
-func (r *PhysicalHostReconciler) event(host *infrav1.PhysicalHost, eventType, reason, message string) {
-	if r.Recorder == nil {
-		return
-	}
-	r.Recorder.Eventf(host, nil, eventType, reason, eventActionClean, "%s", message)
 }

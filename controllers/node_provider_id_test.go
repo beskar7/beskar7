@@ -17,6 +17,10 @@ limitations under the License.
 package controllers
 
 import (
+	"errors"
+	"strings"
+	"unicode/utf8"
+
 	"context"
 	"testing"
 	"time"
@@ -471,3 +475,193 @@ var _ = Describe("Node providerID on the workload cluster (#297)", func() {
 		Expect(node.Spec.ProviderID).To(Equal(foreignProviderID))
 	})
 })
+
+// boundedMessageMaxLen is far above a bounded message and far below a raw hostileWorkloadValue.
+const boundedMessageMaxLen = 2048
+
+// hostileWorkloadValue is what a tenant's cluster can send: multi-line, multibyte and ~20 KB long.
+func hostileWorkloadValue() string {
+	return "b7://evil/\nINFO forged log line " + strings.Repeat("ü", 10_000)
+}
+
+func expectBounded(g Gomega, s string) {
+	g.Expect(len(s)).To(BeNumerically("<", boundedMessageMaxLen))
+	g.Expect(s).NotTo(ContainSubstring("\n"))
+	g.Expect(utf8.ValidString(s)).To(BeTrue())
+}
+
+func TestBoundWorkloadValue(t *testing.T) {
+	atLimit := strings.Repeat("a", workloadValueMaxLen)
+	cases := map[string]struct {
+		in   string
+		want string
+	}{
+		"short value is unchanged":    {in: foreignProviderID, want: foreignProviderID},
+		"value at the limit is kept":  {in: atLimit, want: atLimit},
+		"value over the limit is cut": {in: atLimit + "b", want: atLimit + workloadValueCutMarker},
+		// "a" shifts every two-byte "ü" so the cut lands inside one; the half rune is dropped.
+		"cut never splits a rune": {
+			in:   "a" + strings.Repeat("ü", workloadValueMaxLen),
+			want: "a" + strings.Repeat("ü", (workloadValueMaxLen-1)/2) + workloadValueCutMarker,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			g := NewWithT(t)
+			got := boundWorkloadValue(tc.in)
+			g.Expect(got).To(Equal(tc.want))
+			g.Expect(utf8.ValidString(got)).To(BeTrue())
+		})
+	}
+}
+
+func TestReconcileNodeProviderID_MismatchBoundsNodeProviderID(t *testing.T) {
+	g := NewWithT(t)
+	f := newNodeProviderIDFixture(nodeProviderIDTestNamespace)
+	workload := workloadWith(t, registeredNode(hostileWorkloadValue()))
+	cache := clustercache.NewFakeClusterCache(workload, f.clusterKey())
+
+	_, err := nodeProviderIDCase{fixture: f, workload: workload, cache: cache}.run(t)
+
+	g.Expect(err).NotTo(HaveOccurred())
+	cond := nodeProviderIDCondition(f.b7machine)
+	g.Expect(cond.Reason).To(Equal(infrav1.NodeProviderIDMismatchReason))
+	expectBounded(g, cond.Message)
+}
+
+func TestReconcileNodeProviderID_ReadErrorIsBounded(t *testing.T) {
+	g := NewWithT(t)
+	f := newNodeProviderIDFixture(nodeProviderIDTestNamespace)
+	workload := interceptor.NewClient(workloadWith(t).(client.WithWatch), interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return errors.New(hostileWorkloadValue())
+		},
+	})
+	cache := clustercache.NewFakeClusterCache(workload, f.clusterKey())
+
+	_, err := nodeProviderIDCase{fixture: f, workload: workload, cache: cache}.run(t)
+
+	g.Expect(err).NotTo(HaveOccurred())
+	cond := nodeProviderIDCondition(f.b7machine)
+	g.Expect(cond.Reason).To(Equal(infrav1.WorkloadClusterUnreachableReason))
+	expectBounded(g, cond.Message)
+}
+
+func TestReconcileNodeProviderID_PatchErrorIsBounded(t *testing.T) {
+	g := NewWithT(t)
+	f := newNodeProviderIDFixture(nodeProviderIDTestNamespace)
+	workload := interceptor.NewClient(workloadWith(t, registeredNode("")).(client.WithWatch), interceptor.Funcs{
+		Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			return errors.New(hostileWorkloadValue())
+		},
+	})
+	cache := clustercache.NewFakeClusterCache(workload, f.clusterKey())
+
+	_, err := nodeProviderIDCase{fixture: f, workload: workload, cache: cache}.run(t)
+
+	g.Expect(err).To(HaveOccurred())
+	expectBounded(g, err.Error())
+}
+
+func TestParseProviderID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		in          string
+		wantNS      string
+		wantName    string
+		wantErr     bool
+		errContains string
+	}{
+		{
+			name:     "happy path",
+			in:       "b7://default/worker-1",
+			wantNS:   "default",
+			wantName: "worker-1",
+		},
+		{
+			name:        "missing prefix",
+			in:          "provider://x/y",
+			wantErr:     true,
+			errContains: "b7://",
+		},
+		{
+			name:        "empty rest after prefix",
+			in:          "b7://",
+			wantErr:     true,
+			errContains: "b7://",
+		},
+		{
+			name:        "no slash after prefix — single segment",
+			in:          "b7://justname",
+			wantErr:     true,
+			errContains: "b7://",
+		},
+		{
+			name:        "empty namespace — leading slash",
+			in:          "b7:///name",
+			wantErr:     true,
+			errContains: "b7://",
+		},
+		{
+			name:        "empty name — trailing slash",
+			in:          "b7://ns/",
+			wantErr:     true,
+			errContains: "b7://",
+		},
+		{
+			// BUG-3: the old hand-rolled loop returned ("ns", "name/extra", nil).
+			name:        "multi-segment name contains slash",
+			in:          "b7://ns/name/extra",
+			wantErr:     true,
+			errContains: "'/'",
+		},
+		{
+			// Trailing whitespace in namespace: passes through as data. Kubernetes
+			// would reject this name at admission, so we don't need a second gate here.
+			name:     "namespace with trailing space — accepted as data",
+			in:       "b7://ns /name",
+			wantNS:   "ns ",
+			wantName: "name",
+		},
+		{
+			// Trailing newline in name: same reasoning — accept as data; the API server
+			// enforces k8s name rules on write.
+			name:     "name with trailing newline — accepted as data",
+			in:       "b7://ns/name\n",
+			wantNS:   "ns",
+			wantName: "name\n",
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc // capture range variable
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotNS, gotName, err := parseProviderID(tc.in)
+
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseProviderID(%q) returned nil error; want error containing %q",
+						tc.in, tc.errContains)
+				}
+				if tc.errContains != "" && !strings.Contains(err.Error(), tc.errContains) {
+					t.Fatalf("parseProviderID(%q) error = %q; want it to contain %q",
+						tc.in, err.Error(), tc.errContains)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("parseProviderID(%q) unexpected error: %v", tc.in, err)
+			}
+			if gotNS != tc.wantNS {
+				t.Errorf("parseProviderID(%q) namespace = %q; want %q", tc.in, gotNS, tc.wantNS)
+			}
+			if gotName != tc.wantName {
+				t.Errorf("parseProviderID(%q) name = %q; want %q", tc.in, gotName, tc.wantName)
+			}
+		})
+	}
+}

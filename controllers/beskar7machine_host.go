@@ -32,9 +32,11 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
+	kerrors "k8s.io/apimachinery/pkg/util/errors"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 // hostPlacementSelector returns the label selector a PhysicalHost must satisfy
@@ -422,4 +424,179 @@ func releasedMidRun(host *infrav1.PhysicalHost) bool {
 		return true
 	}
 	return false
+}
+
+// availableHostListOptions lists the Available hosts in namespace that match selector.
+func availableHostListOptions(namespace string, selector labels.Selector) []client.ListOption {
+	opts := []client.ListOption{
+		client.InNamespace(namespace),
+		client.MatchingFields{PhysicalHostStateIndex: string(infrav1.StateAvailable)},
+	}
+	if selector == nil || selector.Empty() {
+		return opts
+	}
+	// Applied together with the field index: the cache resolves the index
+	// first and filters labels in memory, so this stays bounded by the number
+	// of free hosts.
+	return append(opts, client.MatchingLabelsSelector{Selector: selector})
+}
+
+// noClaimableHostNote says how many Available hosts the claim skipped and why,
+// so the operator looks at the host's NetworkDataReady condition or inspection
+// report. Empty when none was skipped or the hosts cannot be listed.
+func (r *Beskar7MachineReconciler) noClaimableHostNote(
+	ctx context.Context,
+	b7machine *infrav1.Beskar7Machine,
+	placement labels.Selector,
+) string {
+	search, ok, err := r.claimSearch(ctx, b7machine)
+	if err != nil || !ok {
+		return ""
+	}
+	selector, err := search.claimSelector(placement)
+	if err != nil {
+		return ""
+	}
+	hosts, err := r.listClaimCandidates(ctx, search, selector)
+	if err != nil {
+		return ""
+	}
+	var unwiped, network, noReport, short int
+	for i := range hosts {
+		h := &hosts[i]
+		if search.unwiped(h) {
+			unwiped++
+		}
+		if !search.claimable(h) {
+			continue
+		}
+		switch skip, _ := claimSkip(b7machine, h); skip {
+		case claimSkipNetworkData:
+			network++
+		case claimSkipNoReport:
+			noReport++
+		case claimSkipHardware:
+			short++
+		}
+	}
+	var note string
+	if unwiped > 0 {
+		note += fmt.Sprintf("; %d Available pool member(s) skipped because their disks were not wiped since the last "+
+			"claim, see their %s condition", unwiped, infrav1.HostCleanedCondition)
+	}
+	if network > 0 {
+		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because their network data is not ready, see their %s condition",
+			network, infrav1.NetworkDataReadyCondition)
+	}
+	if noReport > 0 {
+		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because they have no inspection report to match hardwareRequirements against",
+			noReport)
+	}
+	if short > 0 {
+		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because their inspection report does not meet hardwareRequirements",
+			short)
+	}
+	return note
+}
+
+// reconcileDelete handles deletion. The sequence is:
+//  1. Locate the PhysicalHost this machine claimed (by ConsumerRef ownership).
+//  2. Best-effort Redfish cleanup: ClearBootSourceOverride and a power-off,
+//     which for a graceful one is confirmed before the host is released
+//     (releaseHostPower).
+//  3. Patch ConsumerRef = nil on the PhysicalHost spec.
+//  4. Remove the Beskar7Machine finalizer.
+//
+// Release keys off ConsumerRef ownership, NOT ProviderID. ProviderID is only set
+// once inspection completes (handleReadyHost), but ConsumerRef is set much earlier
+// at claim time, so a machine deleted mid-inspection has a claimed host with no
+// ProviderID. Keying release off ProviderID would skip the release entirely in
+// that window and strand the host in InUse with a dangling ConsumerRef (#107).
+//
+// Redfish cleanup is skipped when the ForceReleaseAnnotation is "true" (BMC
+// permanently unreachable) or when the credentials Secret no longer exists.
+// Neither case strands the finalizer: errors from Redfish are logged and
+// swallowed so that a dead BMC cannot block object deletion.
+//
+// While a graceful shutdown is unconfirmed the pass returns a RequeueAfter with
+// the claim and the finalizer in place, so the host cannot be claimed, and
+// powered on for the next machine, while a force-off for the last one is still
+// to come.
+func (r *Beskar7MachineReconciler) reconcileDelete(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine) (ctrl.Result, error) {
+	logger.Info("Reconciling deletion")
+	r.forgetTargetImageDigest(client.ObjectKeyFromObject(b7machine))
+
+	host, err := r.findClaimedHostForRelease(ctx, logger, b7machine)
+	if err != nil {
+		logger.Error(err, "Failed to look up claimed host during deletion")
+		return ctrl.Result{}, err
+	}
+	if host != nil {
+		if _, movingAway := b7machine.Annotations[clusterctlDeleteForMoveAnnotation]; movingAway {
+			// The source side of a clusterctl move: this Beskar7Machine's
+			// deletion is only clearing the way for the pair now live on the
+			// target, which claims the same host with the same ProviderID
+			// (D-028). Powering it off or releasing the claim here would
+			// stop a node that must keep serving, for no benefit — the
+			// source object is going away either way.
+			logger.Info("Beskar7Machine carries the clusterctl delete-for-move annotation; leaving its PhysicalHost claimed and powered as-is", "host", host.Name)
+			if host.Namespace != b7machine.Namespace {
+				// A pool host lives in another namespace, so this move does not take it along.
+				logger.Info("The PhysicalHost is in another namespace and is not moved with this machine; "+
+					"move its namespace too, and the moved machine finds it again by its providerID",
+					"host", client.ObjectKeyFromObject(host), "pool", host.Spec.ConsumerPool)
+			}
+		} else {
+			forceRelease := b7machine.Annotations[ForceReleaseAnnotation] == "true"
+			if forceRelease {
+				logger.Info("ForceReleaseAnnotation set; skipping Redfish power-off and boot-override clear")
+			} else if wait := r.releaseHostPower(ctx, logger, b7machine, host); wait > 0 {
+				return ctrl.Result{RequeueAfter: wait}, nil
+			}
+			// Always clear ConsumerRef, and the pool it was claimed through, on the host spec.
+			base := host.DeepCopy()
+			host.Spec.ConsumerRef = nil
+			host.Spec.ConsumerPool = ""
+			if err := r.Patch(ctx, host, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+				if apierrors.IsConflict(err) {
+					return ctrl.Result{RequeueAfter: requeueShortly}, nil
+				}
+				logger.Error(err, "Failed to release host")
+				return ctrl.Result{}, err
+			}
+			r.booted.Delete(host.UID)
+			logger.Info("Released PhysicalHost", "host", host.Name)
+		}
+	}
+	r.forgetClaim(b7machine)
+
+	if controllerutil.RemoveFinalizer(b7machine, Beskar7MachineFinalizer) {
+		logger.Info("Removing finalizer")
+	}
+	return ctrl.Result{}, nil
+}
+
+// deletedBeforePatch reports whether a failed patch of a Beskar7Machine that
+// is being deleted failed only because the object is already gone. A pass
+// working from a cached copy runs the deletion again after an earlier pass
+// removed the last finalizer; that is not an error.
+func deletedBeforePatch(b7machine *infrav1.Beskar7Machine, err error) bool {
+	if b7machine.DeletionTimestamp.IsZero() {
+		return false
+	}
+	return onlyNotFound(err)
+}
+
+// onlyNotFound reports whether err, or every error of the patch helper's aggregate in it, is NotFound.
+func onlyNotFound(err error) bool {
+	var agg kerrors.Aggregate
+	if errors.As(err, &agg) {
+		for _, e := range agg.Errors() {
+			if !apierrors.IsNotFound(e) {
+				return false
+			}
+		}
+		return len(agg.Errors()) > 0
+	}
+	return apierrors.IsNotFound(err)
 }

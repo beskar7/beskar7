@@ -1,10 +1,25 @@
+/*
+Copyright 2024 The Beskar7 Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package controllers
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,10 +33,8 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
-	"github.com/beskar7/beskar7/internal/auth"
 	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
@@ -477,7 +490,7 @@ var _ = Describe("PhysicalHost Controller", func() {
 			// A plain error is not a network-level failure (see
 			// internalredfish.IsTransientConnectionError); that path returns a
 			// flat RequeueAfter instead and is covered in
-			// physicalhost_transient_retry_test.go.
+			// physicalhost_state_test.go.
 			By("Creating reconciler that fails connection")
 			failedReconciler := &PhysicalHostReconciler{
 				Client:   k8sClient,
@@ -857,144 +870,5 @@ var _ = Describe("PhysicalHost Controller", func() {
 				g.Expect(resumedPh.Finalizers).To(ContainElement(PhysicalHostFinalizer))
 			}, time.Second*10, time.Millisecond*250).Should(Succeed())
 		})
-	})
-})
-
-// The retired annotations (the credentials since D-029, the bootstrap URL
-// since the reconciler derives it) are removed on sight and never read. Pure
-// unit; no I/O.
-var _ = Describe("dropRetiredAnnotations", func() {
-	r := &PhysicalHostReconciler{Log: ctrl.Log.WithName("retired-annotations-test")}
-
-	It("removes every key, whatever it carries, and leaves status and every other annotation alone", func() {
-		ph := &infrav1.PhysicalHost{
-			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
-				BootstrapTokenAnnotation:    `{"hash":"` + strings.Repeat("a", 64) + `"}`,
-				BootNonceAnnotation:         "not-even-json",
-				BootstrapURLAnnotation:      "https://attacker.example.com/api/v1/bootstrap/ns/host",
-				InspectionRequestAnnotation: "inspect",
-			}},
-		}
-		r.dropRetiredAnnotations(r.Log, ph)
-		Expect(ph.Annotations).To(Equal(map[string]string{InspectionRequestAnnotation: "inspect"}))
-		Expect(ph.Status.Bootstrap).To(BeNil(), "an annotation is never promoted into status")
-	})
-
-	It("is a no-op when none is present", func() {
-		ph := &infrav1.PhysicalHost{}
-		r.dropRetiredAnnotations(r.Log, ph)
-		Expect(ph.Annotations).To(BeNil())
-	})
-})
-
-// mirrorBootstrapCredentials copies the Secret's hashes and lifetimes into
-// status for operators; nothing authenticates against the copy (D-029). Pure
-// unit against a fake client.
-var _ = Describe("mirrorBootstrapCredentials", func() {
-	const ns, hostName = "mirror-ns", "mirror-host"
-	var (
-		now        time.Time
-		consumedAt metav1.Time
-	)
-	BeforeEach(func() {
-		now = time.Now().Truncate(time.Second)
-		consumedAt = metav1.NewTime(now.Add(-time.Minute))
-	})
-
-	const (
-		mirrorBase = "https://callback.example.com"
-		derivedURL = mirrorBase + "/api/v1/bootstrap/mirror-ns/mirror-host"
-	)
-	mirrorWith := func(base string, ph *infrav1.PhysicalHost, objs ...client.Object) {
-		r := &PhysicalHostReconciler{
-			Client:           fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(objs...).Build(),
-			Log:              ctrl.Log.WithName("mirror-test"),
-			BootstrapURLBase: base,
-		}
-		r.mirrorBootstrapCredentials(ctx, r.Log, ph)
-	}
-	mirror := func(ph *infrav1.PhysicalHost, objs ...client.Object) {
-		mirrorWith(mirrorBase, ph, objs...)
-	}
-	hostWithStatus := func() *infrav1.PhysicalHost {
-		return &infrav1.PhysicalHost{
-			ObjectMeta: metav1.ObjectMeta{Name: hostName, Namespace: ns},
-			Status: infrav1.PhysicalHostStatus{Bootstrap: &infrav1.BootstrapStatus{
-				URL:                   "https://older-callback.example.com/api/v1/bootstrap/mirror-ns/mirror-host",
-				TokenHash:             auth.Hash("older-token"),
-				BootNonceHash:         auth.Hash("older-nonce"),
-				BootNonceConsumedAt:   &consumedAt,
-				BootNonceConsumedHash: auth.Hash("older-nonce"),
-			}},
-		}
-	}
-
-	It("mirrors the bound Secret's hashes and lifetimes with the URL it derives, and leaves the consume record alone", func() {
-		ph := hostWithStatus()
-		data := boundCredentialData("mirror-machine", "token", time.Hour, "nonce", 10*time.Minute)
-		data[bootstrapTokenIssuedAtSecretKey] = credentialTime(now)
-		mirror(ph, credentialSecret(ph, data))
-
-		bs := ph.Status.Bootstrap
-		Expect(bs.TokenHash).To(Equal(auth.Hash("token")))
-		Expect(bs.IssuedAt.Time).To(BeTemporally("==", now))
-		Expect(bs.ExpiresAt.Time).To(BeTemporally("~", now.Add(time.Hour), 2*time.Second))
-		Expect(bs.BootNonceHash).To(Equal(auth.Hash("nonce")))
-		Expect(bs.BootNonceExpiresAt.Time).To(BeTemporally("~", now.Add(10*time.Minute), 2*time.Second))
-		Expect(bs.URL).To(Equal(derivedURL), "derived from the reconciler's base, replacing the older base's URL")
-		Expect(bs.BootNonceConsumedAt).To(Equal(&consumedAt), "the consume record is the /boot handler's (D-010)")
-		Expect(bs.BootNonceConsumedHash).To(Equal(auth.Hash("older-nonce")))
-	})
-
-	It("publishes the URL with the hashes on a host that has no Status.Bootstrap yet", func() {
-		ph := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: hostName, Namespace: ns}}
-		mirror(ph, credentialSecret(ph, boundCredentialData("mirror-machine", "token", time.Hour, "nonce", 10*time.Minute)))
-		Expect(ph.Status.Bootstrap).NotTo(BeNil())
-		Expect(ph.Status.Bootstrap.TokenHash).To(Equal(auth.Hash("token")))
-		Expect(ph.Status.Bootstrap.URL).To(Equal(derivedURL))
-	})
-
-	It("publishes no URL when the reconciler has no base, and leaves the one the status holds", func() {
-		ph := hostWithStatus()
-		older := ph.Status.Bootstrap.URL
-		mirrorWith("", ph, credentialSecret(ph, boundCredentialData("mirror-machine", "token", time.Hour, "nonce", 10*time.Minute)))
-		Expect(ph.Status.Bootstrap.TokenHash).To(Equal(auth.Hash("token")))
-		Expect(ph.Status.Bootstrap.URL).To(Equal(older))
-	})
-
-	It("mirrors a missing or malformed expiry as absent, as the verifier reads it", func() {
-		ph := hostWithStatus()
-		data := boundCredentialData("mirror-machine", "token", time.Hour, "nonce", time.Minute)
-		data[bootstrapTokenExpiresAtSecretKey] = []byte("next tuesday")
-		delete(data, bootNonceExpiresAtSecretKey)
-		mirror(ph, credentialSecret(ph, data))
-		Expect(ph.Status.Bootstrap.TokenHash).To(Equal(auth.Hash("token")))
-		Expect(ph.Status.Bootstrap.ExpiresAt).To(BeNil())
-		Expect(ph.Status.Bootstrap.BootNonceExpiresAt).To(BeNil())
-	})
-
-	It("leaves status alone for a Secret written before the consumer binding, which authenticates nothing", func() {
-		ph := hostWithStatus()
-		before := ph.Status.DeepCopy()
-		mirror(ph, credentialSecret(ph, map[string][]byte{bootstrapTokenSecretKey: []byte("token")}))
-		Expect(ph.Status).To(Equal(*before))
-	})
-
-	It("clears the mirrored credentials when the Secret is gone, keeping the URL and the consume record", func() {
-		ph := hostWithStatus()
-		older := ph.Status.Bootstrap.URL
-		mirror(ph)
-		bs := ph.Status.Bootstrap
-		Expect(bs.TokenHash).To(BeEmpty())
-		Expect(bs.BootNonceHash).To(BeEmpty())
-		Expect(bs.ExpiresAt).To(BeNil())
-		Expect(bs.URL).To(Equal(older), "the URL names the host, not a claim, and is not cleared with the credentials")
-		Expect(bs.BootNonceConsumedHash).To(Equal(auth.Hash("older-nonce")))
-	})
-
-	It("writes nothing on a host that has no Status.Bootstrap and no Secret", func() {
-		ph := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: hostName, Namespace: ns}}
-		mirror(ph)
-		Expect(ph.Status.Bootstrap).To(BeNil())
 	})
 })

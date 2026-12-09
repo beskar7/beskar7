@@ -6,9 +6,9 @@ Two short examples demonstrating the security knobs Beskar7 actually enforces. T
 
 | Control | Enforced by |
 |---|---|
-| BMC TLS verification with optional custom CA bundle | `PhysicalHost.spec.redfishConnection.{insecureSkipVerify, caBundleSecretRef}` (`controllers/redfish_tls.go`) |
+| BMC TLS verification with optional custom CA bundle | `PhysicalHost.spec.redfishConnection.{insecureSkipVerify, caBundleSecretRef}` (`controllers/bmc_access.go`) |
 | BMC credentials in a Secret | `PhysicalHost.spec.redfishConnection.credentialsSecretRef` |
-| Per-host bearer token on `:8082` (inspection POST + bootstrap GET) | `internal/auth/token.go` + `controllers/inspection_handler.go` |
+| Per-host bearer token on `:8082` (inspection POST + bootstrap GET) | `internal/auth/token.go` + `controllers/callback_server.go` |
 | Per-namespace Secret/ConfigMap RBAC scope | `config/rbac/role.yaml` (`SEC-2 / D-007`) |
 | Pod security context | `config/manager/manager.yaml` and `charts/beskar7/templates/deployment.yaml` |
 | NetworkPolicy on `:8082`, `:8443`, `:9443` | `charts/beskar7/templates/networkpolicy.yaml` |

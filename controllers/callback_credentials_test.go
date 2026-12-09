@@ -26,12 +26,15 @@ import (
 	"strings"
 	"time"
 
+	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	"github.com/beskar7/beskar7/internal/auth"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -41,10 +44,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
-	"github.com/beskar7/beskar7/internal/auth"
-	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
 // Callback credentials used to be read from PhysicalHost.Status.Bootstrap, and
@@ -666,5 +665,59 @@ var _ = Describe("Callback credentials come only from the host's bootstrap-token
 			expectLegacyCredentialsRejected(key, token, nonce, "READY-BOOTSTRAP-DATA")
 			Expect(getCredentialSecret(key).ResourceVersion).To(Equal(before.ResourceVersion))
 		})
+	})
+})
+
+var _ = Describe("Cleaning credentials on a claimed host", func() {
+	var ns *corev1.Namespace
+
+	BeforeEach(func() {
+		ns = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "cleaning-purpose-"}}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+	})
+
+	AfterEach(func() {
+		Expect(k8sClient.Delete(ctx, ns)).To(Succeed())
+	})
+
+	// markForCleaning turns the host's claim credentials into a cleaning run's, keeping the consumer,
+	// so only the purpose tells them apart.
+	markForCleaning := func(key client.ObjectKey) {
+		secret := getCredentialSecret(key)
+		secret.Data[bootstrapPurposeSecretKey] = []byte(credentialPurposeClean)
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+	}
+
+	It("refuses them on the claim routes, even when they name the host's consumer", func() {
+		key := provisioningHost(ns.Name, "purpose-claim", "purpose-claim-machine", infrav1.StateDeploying, nil)
+		token := ensureCallbackCredentials(key)
+		markForCleaning(key)
+
+		_, _, err := boundBootstrapCredentials(ctx, claimReader{Reader: k8sClient}, getPhysicalHost(key))
+		Expect(err).To(MatchError(ContainSubstring("not a claim")))
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap/"+key.Namespace+"/"+key.Name, nil)
+		req.SetPathValue("namespace", key.Namespace)
+		req.SetPathValue("hostName", key.Name)
+		Expect(newBearerTokenVerifier(claimReader{Reader: k8sClient}, ctrl.Log)(token, req)).NotTo(Succeed())
+	})
+
+	It("are replaced with fresh claim credentials when the machine mints", func() {
+		const machineName = "purpose-remint-machine"
+		key := provisioningHost(ns.Name, "purpose-remint", machineName, infrav1.StateInUse, nil)
+		cleaningToken := ensureCallbackCredentials(key)
+		markForCleaning(key)
+		machine := &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{
+			Name: machineName, Namespace: ns.Name, UID: types.UID(fixtureConsumerUID),
+		}}
+		r := &Beskar7MachineReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Log: ctrl.Log}
+
+		creds := ensureCredentials(r, machine, getPhysicalHost(key), time.Now())
+
+		Expect(creds.purpose).To(Equal(credentialPurposeClaim))
+		Expect(creds.token).NotTo(Equal(cleaningToken), "a cleaning run's token never carries into a claim")
+		stored := readBootstrapCredentials(getCredentialSecret(key))
+		Expect(stored.forCleaning()).To(BeFalse())
+		Expect(stored.consumer).To(Equal(machineName))
 	})
 })
