@@ -128,6 +128,16 @@ authorizes one fetch of the bearer token and boot parameters. Serving it over
 plain HTTP exposes it to a network attacker before it is consumed (see §8 of
 `docs/inspector-contract.md`).
 
+The MAC does not authenticate anything. Hosts broadcast it on the provisioning
+network, so anything there can ask your boot service for another host's nonce
+URL, fetch `/boot` before that host does, and get its bearer token. The same
+holds for any other identifier you key the lookup on, such as the SMBIOS UUID.
+Your boot service sits inside the trust boundary, so the provisioning network
+must be trusted: anything on it that can reach the boot service and `:8082`
+while a host boots can take that host's token. Keep tenant workloads off it:
+either provisioned nodes leave it (a separate NIC or VLAN), or you accept that
+one node on it can race another's boot.
+
 ### Step 3: controller renders the complete per-host iPXE script
 
 The controller's `/boot` handler (`GET /api/v1/boot/{namespace}/{hostName}/{nonce}`)
