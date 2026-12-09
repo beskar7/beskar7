@@ -251,7 +251,7 @@ What bounds it, enforced in code:
 
 **NetworkPolicy.** The chart's NetworkPolicy allows egress to TCP 443 but not to 6443, the usual API server port. With `networkPolicy.enabled` and `nodeProviderID.enabled` both on, the chart adds egress to the ports in `nodeProviderID.apiServerPorts` (default `[6443]`). Narrow that rule to your workload clusters' addresses if you can.
 
-Source: `setupNodeProviderIDClusterCache` in `cmd/manager/main.go`; `controllers/node_provider_id.go`. Tests: `TestSetupManager` in `cmd/manager`; `controllers/node_provider_id_*_test.go`.
+Source: `setupNodeProviderIDClusterCache` in `cmd/manager/main.go`; `controllers/node_provider_id.go`. Tests: `TestSetupManager` in `cmd/manager`; `controllers/node_provider_id*_test.go`.
 
 ## Configuration entry points
 
