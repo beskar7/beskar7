@@ -302,6 +302,70 @@ var _ = Describe("Purpose-scoped callback credentials", func() {
 		})
 	})
 
+	Describe("the controller's check of an accepted report", func() {
+		const digest = "report-digest"
+
+		var (
+			host *infrav1.PhysicalHost
+			r    *PhysicalHostReconciler
+		)
+
+		// accepted returns host carrying a report the handler signed with run-1's credentials.
+		accepted := func(host *infrav1.PhysicalHost) *infrav1.PhysicalHost {
+			creds := readBootstrapCredentials(credentialSecret(host, inspectCredentialData(inspectFixtureRunID)))
+			binder, err := newCallbackBinder(host, creds)
+			Expect(err).NotTo(HaveOccurred())
+			signed := host.DeepCopy()
+			binder.setAnnotation(signed, InspectionResultAnnotation, "cm", digest)
+			return signed
+		}
+
+		BeforeEach(func() {
+			host = onboardingHost(inspectFixtureRunID)
+			secret := credentialSecret(host, inspectCredentialData(inspectFixtureRunID))
+			r = &PhysicalHostReconciler{Client: fakeReader(secret), Scheme: k8sClient.Scheme()}
+		})
+
+		It("keeps a report accepted while booting after the run times out", func() {
+			signed := accepted(host)
+			signed.Status.Inspection.Phase = infrav1.InspectionPhaseTimeout
+			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackBound))
+			Expect(signed.Annotations).To(HaveKey(InspectionResultAnnotation))
+		})
+
+		It("keeps it after the host has left Onboarding", func() {
+			signed := accepted(host)
+			signed.Status.State = infrav1.StateAvailable
+			signed.Status.Inspection.Phase = infrav1.InspectionPhaseTimeout
+			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackBound))
+		})
+
+		It("still refuses a new report at the door once the run has timed out", func() {
+			timedOut := host.DeepCopy()
+			timedOut.Status.Inspection.Phase = infrav1.InspectionPhaseTimeout
+			_, err := boundInspectCredentials(ctx, r.Client, timedOut)
+			Expect(err).To(MatchError(errNotOnboarding))
+		})
+
+		It("removes a report signed for another run", func() {
+			signed := accepted(host)
+			signed.Status.Inspection.RunID = "run-2"
+			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackRejected))
+			Expect(signed.Annotations).NotTo(HaveKey(InspectionResultAnnotation))
+		})
+
+		It("removes it once the host is claimed", func() {
+			signed := accepted(host)
+			signed.Spec.ConsumerRef = &corev1.ObjectReference{
+				Kind:       "Beskar7Machine",
+				APIVersion: InfrastructureAPIVersion,
+				Name:       inspectFixtureMachine,
+				Namespace:  inspectFixtureNamespace,
+			}
+			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackRejected))
+		})
+	})
+
 	Describe("mintInspectCredentials and retireInspectCredentials", func() {
 		var (
 			host *infrav1.PhysicalHost
@@ -374,16 +438,15 @@ var _ = Describe("Purpose-scoped callback credentials", func() {
 			Expect(err).To(MatchError(errBootstrapSecretNotOwned))
 		})
 
-		It("cuts the token to the grace on retire, expires the nonce, and never hands the cut token out again", func() {
+		It("expires the token and the nonce at once on retire, and never hands the token out again", func() {
 			first, err := r.mintInspectCredentials(ctx, host, inspectFixtureRunID)
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(r.retireInspectCredentials(ctx, ctrl.Log, host)).To(Succeed())
-			cut := stored()
-			Expect(cut.token).To(Equal(first.token), "a report already in flight can still land")
-			Expect(cut.tokenExpiresAt).To(BeTemporally("<=", time.Now().Add(auth.TokenReadyGrace)))
-			Expect(cut.nonceValid(time.Now().Add(time.Second))).To(BeFalse())
-			Expect(host.Status.Bootstrap.ExpiresAt.Time).To(BeTemporally("~", cut.tokenExpiresAt, time.Second))
+			retired := stored()
+			Expect(retired.tokenValid(time.Now())).To(BeFalse(), "no grace: the run is over")
+			Expect(retired.nonceValid(time.Now())).To(BeFalse())
+			Expect(host.Status.Bootstrap.ExpiresAt.Time).To(BeTemporally("~", retired.tokenExpiresAt, time.Second))
 
 			again, err := r.mintInspectCredentials(ctx, host, inspectFixtureRunID)
 			Expect(err).NotTo(HaveOccurred())

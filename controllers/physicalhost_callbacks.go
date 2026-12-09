@@ -437,12 +437,14 @@ func (r *PhysicalHostReconciler) verifyCleaningReport(ctx context.Context, logge
 }
 
 // verifyInspectionResult checks the inspection-result annotation against the
-// onboarding run's credentials on an Onboarding host, and the claim's otherwise.
+// onboarding run's credentials on an unclaimed host with a run ID, and the
+// claim's otherwise. It does not ask whether the run is still booting: a report
+// the handler accepted stays bound to its run after the run ends.
 func (r *PhysicalHostReconciler) verifyInspectionResult(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost, digest string) callbackVerdict {
-	if host.Status.State != infrav1.StateOnboarding {
+	if host.Spec.ConsumerRef != nil || host.InspectionRunID() == "" {
 		return verifyCallbackAnnotation(ctx, r.bindingClaims(), logger, host, InspectionResultAnnotation, digest)
 	}
-	creds, err := boundInspectCredentials(ctx, r.bindingReader(), host)
+	creds, err := inspectRunCredentials(ctx, r.bindingReader(), host)
 	return checkCallbackAnnotation(callbackCheck{
 		Logger:   logger,
 		Host:     host,

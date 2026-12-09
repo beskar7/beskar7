@@ -98,18 +98,18 @@ func (r *PhysicalHostReconciler) mintInspectCredentials(ctx context.Context, hos
 	return creds, nil
 }
 
-// inspectCredentialsReusable reports whether creds are runID's inspect
-// credentials with more than auth.TokenReadyGrace left, so a token that
-// retireInspectCredentials has cut is never handed out again.
+// inspectCredentialsReusable reports whether creds are runID's unexpired inspect
+// credentials, so a token retireInspectCredentials has expired is never handed out again.
 func inspectCredentialsReusable(creds bootstrapCredentials, runID string, now time.Time) bool {
 	return creds.forInspection() && creds.consumer == "" && creds.runID == runID &&
-		creds.nonce != "" && creds.tokenValid(now.Add(auth.TokenReadyGrace))
+		creds.nonce != "" && creds.tokenValid(now)
 }
 
-// retireInspectCredentials cuts the host's inspect token to auth.TokenReadyGrace
-// and expires its boot nonce, once the run's report is applied or the run has
-// timed out. The grace lets a report already in flight land. Credentials of any
-// other purpose are left alone.
+// retireInspectCredentials expires the host's inspect token and boot nonce at
+// once, when the run's report is applied or the run has timed out. No grace:
+// once the run is not booting no callback gets in (boundInspectCredentials),
+// and a report accepted before that is checked without the token's expiry
+// (inspectRunCredentials). Credentials of any other purpose are left alone.
 func (r *PhysicalHostReconciler) retireInspectCredentials(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) error {
 	existing, err := r.bootstrapTokenSecret(ctx, host)
 	if err != nil || existing == nil {
@@ -120,16 +120,11 @@ func (r *PhysicalHostReconciler) retireInspectCredentials(ctx context.Context, l
 		return nil
 	}
 	now := time.Now()
-	limit := now.Add(auth.TokenReadyGrace)
-	if !creds.tokenExpiresAt.After(limit) && !creds.nonceExpiresAt.After(now) {
+	if !creds.tokenExpiresAt.After(now) && !creds.nonceExpiresAt.After(now) {
 		return nil
 	}
-	if creds.tokenExpiresAt.After(limit) {
-		creds.tokenExpiresAt = limit
-	}
-	if creds.nonceExpiresAt.After(now) {
-		creds.nonceExpiresAt = now
-	}
+	creds.tokenExpiresAt = minTime(creds.tokenExpiresAt, now)
+	creds.nonceExpiresAt = minTime(creds.nonceExpiresAt, now)
 	if err := writeBootstrapCredentialsSecret(ctx, writeCredentialsParams{
 		Client:   r.Client,
 		Scheme:   r.Scheme,
@@ -140,6 +135,14 @@ func (r *PhysicalHostReconciler) retireInspectCredentials(ctx context.Context, l
 		return fmt.Errorf("retire the onboarding run's credentials: %w", err)
 	}
 	setBootstrapMirror(host, creds)
-	logger.V(1).Info("Cut the onboarding run's credentials", "runID", creds.runID)
+	logger.V(1).Info("Expired the onboarding run's credentials", "runID", creds.runID)
 	return nil
+}
+
+// minTime returns the earlier of a and b.
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }

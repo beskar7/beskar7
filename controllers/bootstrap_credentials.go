@@ -339,13 +339,27 @@ func boundCleaningCredentials(ctx context.Context, c client.Reader, host *infrav
 var errNotOnboarding = errors.New("host is not booting an onboarding run")
 
 // boundInspectCredentials returns the inspect credentials of an unclaimed host
-// booting an onboarding run, bound to the run in status.inspection.runID. It
-// and boundBootstrapCredentials never accept each other's.
+// booting an onboarding run, bound to the run in status.inspection.runID. It is
+// what a callback is checked against, so nothing gets in once the run is over.
+// It and boundBootstrapCredentials never accept each other's.
 func boundInspectCredentials(ctx context.Context, c client.Reader, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
-	runID := host.InspectionRunID()
-	if host.Spec.ConsumerRef != nil || host.Status.State != infrav1.StateOnboarding ||
-		host.OnboardingPhase() != infrav1.InspectionPhaseBooting || runID == "" {
+	if host.Status.State != infrav1.StateOnboarding || host.OnboardingPhase() != infrav1.InspectionPhaseBooting {
 		return bootstrapCredentials{}, fmt.Errorf("%w: %s/%s", errNotOnboarding, host.Namespace, host.Name)
+	}
+	return inspectRunCredentials(ctx, c, host)
+}
+
+// errNoOnboardingRun is returned by inspectRunCredentials for a claimed host or one with no run ID.
+var errNoOnboardingRun = errors.New("host has no onboarding run")
+
+// inspectRunCredentials returns the inspect credentials of an unclaimed host
+// bound to the run in status.inspection.runID, in any phase. A signal is
+// checked against it: the handler accepted the signal while the run was
+// booting, and the run may have ended since.
+func inspectRunCredentials(ctx context.Context, c client.Reader, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+	runID := host.InspectionRunID()
+	if host.Spec.ConsumerRef != nil || runID == "" {
+		return bootstrapCredentials{}, fmt.Errorf("%w: %s/%s", errNoOnboardingRun, host.Namespace, host.Name)
 	}
 	creds, err := readOwnedCredentials(ctx, c, host)
 	if err != nil {
