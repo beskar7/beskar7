@@ -13,6 +13,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - `status.inspectionReport` records the contract `v4.5` fields `contractVersion`, `systemUUID`, `bootMACAddress`
   and `targetDisk`.
 - `kubectl get physicalhost` shows an `Inspected` column with the time of the stored report.
+- **Contract `v4.6` (#343).** `PhysicalHost.spec.inspector.console` renders the kernel's `console=` parameters on a
+  claim's and a cleaning boot. Additive: any `v4.x` inspector works, since it ignores the unknown keys.
 - Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
   without an error.
 

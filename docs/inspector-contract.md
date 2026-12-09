@@ -1,6 +1,6 @@
 # Beskar7 Controller ↔ Inspector Contract
 
-**Contract version: `v4.5`, FROZEN for v0.4.0 GA**
+**Contract version: `v4.6`, FROZEN for v0.4.0 GA**
 
 > The wire contract is **frozen** as of `v0.4.0`. Within the `v4.x` line, changes
 > MUST be additive and backward-compatible, as specified in
@@ -16,6 +16,14 @@ ramdisk (`beskar7-inspector`). Both repositories pin to a contract version; a
 change to the wire format, auth, endpoints, or cmdline parameters is a contract
 version bump and requires updating this document and the golden fixture
 (see [Versioning and anti-drift](#10-versioning-and-anti-drift)).
+
+> **v4.6 in one line:** `/boot` renders the kernel's own `console=` (§5) from
+> the optional `PhysicalHost.spec.inspector.console` on a claim's and a
+> cleaning boot, so a serial console shows the boot after iPXE (#343).
+> Additive and backward-compatible: the inspector ignores unknown
+> `/proc/cmdline` keys, so any v4.x inspector works and needs no code change.
+> Without the field the kernel line is byte-identical to v4.5. **No endpoint,
+> §6 report or golden fixture change.**
 
 > **v4.5 in one line:** adds inspect mode, for onboarding a host before any
 > claim (#284, #286): a boot with `beskar7.mode=inspect` (§5) carries none of
@@ -1270,6 +1278,7 @@ changed.
 | **v4.3** | **Per-host network data for the installed OS (#283, #300). §5 cmdline, §6 report schema and existing golden fixtures unchanged. Additive and backward-compatible.** Adds a sixth HTTPS endpoint, `GET /api/v1/network-data/{ns}/{host}` (§4.6): bearer-gated with the same rule as §4.3, it serves verbatim the `networkData` key of the Secret `PhysicalHost.spec.networkDataSecretRef` names, which must opt in with `beskar7.infrastructure.cluster.x-k8s.io/network-data-host: <hostName>`. `200` bytes (≤64 KiB), `404` only when the host has no ref, `401` for the bearer gate and any resolution failure after it, `409` ref set but Secret refused, `500` read error. A host whose `NetworkDataReady` is not `True` is not claimed, and a claimed one is not booted (`WaitingForNetworkData`), so `409` only covers a Secret that changes after that check. Adds a `COS_OEM` artifact `/oem/beskar7/network-data` (§9.1 step 5.4), written in the same mount session as `99_beskar7.yaml`, removed on inject failure (step 5.8), and removed on `404` when the image already carries one; the inspector fetches it before the disk write (step 4). New golden fixture `test/contract/golden_network_data_artifact.json`. Controller side: #302. Inspector side: `CONTRACT_VERSION="v4.3"`, beskar7-inspector#69. |
 | **v4.4** | **Opt-in disk wipe on release (#306). §6 report schema and golden fixtures unchanged. Additive.** `PhysicalHost.spec.cleaning.mode` (`Disabled` default, or `Metadata`), and `spec.cleaning.request` to retry a failed run. A host released with `Metadata` goes `Cleaning` instead of `Available`: the `PhysicalHost` controller mints cleaning credentials (bootstrap-token Secret keys `purpose: clean` and `cleaning-image-url`, no consumer), sets a one-time PXE boot and powers the host on. `/boot` renders `beskar7.mode=clean` (§5) from `--cleaning-image-url` with none of a claim's parameters. Two new endpoints, `POST /api/v1/cleaned/{ns}/{host}` (§4.7) and `POST /api/v1/clean-failed/{ns}/{host}` (§4.8), accept only the cleaning token, which no other route accepts. Clean-mode inspector behaviour in §9.3. **Controller side**: `controllers/physicalhost_cleaning.go`, `controllers/report_handlers.go`; `boundCleaningCredentials`; `StateCleaning`, `HostCleaned` condition, `status.cleaning`; flags `--cleaning-image-url`, `--cleaning-timeout`. Inspector side: `CONTRACT_VERSION="v4.4"`, the clean mode. |
 | **v4.5** | **Inspect mode for onboarding (#284, #286). Additive; no endpoint added.** `beskar7.mode=inspect` (§5): a boot carrying it has none of a claim's parameters (§4.1) and targets an unclaimed host in an onboarding run, which the controller does not render yet (#289), and the inspector runs Phase 1 only: network, probe, `POST /inspection`, power off. It never calls `/bootstrap`, `/network-data`, `/provisioned`, `/provision-failed`, `/cleaned` or `/clean-failed`, and never touches a disk (§9.4). `beskar7.target`, `beskar7.target-digest` and `beskar7.provider-id` are required only without `beskar7.mode`. The §6 report gains four optional fields on every run: `contractVersion`, `systemUUID` (SMBIOS Type 1), `bootMACAddress` (the provisioning NIC, one of `nics[]`) and `targetDisk` (the §9.1 step 2 selection, one of `disks[]`); the golden report carries them. New fixture `test/contract/golden_inspect_boot_cmdline.txt`. An older inspector never reports in inspect mode (a v4.3 one fails `MissingRequired`, a v4.4 one refuses the mode), so the onboarding timeout ends the run. **Controller side**: `InspectionReportRequest` decodes the four fields (this change); recording them on the `PhysicalHost` (#287), the onboarding run's credentials (#288), and the inspect render and run (#289) follow. Inspector side: `CONTRACT_VERSION="v4.5"`, beskar7-inspector#66. |
+| **v4.6** | **Kernel consoles (#343). §6 report schema and golden fixtures unchanged. Additive; no endpoint added.** `/boot` renders one `console=` (§5) per entry of the optional `PhysicalHost.spec.inspector.console` on a claim's and a cleaning boot, after every other parameter, in the order given. It is the kernel's own parameter, so the inspector does not parse it and ignores it as an unknown key (§14); it only decides which devices the kernel lists in `/sys/class/tty/console/active`, where the kernel and the inspector write their console output. Without the field the kernel line is byte-identical to v4.5. **Controller side**: `PhysicalHost.spec.inspector.console`, `validateConsole` and the render in `controllers/boot_handler.go`. Inspector side: no code change, only `CONTRACT_VERSION="v4.6"`. |
 
 ### 10.2 Clarifications (no version bump)
 
@@ -1396,13 +1405,6 @@ change. These are not new contract versions.
   create the links resolves them as before. Whether the inspector should
   resolve these names itself or accept a serial or WWN pin is #350. Nothing
   changed in the inspector, the controller or on the wire.
-- **Kernel consoles (2026-12-09):** §4.1 and §5 now include `console=`, which
-  `/boot` renders from the optional `PhysicalHost.spec.inspector.console` on a
-  claim's and a cleaning boot, after every other parameter. It is the kernel's
-  own parameter, so the inspector does not parse it and needs no change; it
-  only decides where the kernel and the inspector's console output go. Without
-  the field the kernel line is byte-identical to before, and the golden
-  fixtures are unchanged (#343).
 
 ---
 
