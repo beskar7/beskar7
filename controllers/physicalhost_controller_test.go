@@ -490,7 +490,7 @@ var _ = Describe("PhysicalHost Controller", func() {
 			// A plain error is not a network-level failure (see
 			// internalredfish.IsTransientConnectionError); that path returns a
 			// flat RequeueAfter instead and is covered in
-			// physicalhost_transient_retry_test.go.
+			// physicalhost_state_test.go.
 			By("Creating reconciler that fails connection")
 			failedReconciler := &PhysicalHostReconciler{
 				Client:   k8sClient,

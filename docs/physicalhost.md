@@ -114,7 +114,7 @@ Without `--cleaning-image-url` (chart value `cleaning.imageURL`), hosts that opt
 
 ## Bootstrap signaling
 
-The PhysicalHost reconciler publishes the host's bootstrap URL, `<--bootstrap-url-base>/api/v1/bootstrap/<namespace>/<name>`, in `Status.Bootstrap.URL`. It computes the value itself (`controllers/physicalhost_controller.go:mirrorBootstrapCredentials`) and writes it in the same pass that mirrors the host's credentials, so the URL and `Status.Bootstrap.TokenHash` appear together, once a machine has claimed the host and minted them. A release does not clear it, and a change to `--bootstrap-url-base` shows in the next reconcile. Nothing is signalled through an annotation, so patching the host cannot change it.
+The PhysicalHost reconciler publishes the host's bootstrap URL, `<--bootstrap-url-base>/api/v1/bootstrap/<namespace>/<name>`, in `Status.Bootstrap.URL`. It computes the value itself (`controllers/bootstrap_credentials.go:mirrorBootstrapCredentials`) and writes it in the same pass that mirrors the host's credentials, so the URL and `Status.Bootstrap.TokenHash` appear together, once a machine has claimed the host and minted them. A release does not clear it, and a change to `--bootstrap-url-base` shows in the next reconcile. Nothing is signalled through an annotation, so patching the host cannot change it.
 
 The `infrastructure.cluster.x-k8s.io/bootstrap-url` annotation older releases used for this is retired: the reconciler removes one on sight without reading it.
 
@@ -142,7 +142,7 @@ The annotation carries a binding in `infrastructure.cluster.x-k8s.io/inspection-
 
 ## Conditions
 
-Native `metav1.Condition` (`status.conditions[]`) — no `severity` field, and a `True` condition carries a `reason` too. `PhysicalHost` is not a CAPI contract resource: it has no `Ready` summary condition (only these three) and no `Paused` condition — its pause check (`controllers/utils.go:isPaused`) is the `cluster.x-k8s.io/paused` annotation on the host itself; a `PhysicalHost` has no owning `Cluster` to read `spec.paused` from. See [API Reference → Conditions and the CAPI mirror](api-reference.md#conditions-and-the-capi-mirror).
+Native `metav1.Condition` (`status.conditions[]`) — no `severity` field, and a `True` condition carries a `reason` too. `PhysicalHost` is not a CAPI contract resource: it has no `Ready` summary condition (only these three) and no `Paused` condition — its pause check (`controllers/conditions.go:isPaused`) is the `cluster.x-k8s.io/paused` annotation on the host itself; a `PhysicalHost` has no owning `Cluster` to read `spec.paused` from. See [API Reference → Conditions and the CAPI mirror](api-reference.md#conditions-and-the-capi-mirror).
 
 | Type | Meaning | True reason | Other reasons |
 |---|---|---|---|

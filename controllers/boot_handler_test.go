@@ -396,7 +396,7 @@ var _ = Describe("Boot GET handler (D-009 / D-010)", func() {
 	// Status.Bootstrap outlives a claim, so a re-claimed host's fresh nonce is
 	// promoted next to the consume record an earlier nonce left. That record must
 	// not make the fresh nonce look consumed, or its first fetch would record
-	// nothing (boot_nonce_cycles_test.go runs the whole re-claim). A record from
+	// nothing (boot_nonce_test.go runs the whole re-claim). A record from
 	// a handler that did not yet name the hash is not attributed to this nonce
 	// either; the Beskar7Machine reads that one the safe way for reuse.
 

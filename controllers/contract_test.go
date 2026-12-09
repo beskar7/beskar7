@@ -308,12 +308,12 @@ func TestInspectorReportContract(t *testing.T) {
 	})
 }
 
-// This file closes the deploy-path (Phase 2) golden-fixture gap named in
+// The tests below close the deploy-path (Phase 2) golden-fixture gap named in
 // docs/inspector-contract.md §10 and designed in
 // .claude/context/GA-P2-VALIDATION.md §1: unlike §6 (the inspection report,
-// guarded by inspection_contract_test.go), the rendered /boot cmdline and the
+// guarded by the tests above), the rendered /boot cmdline and the
 // COS_OEM provider-id artifact previously had no byte-pinned fixture a second
-// repo could mirror. It mirrors inspection_contract_test.go's conventions
+// repo could mirror. They mirror the inspection report tests' conventions
 // (plain *testing.T, golden files read from ../test/contract/).
 
 const (

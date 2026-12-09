@@ -19,7 +19,7 @@ also carries the optional `contractVersion`, `systemUUID`, `bootMACAddress` and
 
 Both repos assert against the **same bytes**:
 
-- **Beskar7** — `controllers/inspection_contract_test.go` (`go test ./controllers/...`)
+- **Beskar7** — `controllers/contract_test.go` (`go test ./controllers/...`)
   decodes it into `InspectionReportRequest`, both leniently (production parity)
   and strictly (`DisallowUnknownFields`, forward-drift catch), round-trips it to
   prove the struct is lossless, runs `buildInspectionReport`, and runs the real
@@ -37,7 +37,7 @@ the change.
 ## Documented aggregates
 
 The controller's hardware-requirements validation sums these from the fixture
-(kept in sync with the constants in `inspection_contract_test.go`):
+(kept in sync with the constants in `contract_test.go`):
 
 | Aggregate | Value | Derivation |
 |---|---|---|
@@ -58,7 +58,7 @@ The controller's hardware-requirements validation sums these from the fixture
 The byte-exact iPXE `/boot` script the controller renders for a host — pinning
 the kernel cmdline param order and values, including `beskar7.provider-id=b7://{ns}/{host}`
 (D-014 P2, added in v4.2, immediately after `beskar7.target-digest`). Beskar7's
-`controllers/deploy_contract_test.go` regenerates the render from the real
+`controllers/contract_test.go` regenerates the render from the real
 `buildBootIPXEScript`/`providerID()` and asserts byte-equality; the inspector's
 cmdline parser must accept every param present here.
 
@@ -93,7 +93,7 @@ annotation, the 64 KiB cap, the status for each case (`200` served, `404` no
 network data, `401` resolution failure, `409` Secret refused), and the `COS_OEM`
 artifact the inspector writes on `200`: path `/oem/beskar7/network-data`,
 `content` byte for byte, mode `0600`, owner `root`. Beskar7's
-`controllers/network_data_contract_test.go` drives the real handler with the
+`controllers/contract_test.go` drives the real handler with the
 fixture and asserts the constants, the served bytes and each status; the
 inspector asserts it fetches before the disk write, writes exactly `content` on
 `200`, writes no file and removes a stale one from the image on `404`, aborts

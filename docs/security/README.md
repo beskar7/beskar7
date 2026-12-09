@@ -28,7 +28,7 @@ The CA is a trust anchor, so the host does not get to choose it alone: the crede
 
 The manager connects to BMCs directly and ignores `HTTP_PROXY`/`HTTPS_PROXY` (decision D-035): an environment proxy would decide who resolves a BMC's name and which intermediary carries the credentials. `--bmc-proxy` (Helm: `bmcProxy`) is the only way to route BMC connections through a proxy. Through it, the proxy resolves BMC names (D-032 does not apply), and credentials for an `http://` BMC cross it in clear; an `https://` BMC is tunnelled with `CONNECT`, TLS end to end. See [Reaching BMCs through a proxy](configuration.md#reaching-bmcs-through-a-proxy).
 
-Source: `controllers/redfish_tls.go:fetchRedfishCABundle`, `validateRedfishTLSCombination`; `controllers/bmc_access.go:resolveBMCAccess` for the CA binding; `internal/redfish/proxy.go` for the proxy.
+Source: `controllers/bmc_access.go:fetchRedfishCABundle`, `validateRedfishTLSCombination`; `controllers/bmc_access.go:resolveBMCAccess` for the CA binding; `internal/redfish/proxy.go` for the proxy.
 
 Concrete cert-manager-issued example:
 
@@ -104,7 +104,7 @@ Token shape (decision D-004 in `.claude/context/PROJECT_CONTEXT.md`):
 
 The plaintext is stored in a per-host Secret named `<host-name>-bootstrap-token` (data key `plaintext-token`), owned by the PhysicalHost so it is GC'd on host delete. Decisions D-006, D-029.
 
-Source: `internal/auth/token.go`, `internal/auth/middleware.go`, `controllers/inspection_handler.go:newBearerTokenVerifier` (and the route table in `SetupCallbackServer`), `controllers/bootstrap_handler.go`, `controllers/provisioned_handler.go`, `controllers/provision_failed_handler.go`.
+Source: `internal/auth/token.go`, `internal/auth/middleware.go`, `controllers/callback_server.go:newBearerTokenVerifier` (and the route table in `SetupCallbackServer`), `controllers/bootstrap_credentials.go`, `controllers/report_handlers.go`.
 
 ### 3a. Callback- and machine-written annotations are bound to the per-host token
 
@@ -122,7 +122,7 @@ No wire change: the inspector sends what it always did. The controllers and any 
 
 One value that used to travel this way needs no binding: `Status.Bootstrap.URL`. It depends only on `--bootstrap-url-base` and the host's namespace and name, so the `PhysicalHost` reconciler computes it itself and takes no annotation for it. The `infrastructure.cluster.x-k8s.io/bootstrap-url` annotation older releases used was the one signal the reconciler copied into status unbound; it is retired, and one found on a host is removed on sight, unread.
 
-Source: `controllers/callback_binding.go`, `setInspectionRequestAnnotation` in `controllers/beskar7machine_controller.go`, and `applyInspectionRequest`, `applyInspectionResultAnnotation`, `applyProvisionedRequestAnnotation` and `applyProvisionFailedRequestAnnotation` in `controllers/physicalhost_controller.go`.
+Source: `controllers/callback_binding.go`, `setInspectionRequestAnnotation` in `controllers/beskar7machine_inspection.go`, and `applyInspectionRequest`, `applyInspectionResultAnnotation`, `applyProvisionedRequestAnnotation` and `applyProvisionFailedRequestAnnotation` in `controllers/physicalhost_callbacks.go`.
 
 ### 4. Body cap on inspection POST
 
@@ -138,7 +138,7 @@ The controllers' RBAC markers grant Secret read access only as needed:
 - `Beskar7Machine` reconciler: `secrets: get, create, update, patch, delete` (no list/watch — Secret access is by name only).
 - ConfigMaps: `get, list, watch, create, update, patch, delete`. The inspection handler upserts a per-host inspection-result ConfigMap via the cached client, which requires the controller-runtime informer to be backed by `list, watch`. The handler also pre-warms the informer at `SetupCallbackServer` time so the first POST does not stall waiting for an initial sync.
 
-Source: `controllers/physicalhost_controller.go:97`, `controllers/beskar7machine_controller.go:87-103`, `controllers/inspection_handler.go` (`SetupCallbackServer` pre-warm), `config/rbac/role.yaml`.
+Source: the `+kubebuilder:rbac` markers in `controllers/physicalhost_controller.go` and `controllers/beskar7machine_controller.go`, `controllers/callback_server.go` (`SetupCallbackServer` pre-warm), `config/rbac/role.yaml`.
 
 The cluster-wide `list, watch` on Secret AND ConfigMap is the default RBAC topology. For multi-tenant deployments where the manager runs alongside workloads from other teams, set `--watch-namespaces=<csv>` on the manager (Helm: `watchNamespaces` in values; kustomize: the `config/rbac/namespace-scoped/` overlay) — the chart and overlay then generate per-namespace `Role` + `RoleBinding` pairs that scope Secret/ConfigMap access to exactly the listed namespaces, and no cluster-scoped role is left for the manager's reconcile permissions (only the metrics-authentication ClusterRole stays). SEC-2 closure across PRs #80, #82, #83, and the security-docs follow-up. See [RBAC Hardening](rbac-hardening.md) for the full picture and the migration steps.
 
@@ -228,7 +228,7 @@ Every client of these servers already speaks HTTP/1.1:
 
 A client that offers *only* `h2` is refused at the TLS handshake (`no application protocol`); none of the above does.
 
-Source: `internal/http1only`; `SetupCallbackServer` in `controllers/inspection_handler.go`; `buildWebhookOptions` and `buildMetricsOptions` in `cmd/manager/servers.go`. Tests: `TestCallbackServerServesHTTP1Only` and `TestWebhookAndMetricsServersServeHTTP1Only` in `cmd/manager`.
+Source: `internal/http1only`; `SetupCallbackServer` in `controllers/callback_server.go`; `buildWebhookOptions` and `buildMetricsOptions` in `cmd/manager/servers.go`. Tests: `TestCallbackServerServesHTTP1Only` and `TestWebhookAndMetricsServersServeHTTP1Only` in `cmd/manager`.
 
 ### 12. Setting `Node.spec.providerID` on workload clusters (`--enable-node-provider-id`, #297)
 
@@ -251,7 +251,7 @@ What bounds it, enforced in code:
 
 **NetworkPolicy.** The chart's NetworkPolicy allows egress to TCP 443 but not to 6443, the usual API server port. With `networkPolicy.enabled` and `nodeProviderID.enabled` both on, the chart adds egress to the ports in `nodeProviderID.apiServerPorts` (default `[6443]`). Narrow that rule to your workload clusters' addresses if you can.
 
-Source: `setupNodeProviderIDClusterCache` in `cmd/manager/main.go`; `controllers/node_provider_id.go`; `controllers/node_provider_id_optin.go`. Tests: `TestSetupManager` in `cmd/manager`; `controllers/node_provider_id_*_test.go`.
+Source: `setupNodeProviderIDClusterCache` in `cmd/manager/main.go`; `controllers/node_provider_id.go`. Tests: `TestSetupManager` in `cmd/manager`; `controllers/node_provider_id_*_test.go`.
 
 ## Configuration entry points
 

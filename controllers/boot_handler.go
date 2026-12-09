@@ -348,7 +348,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // opaqueFailure writes the canonical §4.1 failure response. Every failure
 // path calls this so the response is byte-identical regardless of cause.
-// Mirrors the bootstrap_handler.go opaque-404 discipline.
+// Mirrors the BootstrapHandler opaque-404 discipline.
 func (h *BootHandler) opaqueFailure(w http.ResponseWriter) {
 	http.Error(w, bootHandlerOpaqueFailureBody, bootHandlerOpaqueFailureStatus)
 }
