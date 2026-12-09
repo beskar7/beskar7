@@ -155,7 +155,10 @@ Context that may help when assessing a finding:
   is the peer, or the `X-Forwarded-For` entry a configured trusted proxy added,
   so an attacker who can send from the host's own address within those 2
   minutes, or who fetches the nonce before the host does, still gets the
-  script.
+  script. The boot service's MAC lookup is one way to get the nonce first:
+  the MAC is not a secret, so anything on the provisioning network can ask
+  for another host's nonce URL. Keep that network trusted (see step 2 of
+  `docs/ipxe-setup.md`).
 - **OS image integrity** is anchored by `targetImageDigest` (SHA-256), verified by
   the inspector during the write. The image may be served over plain HTTP: the
   digest, not TLS, is the trust anchor.
