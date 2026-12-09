@@ -72,18 +72,24 @@ const (
 	bootstrapConsumerUIDSecretKey = "consumer-uid"
 	// bootstrapConsumerNamespaceSecretKey is that machine's namespace; absent means the host's own (before pools).
 	bootstrapConsumerNamespaceSecretKey = "consumer-namespace"
-	// bootstrapPurposeSecretKey is empty for a claim's credentials and credentialPurposeClean for a cleaning run's.
+	// bootstrapPurposeSecretKey names what the credentials may do (credentialPurpose*).
 	bootstrapPurposeSecretKey = "purpose"
+	// bootstrapRunIDSecretKey is the onboarding run inspect credentials are bound to (status.inspection.runID).
+	bootstrapRunIDSecretKey = "run-id"
 	// cleaningImageURLSecretKey holds --cleaning-image-url so the /boot handler needs no flag of its own.
 	cleaningImageURLSecretKey = "cleaning-image-url"
 )
 
 // Purposes of the credentials in a bootstrap-token Secret.
 const (
-	// credentialPurposeClaim is the purpose of a claim's credentials, stored as no value.
-	credentialPurposeClaim = ""
+	// credentialPurposeProvision is the purpose of a claim's credentials, the only ones /bootstrap accepts.
+	credentialPurposeProvision = "provision"
+	// credentialPurposeUnset is how a claim's credentials minted by an older release read; see forProvision.
+	credentialPurposeUnset = ""
 	// credentialPurposeClean is the purpose of credentials minted for a cleaning run.
 	credentialPurposeClean = "clean"
+	// credentialPurposeInspect is the purpose of credentials minted for an onboarding run.
+	credentialPurposeInspect = "inspect"
 )
 
 // bootstrapTokenSecretName returns the deterministic name of the per-host
@@ -105,6 +111,7 @@ type bootstrapCredentials struct {
 	purpose        string
 	cleaningImage  string
 	consumerNS     string
+	runID          string
 }
 
 // consumerKey is the machine the credentials are bound to; a missing namespace means host's own.
@@ -132,6 +139,7 @@ func readBootstrapCredentials(secret *corev1.Secret) bootstrapCredentials {
 		purpose:        string(secret.Data[bootstrapPurposeSecretKey]),
 		cleaningImage:  string(secret.Data[cleaningImageURLSecretKey]),
 		consumerNS:     string(secret.Data[bootstrapConsumerNamespaceSecretKey]),
+		runID:          string(secret.Data[bootstrapRunIDSecretKey]),
 	}
 }
 
@@ -158,11 +166,31 @@ func (c bootstrapCredentials) writeTo(secret *corev1.Secret) {
 	put(bootstrapConsumerNamespaceSecretKey, c.consumerNS)
 	put(bootstrapPurposeSecretKey, c.purpose)
 	put(cleaningImageURLSecretKey, c.cleaningImage)
+	put(bootstrapRunIDSecretKey, c.runID)
+}
+
+// forProvision reports whether c was minted for a claim. A Secret an older
+// release wrote carries no purpose and counts only with a consumer, so a
+// missing purpose alone never grants a claim's routes.
+func (c bootstrapCredentials) forProvision() bool {
+	switch c.purpose {
+	case credentialPurposeProvision:
+		return true
+	case credentialPurposeUnset:
+		return c.consumer != ""
+	default:
+		return false
+	}
 }
 
 // forCleaning reports whether c was minted for a cleaning run.
 func (c bootstrapCredentials) forCleaning() bool {
 	return c.purpose == credentialPurposeClean
+}
+
+// forInspection reports whether c was minted for an onboarding run.
+func (c bootstrapCredentials) forInspection() bool {
+	return c.purpose == credentialPurposeInspect
 }
 
 // tokenValid reports whether c holds a bearer token that has an expiry and
@@ -253,38 +281,25 @@ func boundBootstrapCredentials(ctx context.Context, c claimReader, host *infrav1
 	if !ok {
 		return bootstrapCredentials{}, types.NamespacedName{}, fmt.Errorf("host %s/%s has no valid Beskar7Machine consumer", host.Namespace, host.Name)
 	}
-	secret := &corev1.Secret{}
-	key := types.NamespacedName{Namespace: host.Namespace, Name: bootstrapTokenSecretName(host.Name)}
-	if err := c.Get(ctx, key, secret); err != nil {
-		if !apierrors.IsNotFound(err) {
-			return bootstrapCredentials{}, types.NamespacedName{}, fmt.Errorf("get bootstrap-token Secret %s: %w: %w", key.Name, errBootstrapSecretUnreadable, err)
-		}
-		return bootstrapCredentials{}, types.NamespacedName{}, fmt.Errorf("get bootstrap-token Secret %s: %w", key.Name, err)
+	creds, err := readOwnedCredentials(ctx, c, host)
+	if err != nil {
+		return bootstrapCredentials{}, types.NamespacedName{}, err
 	}
-	if !bootstrapSecretOwnedBy(secret, host) {
-		return bootstrapCredentials{}, types.NamespacedName{}, fmt.Errorf("%w: %s", errBootstrapSecretNotOwned, key.Name)
-	}
-	creds := readBootstrapCredentials(secret)
-	if creds.purpose != credentialPurposeClaim {
-		return bootstrapCredentials{}, types.NamespacedName{}, fmt.Errorf("bootstrap-token Secret %s holds credentials for a %s run, not a claim", key.Name, creds.purpose)
+	name := bootstrapTokenSecretName(host.Name)
+	if !creds.forProvision() {
+		return bootstrapCredentials{}, types.NamespacedName{},
+			fmt.Errorf("bootstrap-token Secret %s holds credentials for a %q run, not a claim", name, creds.purpose)
 	}
 	if creds.consumer == "" || creds.consumerKey(host) != consumer.key ||
 		(consumer.uid != "" && creds.consumerUID != string(consumer.uid)) {
 		return bootstrapCredentials{}, types.NamespacedName{},
-			fmt.Errorf("bootstrap-token Secret %s is not bound to the host's current consumer", key.Name)
+			fmt.Errorf("bootstrap-token Secret %s is not bound to the host's current consumer", name)
 	}
 	return creds, consumer.key, nil
 }
 
-// errNotCleaning is returned by boundCleaningCredentials for a host that is not
-// in a cleaning run.
-var errNotCleaning = errors.New("host is not in a cleaning run")
-
-// boundCleaningCredentials returns the cleaning credentials of an unclaimed Cleaning host; it and boundBootstrapCredentials never accept each other's.
-func boundCleaningCredentials(ctx context.Context, c client.Reader, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
-	if host.Spec.ConsumerRef != nil || host.Status.State != infrav1.StateCleaning {
-		return bootstrapCredentials{}, fmt.Errorf("%w: %s/%s", errNotCleaning, host.Namespace, host.Name)
-	}
+// readOwnedCredentials reads host's bootstrap-token Secret, refusing one the host does not own.
+func readOwnedCredentials(ctx context.Context, c client.Reader, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
 	secret := &corev1.Secret{}
 	key := types.NamespacedName{Namespace: host.Namespace, Name: bootstrapTokenSecretName(host.Name)}
 	if err := c.Get(ctx, key, secret); err != nil {
@@ -296,9 +311,53 @@ func boundCleaningCredentials(ctx context.Context, c client.Reader, host *infrav
 	if !bootstrapSecretOwnedBy(secret, host) {
 		return bootstrapCredentials{}, fmt.Errorf("%w: %s", errBootstrapSecretNotOwned, key.Name)
 	}
-	creds := readBootstrapCredentials(secret)
+	return readBootstrapCredentials(secret), nil
+}
+
+// errNotCleaning is returned by boundCleaningCredentials for a host that is not
+// in a cleaning run.
+var errNotCleaning = errors.New("host is not in a cleaning run")
+
+// boundCleaningCredentials returns the cleaning credentials of an unclaimed
+// Cleaning host; it and boundBootstrapCredentials never accept each other's.
+func boundCleaningCredentials(ctx context.Context, c client.Reader, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+	if host.Spec.ConsumerRef != nil || host.Status.State != infrav1.StateCleaning {
+		return bootstrapCredentials{}, fmt.Errorf("%w: %s/%s", errNotCleaning, host.Namespace, host.Name)
+	}
+	creds, err := readOwnedCredentials(ctx, c, host)
+	if err != nil {
+		return bootstrapCredentials{}, err
+	}
 	if !creds.forCleaning() || creds.consumer != "" {
-		return bootstrapCredentials{}, fmt.Errorf("bootstrap-token Secret %s holds no cleaning credentials", key.Name)
+		name := bootstrapTokenSecretName(host.Name)
+		return bootstrapCredentials{}, fmt.Errorf("bootstrap-token Secret %s holds no cleaning credentials", name)
+	}
+	return creds, nil
+}
+
+// errNotOnboarding is returned by boundInspectCredentials for a host that is not booting an onboarding run.
+var errNotOnboarding = errors.New("host is not booting an onboarding run")
+
+// boundInspectCredentials returns the inspect credentials of an unclaimed host
+// booting an onboarding run, bound to the run in status.inspection.runID. It
+// and boundBootstrapCredentials never accept each other's.
+func boundInspectCredentials(ctx context.Context, c client.Reader, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+	runID := host.InspectionRunID()
+	if host.Spec.ConsumerRef != nil || host.Status.State != infrav1.StateOnboarding ||
+		host.OnboardingPhase() != infrav1.InspectionPhaseBooting || runID == "" {
+		return bootstrapCredentials{}, fmt.Errorf("%w: %s/%s", errNotOnboarding, host.Namespace, host.Name)
+	}
+	creds, err := readOwnedCredentials(ctx, c, host)
+	if err != nil {
+		return bootstrapCredentials{}, err
+	}
+	name := bootstrapTokenSecretName(host.Name)
+	if !creds.forInspection() || creds.consumer != "" {
+		return bootstrapCredentials{}, fmt.Errorf("bootstrap-token Secret %s holds no inspect credentials", name)
+	}
+	if creds.runID != runID {
+		return bootstrapCredentials{},
+			fmt.Errorf("bootstrap-token Secret %s is not bound to the host's current onboarding run", name)
 	}
 	return creds, nil
 }
@@ -454,7 +513,7 @@ func (r *PhysicalHostReconciler) mirrorBootstrapCredentials(ctx context.Context,
 		}
 	} else {
 		creds = readBootstrapCredentials(secret)
-		if creds.consumer == "" && !creds.forCleaning() {
+		if !creds.forProvision() && !creds.forCleaning() && !creds.forInspection() {
 			return
 		}
 	}

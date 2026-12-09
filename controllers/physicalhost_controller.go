@@ -112,6 +112,8 @@ type PhysicalHostReconciler struct {
 	CleaningTimeout time.Duration
 	// HostPools is --enable-host-pools: without it no claim in another namespace is valid.
 	HostPools bool
+	// OnboardingTimeout bounds an onboarding run; zero means DefaultOnboardingTimeout.
+	OnboardingTimeout time.Duration
 }
 
 //+kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=physicalhosts,verbs=get;list;watch;create;update;patch;delete

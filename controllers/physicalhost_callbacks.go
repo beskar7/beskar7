@@ -436,6 +436,23 @@ func (r *PhysicalHostReconciler) verifyCleaningReport(ctx context.Context, logge
 	return checkCallbackAnnotation(callbackCheck{Logger: logger, Host: host, Key: key, Creds: creds, CredsErr: err})
 }
 
+// verifyInspectionResult checks the inspection-result annotation against the
+// onboarding run's credentials on an Onboarding host, and the claim's otherwise.
+func (r *PhysicalHostReconciler) verifyInspectionResult(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost, digest string) callbackVerdict {
+	if host.Status.State != infrav1.StateOnboarding {
+		return verifyCallbackAnnotation(ctx, r.bindingClaims(), logger, host, InspectionResultAnnotation, digest)
+	}
+	creds, err := boundInspectCredentials(ctx, r.bindingReader(), host)
+	return checkCallbackAnnotation(callbackCheck{
+		Logger:   logger,
+		Host:     host,
+		Key:      InspectionResultAnnotation,
+		Digest:   digest,
+		Creds:    creds,
+		CredsErr: err,
+	})
+}
+
 // applyInspectionRequest reads the InspectionRequestAnnotation and, when present, drives
 // Status.State and Status.InspectionPhase accordingly, then removes the annotation, and
 // the binding next to it, so it is not acted on twice.
@@ -614,7 +631,7 @@ func (r *PhysicalHostReconciler) applyInspectionResultAnnotation(ctx context.Con
 		dropCallbackAnnotation(physicalHost, InspectionResultAnnotation)
 		return
 	}
-	if verifyCallbackAnnotation(ctx, r.bindingClaims(), logger, physicalHost, InspectionResultAnnotation, contentDigest(raw)) != callbackBound {
+	if r.verifyInspectionResult(ctx, logger, physicalHost, contentDigest(raw)) != callbackBound {
 		return
 	}
 

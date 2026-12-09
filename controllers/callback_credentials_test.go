@@ -714,7 +714,7 @@ var _ = Describe("Cleaning credentials on a claimed host", func() {
 
 		creds := ensureCredentials(r, machine, getPhysicalHost(key), time.Now())
 
-		Expect(creds.purpose).To(Equal(credentialPurposeClaim))
+		Expect(creds.purpose).To(Equal(credentialPurposeProvision))
 		Expect(creds.token).NotTo(Equal(cleaningToken), "a cleaning run's token never carries into a claim")
 		stored := readBootstrapCredentials(getCredentialSecret(key))
 		Expect(stored.forCleaning()).To(BeFalse())

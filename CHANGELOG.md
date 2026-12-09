@@ -15,6 +15,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - `kubectl get physicalhost` shows an `Inspected` column with the time of the stored report.
 - Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
   without an error.
+- Purpose-scoped callback credentials: the `<host>-bootstrap-token` Secret carries `purpose` (`provision`, `clean`,
+  `inspect`) and, for an onboarding run, `run-id`, bound to the new `status.inspection.runID`. Only a `provision` token
+  opens `/bootstrap`. Runs in flight survive the upgrade: a Secret with no `purpose` still counts as `provision` when it
+  names a `consumer`.
 
 ## [v0.14.0] - 2026-12-08
 

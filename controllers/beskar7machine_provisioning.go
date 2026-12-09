@@ -411,10 +411,10 @@ func (r *Beskar7MachineReconciler) ensureBootstrapCredentials(
 
 	var changed bool
 	switch {
-	case creds.purpose != credentialPurposeClaim:
-		// A cleaning run's credentials never carry into a claim.
-		logger.Info("Bootstrap credentials were minted for a cleaning run; minting fresh ones",
-			"host", physicalHost.Name)
+	case creds.purpose != credentialPurposeProvision && creds.purpose != credentialPurposeUnset:
+		// A cleaning or onboarding run's credentials never carry into a claim.
+		logger.Info("Bootstrap credentials were minted for another purpose; minting fresh ones",
+			"host", physicalHost.Name, "purpose", creds.purpose)
 		creds = bootstrapCredentials{}
 	case creds.consumer == "" && (creds.token != "" || creds.nonce != ""):
 		logger.Info("Bootstrap credentials carry no consumer binding (written before D-029); minting fresh ones",
@@ -456,6 +456,7 @@ func (r *Beskar7MachineReconciler) ensureBootstrapCredentials(
 		return creds, nil
 	}
 	creds.consumer, creds.consumerUID, creds.consumerNS = b7machine.Name, string(b7machine.UID), b7machine.Namespace
+	creds.purpose = credentialPurposeProvision
 	if err := r.writeBootstrapCredentials(ctx, logger, physicalHost, secret, creds); err != nil {
 		return bootstrapCredentials{}, fmt.Errorf("store bootstrap credentials: %w", err)
 	}

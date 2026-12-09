@@ -65,6 +65,10 @@ import (
 // Changing the message layout means changing this string.
 const callbackBindingDomain = "beskar7-callback-binding-v1"
 
+// inspectBindingDomain is the domain of signals bound to inspect credentials, so
+// none can be replayed as a claim's or a cleaning run's.
+const inspectBindingDomain = "beskar7-inspect-binding-v1"
+
 // callbackBindingSuffix is appended to a signal annotation's key to name the
 // annotation that carries its binding.
 const callbackBindingSuffix = "-binding"
@@ -89,28 +93,39 @@ var errCallbackBindingUnavailable = errors.New("the host's bootstrap-token Secre
 // callbackBinder computes and checks the bindings of one host's signals under
 // one reading of its bootstrap-token Secret.
 type callbackBinder struct {
-	host        *infrav1.PhysicalHost
-	token       string
-	consumerUID string
-	nonceHash   string
+	host      *infrav1.PhysicalHost
+	token     string
+	domain    string
+	nonceHash string
+	// scope is the consumer's UID for a claim or cleaning run, and the run ID for an onboarding run.
+	scope string
 }
 
 // newCallbackBinder returns the binder for host under creds, which must come
-// from boundBootstrapCredentials for the same host. It refuses credentials with
-// no token (an empty key would let anyone compute a binding) or no boot nonce
-// (nothing would tell one boot cycle from the next). The consumer's UID may be
-// empty, on a Secret written before the UID was recorded: the token and the
-// nonce still tie the binding to one cycle of the claim.
+// from one of the bound*Credentials functions for the same host. It refuses
+// credentials with no token (an empty key would let anyone compute a binding)
+// or no boot nonce (nothing would tell one boot cycle from the next). The
+// consumer's UID may be empty, on a Secret written before the UID was recorded:
+// the token and the nonce still tie the binding to one cycle of the claim.
+// Inspect credentials sign under their own domain and bind the run ID.
 func newCallbackBinder(host *infrav1.PhysicalHost, creds bootstrapCredentials) (*callbackBinder, error) {
 	if creds.token == "" || creds.nonce == "" {
 		return nil, errCallbackBindingUnavailable
 	}
-	return &callbackBinder{
-		host:        host,
-		token:       creds.token,
-		consumerUID: creds.consumerUID,
-		nonceHash:   auth.Hash(creds.nonce),
-	}, nil
+	binder := &callbackBinder{
+		host:      host,
+		token:     creds.token,
+		domain:    callbackBindingDomain,
+		nonceHash: auth.Hash(creds.nonce),
+		scope:     creds.consumerUID,
+	}
+	if creds.forInspection() {
+		if creds.runID == "" {
+			return nil, errCallbackBindingUnavailable
+		}
+		binder.domain, binder.scope = inspectBindingDomain, creds.runID
+	}
+	return binder, nil
 }
 
 // newCallbackSigner returns the binder a callback handler signs with, for a
@@ -144,6 +159,18 @@ func newCleaningCallbackSigner(ctx context.Context, c client.Reader, host *infra
 	return newCallbackBinder(host, creds)
 }
 
+// newInspectCallbackSigner is newCallbackSigner against the host's inspect credentials.
+func newInspectCallbackSigner(ctx context.Context, c client.Reader, host *infrav1.PhysicalHost, presentedToken string) (*callbackBinder, error) {
+	creds, err := boundInspectCredentials(ctx, c, host)
+	if err != nil {
+		return nil, fmt.Errorf("read the inspect credentials to bind the callback to: %w", err)
+	}
+	if !creds.tokenValid(time.Now()) || !auth.Verify(presentedToken, auth.Hash(creds.token)) {
+		return nil, errors.New("the callback's bearer token does not match the host's inspect credentials")
+	}
+	return newCallbackBinder(host, creds)
+}
+
 // newRequestSigner returns the binder the Beskar7Machine controller signs an
 // inspection request with when it did not just mint the credentials (D-037):
 // the credentials in the host's bootstrap-token Secret, under the checks
@@ -171,7 +198,7 @@ func newRequestSigner(ctx context.Context, c claimReader, host *infrav1.Physical
 //
 // The message is the domain, then the fields below, NUL-separated: the key, the
 // host's namespace, name and UID, the UID of the Beskar7Machine the credentials
-// were minted for, the hash of the boot nonce current in the Secret (a signal
+// were minted for (the run ID under inspectBindingDomain), the hash of the boot nonce current in the Secret (a signal
 // captured in an earlier boot cycle of the same claim binds a nonce that is no
 // longer there), the digest, and the value. The value comes last because it is
 // the one field that can hold anything; every field before it is a name, a
@@ -179,12 +206,12 @@ func newRequestSigner(ctx context.Context, c claimReader, host *infrav1.Physical
 func (b *callbackBinder) mac(key, value, digest string) string {
 	mac := hmac.New(sha256.New, []byte(b.token))
 	mac.Write([]byte(strings.Join([]string{
-		callbackBindingDomain,
+		b.domain,
 		key,
 		b.host.Namespace,
 		b.host.Name,
 		string(b.host.UID),
-		b.consumerUID,
+		b.scope,
 		b.nonceHash,
 		digest,
 		value,
