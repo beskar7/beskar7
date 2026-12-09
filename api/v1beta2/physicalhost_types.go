@@ -182,6 +182,11 @@ type PhysicalHostSpec struct {
 	// +optional
 	Inspection *InspectionSpec `json:"inspection,omitempty"`
 
+	// Inspector configures how the inspector boots on this host, such as the
+	// kernel consoles it writes to. When unset, the kernel's defaults apply.
+	// +optional
+	Inspector *InspectorSpec `json:"inspector,omitempty"`
+
 	// ConsumerPool is the PhysicalHostPool the current claim was made through.
 	// Set and cleared by the controller together with ConsumerRef; a ConsumerRef
 	// in another namespace is valid only while this pool still holds the host

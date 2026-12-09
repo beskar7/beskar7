@@ -267,3 +267,41 @@ var _ = Describe("formatBootif", func() {
 		})
 	}
 })
+
+var _ = Describe("validateConsole", func() {
+	cases := []struct {
+		name    string
+		input   []string
+		wantErr bool
+	}{
+		// ── accept ──
+		{name: "nil (optional field)", input: nil},
+		{name: "VGA console", input: []string{"tty0"}},
+		{name: "serial with options", input: []string{"ttyS1,115200n8"}},
+		{name: "serial with baud only", input: []string{"ttyS0,115200"}},
+		{name: "arm serial and hypervisor console", input: []string{"ttyAMA0,115200", "hvc0"}},
+		{name: "four entries", input: []string{"tty0", "ttyS0", "ttyS1", "hvc0"}},
+		// ── reject ──
+		{name: "five entries", input: []string{"tty0", "ttyS0", "ttyS1", "ttyS2", "hvc0"}, wantErr: true},
+		{name: "empty entry", input: []string{""}, wantErr: true},
+		{name: "space (injection vector)", input: []string{"ttyS0 beskar7.token=ATTACKER"}, wantErr: true},
+		{name: "newline (injection vector)", input: []string{"ttyS0\nATTACKER"}, wantErr: true},
+		{name: "control char", input: []string{"ttyS0\x01"}, wantErr: true},
+		{name: "equals sign", input: []string{"ttyS0=x"}, wantErr: true},
+		{name: "path", input: []string{"/dev/ttyS0"}, wantErr: true},
+		{name: "leading digit", input: []string{"0tty"}, wantErr: true},
+		{name: "bad serial options", input: []string{"ttyS0,fast"}, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		It("validateConsole: "+tc.name, func() {
+			err := validateConsole(tc.input)
+			if tc.wantErr {
+				Expect(err).To(HaveOccurred(), "expected validateConsole to reject %q", tc.input)
+				return
+			}
+			Expect(err).NotTo(HaveOccurred(), "expected validateConsole to accept %q: %v", tc.input, err)
+		})
+	}
+})

@@ -267,8 +267,9 @@ HTTPS listener (default `:8082`, `controllers/callback_server.go`
   `PhysicalHost` controller mints for an unclaimed host, and the script boots
   the inspector from `--cleaning-image-url` with only `beskar7.api`,
   `beskar7.namespace`, `beskar7.host`, `beskar7.token`, `beskar7.mode=clean`,
-  `beskar7.ca` and the optional `BOOTIF`. No target image, digest, disk,
-  static IP or provider ID is rendered. The cleaning run's nonce lives as
+  `beskar7.ca`, the optional `BOOTIF` and the optional `console=` parameters
+  (§5). No target image, digest, disk, static IP or provider ID is rendered.
+  The cleaning run's nonce lives as
   long as `--cleaning-timeout`, not the 10 minutes of a claim's.
 
 - **Inspect boot** (v4.5, **not rendered by the controller yet**): the `/boot`
@@ -286,7 +287,7 @@ boots the inspector image with the §5 parameters on the kernel cmdline:
 
 ```ipxe
 #!ipxe
-kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.disk={disk}] [beskar7.ip={ip}] [BOOTIF={01-mac}] [beskar7.timeout={t}] [beskar7.debug=true]
+kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.disk={disk}] [beskar7.ip={ip}] [BOOTIF={01-mac}] [beskar7.timeout={t}] [beskar7.debug=true] [console={c} ...]
 initrd {InspectionImageURL}/initrd.img
 boot
 ```
@@ -629,6 +630,7 @@ these from `/proc/cmdline`.
 | `beskar7.debug` | no | `true` asks for verbose console logging. The log format is not part of the contract, and the inspector has no shell to drop to. The controller does not render it today. |
 | `BOOTIF` | no | The provisioning NIC's MAC in the pxelinux/iPXE form `01-aa-bb-cc-dd-ee-ff` (a `01` hardware-type prefix + the MAC with dashes). **Not** a `beskar7.*` key — it is the established netboot convention. `/boot` renders it from a `?mac=<mac>` query the operator's first-stage iPXE appends (e.g. `${net0/mac}`); see §4.1, §8.2. The inspector DHCP-configures the matching interface. **Absent** → a single-NIC host uses its one NIC; a multi-NIC host DHCP-races all links and applies the gatewayed winner (§8.2). `BOOTIF` is the deterministic pin and is the way to select a specific network. Non-secret. |
 | `beskar7.ip` | no | Static-network override for DHCP-less / VLAN-pinned provisioning networks. Format: kernel `ip=` subset `<ip>::[<gw>]:<mask>[:<dns>]` where `<ip>` is a dotted IPv4, `<gw>` is an optional dotted IPv4 gateway (omit for a gateway-less net), `<mask>` is a dotted IPv4 netmask or a bare CIDR prefix-length integer (`0`–`32`), and `<dns>` is an optional dotted IPv4 resolver. Sourced from the optional `Beskar7Machine.Spec.StaticIP` field; rendered by `/boot` after `beskar7.disk` (or after `beskar7.ca` when `beskar7.disk` is absent) when set, and omitted entirely when absent. When `beskar7.ip` is present, the inspector configures the selected provisioning NIC statically and **skips DHCP**. The inspector selects the NIC by `BOOTIF` (when present); a multi-NIC host with `beskar7.ip` but no `BOOTIF` is rejected by the inspector (§8.2). Non-secret. |
+| `console` | no | The kernel's own console parameter, **not** a `beskar7.*` key, so the inspector does not parse it; the kernel does. One `console=` per entry of the optional `PhysicalHost.spec.inspector.console` (at most 4, e.g. `console=tty0 console=ttyS0,115200n8`), rendered last on the kernel line of a claim's and a cleaning boot, in the order given, so the last one is `/dev/console`. Absent, the kernel uses its default console, usually VGA only, and a serial console shows nothing after iPXE. Each value matches `^[A-Za-z][A-Za-z0-9]{0,15}(,[0-9]{1,7}([noe][5-8]?r?)?)?$`, checked by the CRD and again by `/boot` before rendering (SEC-7): an invalid value fails the render with the opaque `404`. Non-secret. |
 
 The only **secret** on the cmdline is `beskar7.token`. This is acceptable for a
 single-purpose, ephemeral, operator-controlled inspection ramdisk (see §8); the
@@ -1394,6 +1396,13 @@ change. These are not new contract versions.
   create the links resolves them as before. Whether the inspector should
   resolve these names itself or accept a serial or WWN pin is #350. Nothing
   changed in the inspector, the controller or on the wire.
+- **Kernel consoles (2026-12-09):** §4.1 and §5 now include `console=`, which
+  `/boot` renders from the optional `PhysicalHost.spec.inspector.console` on a
+  claim's and a cleaning boot, after every other parameter. It is the kernel's
+  own parameter, so the inspector does not parse it and needs no change; it
+  only decides where the kernel and the inspector's console output go. Without
+  the field the kernel line is byte-identical to before, and the golden
+  fixtures are unchanged (#343).
 
 ---
 
