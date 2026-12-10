@@ -263,7 +263,7 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	// host-scoped endpoint is being called. We construct one verifier per route
 	// so the log handle reflects the route.
 	claims := claimReader{Reader: mgr.GetClient(), hostPools: params.HostPools}
-	inspectionVerifier := newBearerTokenVerifier(claims, inspectionLog)
+	inspectionVerifier := newInspectionTokenVerifier(claims, inspectionLog)
 	bootstrapVerifier := newBearerTokenVerifier(claims, bootstrapLog)
 	networkDataVerifier := newBearerTokenVerifier(claims, networkDataLog)
 	provisionedVerifier := newBearerTokenVerifier(claims, provisionedLog)
@@ -338,9 +338,10 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	return nil
 }
 
-// newBearerTokenVerifier constructs the auth.Verifier shared by every
-// host-scoped endpoint on the callback server (inspection POST, bootstrap GET,
-// provisioned and provision-failed POSTs). It is a free function (not a
+// newBearerTokenVerifier constructs the auth.Verifier of the claim-only
+// endpoints on the callback server (bootstrap and network-data GETs,
+// provisioned and provision-failed POSTs): only a claim's token, never a
+// cleaning or onboarding run's. It is a free function (not a
 // method) so tests can compose a verifier against a fake client without
 // standing up a full server.
 //
@@ -367,6 +368,45 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 // and at default verbosity the machine would otherwise just time out in
 // Inspecting with nothing in the manager log to say why.
 func newBearerTokenVerifier(c claimReader, log logr.Logger) auth.Verifier {
+	lookup := func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+		creds, _, err := boundBootstrapCredentials(ctx, c, host)
+		return creds, err
+	}
+	return newCredentialVerifier(c, log, lookup)
+}
+
+// newCleaningTokenVerifier accepts only the unexpired token of the host's cleaning run.
+func newCleaningTokenVerifier(c client.Client, log logr.Logger) auth.Verifier {
+	lookup := func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+		return boundCleaningCredentials(ctx, c, host)
+	}
+	return newCredentialVerifier(c, log, lookup)
+}
+
+// newInspectionTokenVerifier accepts a claim's token, or the onboarding run's on an Onboarding host.
+func newInspectionTokenVerifier(c claimReader, log logr.Logger) auth.Verifier {
+	lookup := func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+		return inspectionReportCredentials(ctx, c, host)
+	}
+	return newCredentialVerifier(c, log, lookup)
+}
+
+// inspectionReportCredentials returns the credentials an inspection report is checked
+// against: the onboarding run's on an Onboarding host, and the claim's on any other.
+func inspectionReportCredentials(ctx context.Context, c claimReader, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+	if host.Status.State == infrav1.StateOnboarding {
+		return boundInspectCredentials(ctx, c, host)
+	}
+	creds, _, err := boundBootstrapCredentials(ctx, c, host)
+	return creds, err
+}
+
+// credentialLookup returns the credentials a route accepts for host.
+type credentialLookup func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error)
+
+// newCredentialVerifier accepts only the unexpired token lookup returns for the host the path names.
+// Every rejection is logged with the host and remote address, never the token (loggedVerifier).
+func newCredentialVerifier(c client.Reader, log logr.Logger, lookup credentialLookup) auth.Verifier {
 	verify := func(token string, r *http.Request) error {
 		namespace := r.PathValue("namespace")
 		hostName := r.PathValue("hostName")
@@ -375,14 +415,14 @@ func newBearerTokenVerifier(c claimReader, log logr.Logger) auth.Verifier {
 		}
 		ph := &infrav1.PhysicalHost{}
 		if err := c.Get(r.Context(), types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
-			// Both NotFound and Forbidden produce the same 401 to the client; the
-			// distinction lives in the logs.
+			// NotFound and Forbidden give the client the same 401; only the log tells them apart.
 			return fmt.Errorf("get PhysicalHost: %w", err)
 		}
-		creds, _, err := boundBootstrapCredentials(r.Context(), c, ph)
+		creds, err := lookup(r.Context(), ph)
 		if err != nil {
 			return err
 		}
+		// The reasons below are quoted in docs/troubleshooting.md and docs/security/troubleshooting.md.
 		if creds.token == "" {
 			return fmt.Errorf("no bootstrap token issued for host %s/%s", namespace, hostName)
 		}
@@ -394,33 +434,6 @@ func newBearerTokenVerifier(c claimReader, log logr.Logger) auth.Verifier {
 		}
 		if !auth.Verify(token, auth.Hash(creds.token)) {
 			return fmt.Errorf("bootstrap token mismatch for host %s/%s", namespace, hostName)
-		}
-		return nil
-	}
-	return loggedVerifier(log, verify)
-}
-
-// newCleaningTokenVerifier accepts only the unexpired token of the host's cleaning run.
-func newCleaningTokenVerifier(c client.Client, log logr.Logger) auth.Verifier {
-	verify := func(token string, r *http.Request) error {
-		namespace := r.PathValue("namespace")
-		hostName := r.PathValue("hostName")
-		if namespace == "" || hostName == "" {
-			return fmt.Errorf("missing namespace or hostName in request path")
-		}
-		ph := &infrav1.PhysicalHost{}
-		if err := c.Get(r.Context(), types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
-			return fmt.Errorf("get PhysicalHost: %w", err)
-		}
-		creds, err := boundCleaningCredentials(r.Context(), c, ph)
-		if err != nil {
-			return err
-		}
-		if !creds.tokenValid(time.Now()) {
-			return fmt.Errorf("no unexpired cleaning token for host %s/%s", namespace, hostName)
-		}
-		if !auth.Verify(token, auth.Hash(creds.token)) {
-			return fmt.Errorf("cleaning token mismatch for host %s/%s", namespace, hostName)
 		}
 		return nil
 	}

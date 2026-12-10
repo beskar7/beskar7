@@ -322,10 +322,10 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// without it (the inspector falls back to its own NIC selection heuristic).
 	mac := r.URL.Query().Get("mac")
 	var script string
-	switch creds.purpose {
-	case credentialPurposeClaim:
+	switch {
+	case creds.forProvision():
 		script, err = h.renderBootScript(ctx, log, ph, consumerKey, creds.token, mac)
-	case credentialPurposeClean:
+	case creds.forCleaning():
 		script, err = h.renderCleaningBootScript(ph, creds, mac)
 	default:
 		log.V(1).Info("boot GET: credentials carry an unknown purpose", "purpose", creds.purpose)

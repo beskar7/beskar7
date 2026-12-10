@@ -70,6 +70,37 @@ type InspectionStatus struct {
 	// Message explains the last phase change, or why a request was ignored.
 	// +optional
 	Message string `json:"message,omitempty"`
+
+	// RunID identifies the last onboarding run. The controller sets a new one
+	// when a run starts, and the run's callback credentials are bound to it.
+	// It is a label, not a secret.
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	RunID string `json:"runID,omitempty"`
+}
+
+// OnboardingPhase returns status.inspection.phase.
+func (h *PhysicalHost) OnboardingPhase() InspectionPhase {
+	if h.Status.Inspection == nil {
+		return ""
+	}
+	return h.Status.Inspection.Phase
+}
+
+// InspectionRunID returns status.inspection.runID.
+func (h *PhysicalHost) InspectionRunID() string {
+	if h.Status.Inspection == nil {
+		return ""
+	}
+	return h.Status.Inspection.RunID
+}
+
+// SetInspectionRunID records id in status.inspection.runID.
+func (h *PhysicalHost) SetInspectionRunID(id string) {
+	if h.Status.Inspection == nil {
+		h.Status.Inspection = &InspectionStatus{}
+	}
+	h.Status.Inspection.RunID = id
 }
 
 // Onboarding condition and reasons. The condition is present only on a host

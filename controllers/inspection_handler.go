@@ -62,9 +62,10 @@ const (
 //
 // Authentication: callers must present "Authorization: Bearer <token>" with the
 // unexpired token held in the targeted PhysicalHost's bootstrap-token Secret,
-// bound to the Beskar7Machine the host's ConsumerRef names (D-029).
+// bound to the Beskar7Machine the host's ConsumerRef names (D-029), or on an
+// Onboarding host to its current onboarding run (boundInspectCredentials).
 // Authentication is enforced by the auth.RequireBearer middleware wrapped around
-// this handler in SetupCallbackServer (newBearerTokenVerifier); ServeHTTP itself
+// this handler in SetupCallbackServer (newInspectionTokenVerifier); ServeHTTP itself
 // assumes the request has already authenticated.
 //
 // Status ownership: this handler does NOT write to PhysicalHost.Status. It writes
@@ -247,7 +248,7 @@ func (h *InspectionHandler) processInspectionReport(
 
 	// Before the ConfigMap is written, so a callback that cannot be bound leaves
 	// nothing behind.
-	signer, err := newCallbackSigner(ctx, h.claims(), physicalHost, token, time.Now())
+	signer, err := h.reportSigner(ctx, physicalHost, token)
 	if err != nil {
 		return fmt.Errorf("bind inspection report to the host's credentials: %w", err)
 	}
@@ -265,6 +266,14 @@ func (h *InspectionHandler) processInspectionReport(
 		return fmt.Errorf("set inspection-result annotation: %w", err)
 	}
 	return nil
+}
+
+// reportSigner binds a report to the onboarding run's credentials on an Onboarding host, and to the claim's otherwise.
+func (h *InspectionHandler) reportSigner(ctx context.Context, host *infrav1.PhysicalHost, token string) (*callbackBinder, error) {
+	if host.Status.State == infrav1.StateOnboarding {
+		return newInspectCallbackSigner(ctx, h.Client, host, token)
+	}
+	return newCallbackSigner(ctx, h.claims(), host, token, time.Now())
 }
 
 // buildInspectionReport converts the request DTO to the API type. Keeping this

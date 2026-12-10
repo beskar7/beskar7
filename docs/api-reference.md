@@ -131,6 +131,7 @@ There are no other spec fields. Provisioning is driven by the consumer (the `Bes
 | `inspection.startedAt` | `*metav1.Time` | Time the controller booted the host into the last onboarding run. |
 | `inspection.completedAt` | `*metav1.Time` | Time the last onboarding run ended, with or without a report. |
 | `inspection.message` | string | Why the phase last changed, or why a request was ignored. |
+| `inspection.runID` | string | ID of the last onboarding run; the run's callback credentials are bound to it. Nothing sets it yet. A label, not a secret. At most 64 characters. |
 | `bootstrap` | `*BootstrapStatus` | Per-host bootstrap data fetch coordinates and the hashed bearer token. See below. |
 | `conditions` | `[]metav1.Condition` | Native Kubernetes conditions; key types listed below. Max 32 entries. |
 

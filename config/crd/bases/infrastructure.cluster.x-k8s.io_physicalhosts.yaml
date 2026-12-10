@@ -250,6 +250,9 @@ spec:
                     type: string
                   phase:
                     type: string
+                  runID:
+                    maxLength: 64
+                    type: string
                   startedAt:
                     format: date-time
                     type: string

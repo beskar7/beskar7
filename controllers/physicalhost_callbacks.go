@@ -436,6 +436,25 @@ func (r *PhysicalHostReconciler) verifyCleaningReport(ctx context.Context, logge
 	return checkCallbackAnnotation(callbackCheck{Logger: logger, Host: host, Key: key, Creds: creds, CredsErr: err})
 }
 
+// verifyInspectionResult checks the inspection-result annotation against the
+// onboarding run's credentials on an unclaimed host with a run ID, and the
+// claim's otherwise. It does not ask whether the run is still booting: a report
+// the handler accepted stays bound to its run after the run ends.
+func (r *PhysicalHostReconciler) verifyInspectionResult(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost, digest string) callbackVerdict {
+	if host.Spec.ConsumerRef != nil || host.InspectionRunID() == "" {
+		return verifyCallbackAnnotation(ctx, r.bindingClaims(), logger, host, InspectionResultAnnotation, digest)
+	}
+	creds, err := inspectRunCredentials(ctx, r.bindingReader(), host)
+	return checkCallbackAnnotation(callbackCheck{
+		Logger:   logger,
+		Host:     host,
+		Key:      InspectionResultAnnotation,
+		Digest:   digest,
+		Creds:    creds,
+		CredsErr: err,
+	})
+}
+
 // applyInspectionRequest reads the InspectionRequestAnnotation and, when present, drives
 // Status.State and Status.InspectionPhase accordingly, then removes the annotation, and
 // the binding next to it, so it is not acted on twice.
@@ -614,7 +633,7 @@ func (r *PhysicalHostReconciler) applyInspectionResultAnnotation(ctx context.Con
 		dropCallbackAnnotation(physicalHost, InspectionResultAnnotation)
 		return
 	}
-	if verifyCallbackAnnotation(ctx, r.bindingClaims(), logger, physicalHost, InspectionResultAnnotation, contentDigest(raw)) != callbackBound {
+	if r.verifyInspectionResult(ctx, logger, physicalHost, contentDigest(raw)) != callbackBound {
 		return
 	}
 
