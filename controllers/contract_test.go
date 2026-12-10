@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -620,5 +621,117 @@ func TestGoldenNetworkDataArtifact_MatchesHandler(t *testing.T) {
 	}
 	if got := serveGoldenNetworkData(t, fixture, goldenNetworkDataCase{setRef: true, annotationHost: "another-host"}).Code; got != fixture.StatusRefused {
 		t.Errorf("refused Secret: status %d, want %d", got, fixture.StatusRefused)
+	}
+}
+
+const (
+	// goldenConfigDriveArtifactPath is the descriptor of the CIDATA config drive a Generic machine gets (contract v5 §9.5).
+	goldenConfigDriveArtifactPath = "../test/contract/golden_config_drive_artifact.json"
+
+	configDriveLabel        = "CIDATA"
+	configDriveFilesystem   = "vfat"
+	configDrivePlacement    = "end"
+	configDriveMaxSizeMiB   = 16
+	configDriveGPTBasicData = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
+	configDriveMBRType      = "0x0e"
+	configDriveUserData     = "/user-data"
+	configDriveMetaData     = "/meta-data"
+	configDriveNetworkCfg   = "/network-config"
+	metaDataInstanceID      = "instance-id"
+	metaDataProviderID      = "provider-id"
+	metaDataLocalHostname   = "local-hostname"
+)
+
+// goldenConfigDriveArtifact mirrors golden_config_drive_artifact.json, which beskar7-inspector decodes too.
+type goldenConfigDriveArtifact struct {
+	Namespace string `json:"namespace"`
+	Host      string `json:"host"`
+	Machine   string `json:"machine"`
+	Partition struct {
+		Placement    string   `json:"placement"`
+		SizeMiB      int      `json:"sizeMiB"`
+		MaxSizeMiB   int      `json:"maxSizeMiB"`
+		AlignmentMiB int      `json:"alignmentMiB"`
+		Filesystem   string   `json:"filesystem"`
+		Label        string   `json:"label"`
+		GPTType      string   `json:"gptType"`
+		GPTName      string   `json:"gptName"`
+		MBRType      string   `json:"mbrType"`
+		MountOptions []string `json:"mountOptions"`
+	} `json:"partition"`
+	Files struct {
+		UserData      configDriveFile `json:"userData"`
+		MetaData      configDriveFile `json:"metaData"`
+		NetworkConfig configDriveFile `json:"networkConfig"`
+	} `json:"files"`
+}
+
+type configDriveFile struct {
+	Path      string            `json:"path"`
+	Source    string            `json:"source,omitempty"`
+	Verbatim  bool              `json:"verbatim,omitempty"`
+	Content   map[string]string `json:"content,omitempty"`
+	WrittenOn int               `json:"writtenOn,omitempty"`
+	OmittedOn int               `json:"omittedOn,omitempty"`
+}
+
+// TestGoldenConfigDriveArtifact_MatchesComputedValue proves the descriptor's meta-data is what the controller computes.
+func TestGoldenConfigDriveArtifact_MatchesComputedValue(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Clean(goldenConfigDriveArtifactPath))
+	if err != nil {
+		t.Fatalf("read golden config drive artifact at %s: %v", goldenConfigDriveArtifactPath, err)
+	}
+	var fixture goldenConfigDriveArtifact
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("decode golden config drive artifact: %v", err)
+	}
+
+	pid := providerID(fixture.Namespace, fixture.Host)
+	wantMetaData := map[string]string{
+		metaDataInstanceID:    pid,
+		metaDataProviderID:    pid,
+		metaDataLocalHostname: fixture.Machine,
+	}
+	if got := fixture.Files.MetaData.Content; len(got) != len(wantMetaData) {
+		t.Errorf("meta-data has keys %v, want exactly %v", got, wantMetaData)
+	}
+	for key, want := range wantMetaData {
+		if got := fixture.Files.MetaData.Content[key]; got != want {
+			t.Errorf("meta-data %s = %q, want %q", key, got, want)
+		}
+	}
+
+	p := fixture.Partition
+	if p.Label != configDriveLabel || p.GPTName != configDriveLabel {
+		t.Errorf("label %q and GPT name %q, want %q for both (cloud-init NoCloud)", p.Label, p.GPTName, configDriveLabel)
+	}
+	if p.Filesystem != configDriveFilesystem {
+		t.Errorf("filesystem = %q, want %q", p.Filesystem, configDriveFilesystem)
+	}
+	if p.Placement != configDrivePlacement {
+		t.Errorf("placement = %q, want %q (growpart needs the space after the image)", p.Placement, configDrivePlacement)
+	}
+	if p.SizeMiB <= 0 || p.SizeMiB > p.MaxSizeMiB || p.MaxSizeMiB > configDriveMaxSizeMiB {
+		t.Errorf("sizeMiB %d, maxSizeMiB %d: the drive must be at most %d MiB so a Metadata wipe zeroes it whole",
+			p.SizeMiB, p.MaxSizeMiB, configDriveMaxSizeMiB)
+	}
+	if p.GPTType != configDriveGPTBasicData || p.MBRType != configDriveMBRType {
+		t.Errorf("gptType %q, mbrType %q, want %q and %q", p.GPTType, p.MBRType, configDriveGPTBasicData, configDriveMBRType)
+	}
+	for _, opt := range []string{"nodev", "nosuid", "noexec"} {
+		if !slices.Contains(p.MountOptions, opt) {
+			t.Errorf("mountOptions %v lack %q", p.MountOptions, opt)
+		}
+	}
+
+	files := fixture.Files
+	if files.UserData.Path != configDriveUserData || !files.UserData.Verbatim {
+		t.Errorf("user-data = %+v, want %s written verbatim", files.UserData, configDriveUserData)
+	}
+	if files.MetaData.Path != configDriveMetaData {
+		t.Errorf("meta-data path = %q, want %q", files.MetaData.Path, configDriveMetaData)
+	}
+	if files.NetworkConfig.Path != configDriveNetworkCfg || !files.NetworkConfig.Verbatim {
+		t.Errorf("network-config = %+v, want %s written verbatim", files.NetworkConfig, configDriveNetworkCfg)
 	}
 }

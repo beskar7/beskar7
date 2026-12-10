@@ -1,4 +1,4 @@
-# Inspector contract fixtures (contract: v4.6)
+# Inspector contract fixtures (contract: v5)
 
 This directory holds the **canonical golden fixtures** for the controller ↔
 inspector wire contract — the inbound inspection-report body and the outbound
@@ -62,7 +62,7 @@ the kernel cmdline param order and values, including `beskar7.provider-id=b7://{
 `buildBootIPXEScript`/`providerID()` and asserts byte-equality; the inspector's
 cmdline parser must accept every param present here. Since v4.6 the kernel line
 ends with the kernel's own `loglevel=5`, which the inspector ignores as an
-unknown key, and so does the inspect fixture below.
+unknown key, and so do the inspect and Generic fixtures below.
 
 ## `golden_inspect_boot_cmdline.txt` (contract v4.5, inspect mode)
 
@@ -77,6 +77,31 @@ yet (#289), so `TestGoldenInspectBootCmdline_MatchesProvisioningRender`
 (`inspect_boot_cmdline_test.go`) derives it from the provisioning fixture and
 asserts the bytes match; once the render exists, a byte-equality test against
 it replaces that derivation. There is no fixture for the v4.4 clean boot.
+
+## `golden_generic_boot_cmdline.txt` (contract v5, Generic layout)
+
+The byte-exact `/boot` script for a machine with
+`spec.targetImageLayout: Generic`: the inputs of `golden_boot_cmdline.txt` with
+a generic target URL, plus `beskar7.layout=generic beskar7.hostname=machine-01`
+right after `beskar7.ca`. A `Kairos` machine still renders
+`golden_boot_cmdline.txt` byte for byte. The inspector's cmdline parser must
+accept it and pick the config drive path. The controller does not render
+Generic boots yet (#330), so
+`TestGoldenGenericBootCmdline_MatchesProvisioningRender`
+(`generic_boot_cmdline_test.go`) derives it from the provisioning fixture and
+asserts the bytes match; once the render exists, a byte-equality test against
+it in `controllers/contract_test.go` replaces that derivation.
+
+## `golden_config_drive_artifact.json` (contract v5, Generic layout)
+
+A language-neutral descriptor of the `CIDATA` config drive the inspector adds
+at the end of the target disk for a `Generic` machine (§9.5): partition
+placement, size and types, filesystem and label, mount options, and the three
+files, with the exact `meta-data` keys and values. Guarded on the beskar7 side
+by `TestGoldenConfigDriveArtifact_MatchesComputedValue`
+(`controllers/contract_test.go`), which checks the `meta-data`
+values against the real `providerID()`. The inspector's own test writes a
+drive from it.
 
 ## `golden_provider_id_artifact.json` (contract v4.2, deploy-path)
 
@@ -104,7 +129,7 @@ on `401`, and fails the deploy on `409`.
 ## `VERSION`
 
 A one-line plain-text marker: the contract version this checkout implements
-(currently `v4.6`). It is the root of truth for the version: beskar7 pins a
+(currently `v5`). It is the root of truth for the version: beskar7 pins a
 Go const to it (`contract.Version`, `version.go` in this directory), and
 `beskar7-inspector` pins its own Rust `CONTRACT_VERSION` to a vendored copy of
 the same bytes. `TestContractVersion` (`version_test.go`) is the intra-repo
