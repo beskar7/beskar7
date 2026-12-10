@@ -230,11 +230,31 @@ There is no Helm value or operator flag to relax the ClusterRole at install time
 
 ## NetworkPolicy
 
-The Helm chart ships a NetworkPolicy in `templates/networkpolicy.yaml` that allows ingress on `:8443` (metrics), `:9443` (webhook), and `:8082` (callback). Egress is unrestricted by default (Beskar7 needs to reach BMCs at arbitrary IPs, the kube-apiserver, and DNS).
+A NetworkPolicy for the manager pod is off by default in both installs:
 
-Two things leave the manager besides the API server and DNS: its connections to BMCs, and, only for a `Beskar7Machine` that sets `spec.targetImageDigestURL`, one HTTPS request per machine to the host of that URL (see [control 10](README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl-d-038)). The chart's policy lets the manager reach TCP 443 and 8443 anywhere, which covers a checksum server on the usual HTTPS port; a checksum server on another port needs a rule of its own, and the narrowed policy below must keep one for the checksum host as well as the BMC subnet. With `--enable-node-provider-id` (Helm: `nodeProviderID.enabled`), the manager also connects to the API servers of workload clusters that opted in; the chart then adds egress to the ports in `nodeProviderID.apiServerPorts` (default `6443`), and a narrowed policy needs a rule for those addresses too.
+- Helm: `networkPolicy.enabled: true` (`templates/networkpolicy.yaml`).
+- kustomize: add the component `config/network-policy` to your install overlay.
+- clusterctl: apply the policy by hand, from the tag you installed:
+  `kubectl apply -f https://raw.githubusercontent.com/beskar7/beskar7/<tag>/config/network-policy/manager_network_policy.yaml`.
+  With `clusterctl init --target-namespace <ns>`, rewrite the namespace on the way:
+  `curl -sL <url> | sed 's/namespace: capb7-system/namespace: <ns>/' | kubectl apply -f -`.
+  It has no clusterctl labels, so `clusterctl upgrade` keeps it, and `clusterctl delete` leaves it behind. It is
+  not updated with the provider either: on each upgrade, check the release notes for port changes and re-apply it
+  from the new tag.
 
-To narrow egress to a known BMC subnet, edit the NetworkPolicy in your installation:
+```yaml
+# kustomize install overlay
+resources:
+- ../../config/default
+components:
+- ../../config/network-policy
+```
+
+Both allow ingress from any source on `:8443` (metrics, still gated by the `capb7-metrics-reader` ClusterRole), `:9443` (webhook), `:8081` (probes) and `:8082` (callback). Egress is open on the ports the manager needs (Beskar7 reaches BMCs at arbitrary IPs, the kube-apiserver on 443 or 6443, and DNS).
+
+Two things leave the manager besides the API server and DNS: its connections to BMCs, and, only for a `Beskar7Machine` that sets `spec.targetImageDigestURL`, one HTTPS request per machine to the host of that URL (see [control 10](README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl-d-038)). The chart's policy lets the manager reach TCP 443 and 8443 anywhere, which covers a checksum server on the usual HTTPS port; a checksum server on another port needs a rule of its own, and the narrowed policy below must keep one for the checksum host as well as the BMC subnet. With `--enable-node-provider-id` (Helm: `nodeProviderID.enabled`), the manager also connects to the API servers of workload clusters that opted in; the chart then adds egress to the ports in `nodeProviderID.apiServerPorts` (default none: 443 and 6443 are always allowed), and a narrowed policy needs a rule for those addresses too.
+
+NetworkPolicies add up: a pod may send traffic that any policy selecting it allows. A second policy next to the built-in one can only open more, it can never narrow it. To narrow egress to a known BMC subnet, leave the built-in policy off (`networkPolicy.enabled: false`, no `config/network-policy` component) and apply a full policy of your own instead. `examples/security/production.yaml` has one. Its egress part:
 
 ```yaml
 egress:
@@ -242,12 +262,17 @@ egress:
   - ports:
       - protocol: UDP
         port: 53
-  # Kubernetes API
+      - protocol: TCP
+        port: 53
+  # Kubernetes API server endpoints only
   - to:
-      - namespaceSelector: {}
+      - ipBlock:
+          cidr: 192.0.2.10/32
     ports:
       - protocol: TCP
         port: 443
+      - protocol: TCP
+        port: 6443
   # BMC subnet only
   - to:
       - ipBlock:
@@ -258,6 +283,16 @@ egress:
       - protocol: TCP
         port: 5000
 ```
+
+The API server rule must be an `ipBlock`: Redfish also runs on 443, so an open 443 rule would let the manager reach any BMC. Use the API server's endpoint addresses (`kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes`), one `/32` each, not the `kubernetes` Service IP: some CNIs (Cilium, Calico) check egress after the Service is rewritten to an endpoint. Update the rule when the control plane's addresses change.
+
+Keep the ingress rules too (`:9443`, `:8443`, `:8081`, `:8082`): a policy that lists `Ingress` in `policyTypes` and leaves a port out blocks it.
+
+With either policy on, these need an egress rule of their own:
+
+- `--bmc-proxy` (Helm: `bmcProxy`): every BMC connection goes to the proxy instead, so allow the proxy's address and port. The BMC rules are then not used.
+- Redfish on port 5000 (some Supermicro boards): the built-in policies allow 443, 8443, 80 and 8000 only.
+- A checksum server for `targetImageDigestURL` behind `HTTPS_PROXY`: the request goes to the proxy, so allow the proxy's address and port.
 
 ## Pod security
 

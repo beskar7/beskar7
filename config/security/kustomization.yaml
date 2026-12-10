@@ -1,8 +1,0 @@
-resources:
-- network-policy.yaml
-
-labels:
-- pairs:
-    app.kubernetes.io/name: beskar7
-    app.kubernetes.io/component: security
-  includeSelectors: true 
