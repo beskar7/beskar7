@@ -14,7 +14,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   and `targetDisk`.
 - `kubectl get physicalhost` shows an `Inspected` column with the time of the stored report.
 - **Contract `v4.6` (#343).** `PhysicalHost.spec.inspector.console` renders the kernel's `console=` parameters on a
-  claim's and a cleaning boot. Additive: any `v4.x` inspector works, since it ignores the unknown keys.
+  claim's and a cleaning boot. `/boot` also renders
+  `loglevel=4` on every boot, so the kernel's print of its command line, token included, stays off every console.
+  Additive: any `v4.x` inspector works, since it ignores the unknown keys.
 - Apply the CRDs before you upgrade the controller: it now writes the four report fields, and an older CRD drops them
   without an error.
 

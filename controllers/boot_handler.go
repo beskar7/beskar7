@@ -531,12 +531,11 @@ func (h *BootHandler) renderBootScript(
 // (contract v3 §5, §8.2). When staticIP is empty the token is omitted entirely.
 //
 // BOOTIF is appended after beskar7.ip when present, after beskar7.disk
-// when staticIP is absent, after beskar7.ca when both are absent. When bootif
-// is empty the kernel line is byte-identical to the pre-D-013 / pre-v3 format
-// (no trailing space, no empty param).
+// when staticIP is absent, after beskar7.ca when both are absent. An empty
+// bootif renders no BOOTIF param at all.
 //
-// One console= per Console entry comes last, in the order given, so the last
-// entry is the kernel's /dev/console. No Console renders nothing.
+// loglevel=4 and one console= per Console entry come last, in the order given,
+// so the last entry is the kernel's /dev/console.
 //
 // Optional parameters (beskar7.timeout, beskar7.debug) are omitted in
 // contract v4.2 — no operator UI to supply them yet.
@@ -567,7 +566,7 @@ func buildBootIPXEScript(p bootScriptParams) string {
 		diskParam,
 		staticIPParam,
 		bootifParam,
-		consoleParams(p.Console),
+		kernelConsoleParams(p.Console),
 		p.InspectionImageURL,
 	)
 }
@@ -590,14 +589,22 @@ type bootScriptParams struct {
 	Console            []string
 }
 
-// kernelParamConsole is the kernel's own console parameter (not a beskar7.* one).
-const kernelParamConsole = "console="
+const (
+	// kernelParamConsole is the kernel's own console parameter (not a beskar7.* one).
+	kernelParamConsole = "console="
+	// kernelParamLoglevel keeps the kernel's notice-level "Kernel command line:" print, token included, off every console.
+	kernelParamLoglevel = "loglevel=4"
+)
 
-// consoleParams renders " console=<v>" for each value, in order; none renders "".
-func consoleParams(values []string) string {
+// kernelConsoleParams renders " loglevel=4" then " console=<v>" for each value, in order.
+func kernelConsoleParams(values []string) string {
 	var b strings.Builder
+	b.WriteString(" ")
+	b.WriteString(kernelParamLoglevel)
 	for _, v := range values {
-		b.WriteString(" " + kernelParamConsole + v)
+		b.WriteString(" ")
+		b.WriteString(kernelParamConsole)
+		b.WriteString(v)
 	}
 	return b.String()
 }
@@ -666,7 +673,7 @@ type cleaningScriptParams struct {
 	Console            []string
 }
 
-// buildCleaningIPXEScript renders api, namespace, host, token, mode, ca, the optional BOOTIF and console= params, in that order.
+// buildCleaningIPXEScript renders api, namespace, host, token, mode, ca, the optional BOOTIF, loglevel=4 and the console= params, in that order.
 func buildCleaningIPXEScript(p cleaningScriptParams) string {
 	bootifParam := ""
 	if p.Bootif != "" {
@@ -682,7 +689,7 @@ func buildCleaningIPXEScript(p cleaningScriptParams) string {
 		bootModeClean,
 		p.CABase64,
 		bootifParam,
-		consoleParams(p.Console),
+		kernelConsoleParams(p.Console),
 		p.InspectionImageURL,
 	)
 }

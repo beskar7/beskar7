@@ -60,7 +60,9 @@ the kernel cmdline param order and values, including `beskar7.provider-id=b7://{
 (D-014 P2, added in v4.2, immediately after `beskar7.target-digest`). Beskar7's
 `controllers/contract_test.go` regenerates the render from the real
 `buildBootIPXEScript`/`providerID()` and asserts byte-equality; the inspector's
-cmdline parser must accept every param present here.
+cmdline parser must accept every param present here. Since v4.6 the kernel line
+ends with the kernel's own `loglevel=4`, which the inspector ignores as an
+unknown key, and so does the inspect fixture below.
 
 ## `golden_inspect_boot_cmdline.txt` (contract v4.5, inspect mode)
 
