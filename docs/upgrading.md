@@ -9,7 +9,7 @@
 **alpha series before `v0.4.0` contains breaking changes**. Read the section
 for your starting version before upgrading.
 
-**Target `v0.14.0`, not `v0.6.0`.** `v0.6.0` cannot patch objects written by
+**Target `v0.15.0`, not `v0.6.0`.** `v0.6.0` cannot patch objects written by
 `v0.5.0` and freezes their status; `v0.6.1` fixed that, and every release since
 carries the fix.
 
@@ -62,6 +62,7 @@ from the release you deployed:
 
 | beskar7 release | contract |
 |---|---|
+| `v0.15.0` | `v4.6` **frozen** |
 | `v0.14.0` | `v4.5` **frozen** |
 | `v0.13.0` | `v4.4` **frozen** |
 | `v0.12.0` | `v4.4` **frozen** |
@@ -93,6 +94,7 @@ git show v0.11.0:test/contract/VERSION     # -> v4.3
 git show v0.12.0:test/contract/VERSION     # -> v4.4
 git show v0.13.0:test/contract/VERSION     # -> v4.4
 git show v0.14.0:test/contract/VERSION     # -> v4.5
+git show v0.15.0:test/contract/VERSION     # -> v4.6
 
 # earlier tags predate that file — read the contract doc header instead:
 git show v0.4.0-alpha.8:docs/inspector-contract.md | head -5
@@ -112,7 +114,17 @@ Within a frozen `v4.x` line the changes are additive, so a controller tolerates 
 inspector one minor version behind — it simply does not get the newer capability
 (see `docs/inspector-contract.md` §14). Do not rely on that across a major bump.
 
-## Unreleased: the NetworkPolicy is opt-in
+## `v0.14.0` → `v0.15.0`: onboarding API, NetworkPolicy opt-in
+
+Apply the CRDs before the controller, as in [Before you start](#before-you-start). `PhysicalHost` gains
+`spec.inspection`, `status.inspection` and four `status.inspectionReport` fields, and an older CRD drops the report
+fields the controller now writes without an error. The contract moves to `v4.6`, which only adds `console=` and `loglevel=5` to the kernel
+command line. An inspector ignores cmdline keys it doesn't know, so any `v4.x` inspector keeps working: keep yours.
+
+A rollback to `v0.14.0` keeps serving runs in flight: a claim's `<host>-bootstrap-token` Secret still has no
+`purpose`, as `v0.14.0` expects.
+
+### The NetworkPolicy is opt-in
 
 The kustomize and release manifests no longer ship NetworkPolicies. The old ones never matched the manager pod, so
 traffic doesn't change. `kubectl apply` doesn't delete them, so a `kubectl apply -k` or `kubectl apply -f` install
@@ -1292,14 +1304,14 @@ shape and the `b7://<namespace>/<name>` format are unchanged — this only matte
 ### Procedure
 
 ```bash
-# 0. These commands install the current release, v0.14.0. From v0.8.x or earlier, stop on v0.9.x first:
+# 0. These commands install the current release, v0.15.0. From v0.8.x or earlier, stop on v0.9.x first:
 #    do the v0.8.0 → v0.9.0 steps (annotate BMC credentials Secrets, set the control-plane endpoint),
 #    run step 1 with v0.9.0 (the v0.9.0 manifest, --version 0.9.0), then follow the
-#    v0.9.x → v0.10.0 section above, installing v0.14.0 where it names v0.10.0, and then the sections after it.
+#    v0.9.x → v0.10.0 section above, installing v0.15.0 where it names v0.10.0, and then the sections after it.
 # 1. CRDs (status schema changed; Helm never touches CRDs on upgrade).
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.14.0/beskar7-manifests-v0.14.0.yaml
+kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.15.0/beskar7-manifests-v0.15.0.yaml
 # or, for a chart install: apply charts/beskar7/crds/*.yaml, then
-helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.14.0 --reset-then-reuse-values
+helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.15.0 --reset-then-reuse-values
 
 # 2. Convert any MachineHealthCheck you maintain by hand to the v1beta2 schema and
 #    raise its timeouts (see examples/machinehealthcheck.yaml).
