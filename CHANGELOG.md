@@ -6,6 +6,24 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [v0.15.0] - 2026-12-11
+
+Adds the `PhysicalHost` onboarding API (the controller does not start onboarding runs yet), stores the contract
+`v4.5` inspection report fields, scopes callback credentials by purpose and adds `spec.inspector.console`. The
+manager's NetworkPolicy is now opt-in, and the old kustomize policies, which never matched the manager pod, are gone.
+The contract moves to `v4.6`, which is additive: any `v4.x` inspector keeps working.
+
+> **Upgrade notes.** Details are in
+> [`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.15.0/docs/upgrading.md#v0140--v0150-onboarding-api-networkpolicy-opt-in),
+> section `v0.14.0` → `v0.15.0`.
+>
+> 1. **Apply the CRDs before the controller.** An older `PhysicalHost` CRD drops the new report fields without an
+>    error.
+> 2. **NetworkPolicy.** A `kubectl apply` install keeps the three old policies, which match nothing. Delete them
+>    before you turn on `config/network-policy`. The chart's policy now allows metrics from any source and egress to
+>    6443, and drops the LDAP ports.
+> 3. **Rollback.** A rollback to `v0.14.0` keeps serving runs in flight.
+
 ### Added
 
 - `PhysicalHost` onboarding API: `spec.inspection` (`imageURL`, `request`), `status.inspection`, the `Onboarding`
@@ -2872,7 +2890,8 @@ For detailed implementation information, see the examples directory and document
 - CI: lint, tests, container build, CRD generation, Kind sanity checks.
 - Core controllers and CRDs for `PhysicalHost`, `Beskar7Machine`, `Beskar7Cluster`.
 
-[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.15.0...HEAD
+[v0.15.0]: https://github.com/beskar7/beskar7/compare/v0.14.0...v0.15.0
 [v0.14.0]: https://github.com/beskar7/beskar7/compare/v0.13.0...v0.14.0
 [v0.13.0]: https://github.com/beskar7/beskar7/compare/v0.12.0...v0.13.0
 [v0.12.0]: https://github.com/projectbeskar/beskar7/compare/v0.11.0...v0.12.0
