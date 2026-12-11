@@ -145,6 +145,29 @@ func validateStaticIP(raw string) error {
 	return nil
 }
 
+// maxConsoles is the most console= parameters rendered, matching the CRD's MaxItems.
+const maxConsoles = 4
+
+// validateConsole rejects spec.inspector.console values that could break out
+// of a console= kernel parameter (SEC-7, C-1a), on top of the CRD pattern
+// (C-1b). An empty list is valid and renders nothing.
+func validateConsole(values []string) error {
+	if len(values) > maxConsoles {
+		return fmt.Errorf("spec.inspector.console has %d entries, more than %d", len(values), maxConsoles)
+	}
+	for _, v := range values {
+		if strings.ContainsFunc(v, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r)
+		}) {
+			return fmt.Errorf("spec.inspector.console entry contains whitespace or control characters")
+		}
+		if !consolePattern.MatchString(v) {
+			return fmt.Errorf("spec.inspector.console entry %q does not match %s", v, consolePattern)
+		}
+	}
+	return nil
+}
+
 // allowIP returns true if the given client IP is within its rate-limit budget.
 // Uses golang.org/x/time/rate (already an indirect dep via client-go), keyed
 // by IP in a bounded sync.Map-style map. Stale entries are opportunistically
@@ -300,6 +323,13 @@ var bootifMACPattern = regexp.MustCompile(`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`
 // Beskar7Machine.Spec.ProviderID: "b7://" followed by a namespace segment and
 // a name segment, each restricted to lowercase RFC 1123 label characters.
 var providerIDPattern = regexp.MustCompile(`^b7://[a-z0-9.-]+/[a-z0-9.-]+$`)
+
+// consolePattern matches one console= value: a device name such as tty0,
+// ttyS1 or hvc0, with optional serial options such as 115200n8. It is the
+// CRD's items pattern for spec.inspector.console, kept equal by
+// TestConsolePattern_MatchesCRD, and admits no whitespace, "=" or "/", so a
+// matching value cannot inject another parameter (SEC-7).
+var consolePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,15}(,[0-9]{1,7}([noe][5-8]?r?)?)?$`)
 
 // staticIPPattern is compiled once at init time. It admits only the
 // kernel ip= subset shape the inspector accepts:

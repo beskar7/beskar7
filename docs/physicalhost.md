@@ -27,6 +27,8 @@ spec:
   # cleaning:                        # optional, wipe the disks on release
   #   mode: Metadata                 # default Disabled
   #   request: ""                    # set a new value to retry a failed wipe
+  # inspector:                       # optional, how the inspector boots
+  #   console: ["tty0", "ttyS0,115200n8"]  # kernel consoles, last one is /dev/console
   # consumerRef is set by the Beskar7Machine controller; do not set manually
 ```
 
@@ -111,6 +113,22 @@ kubectl patch physicalhost <host> --type merge -p '{"spec":{"cleaning":{"request
 An unclaimed host with `Metadata` and no state at all is wiped too. That covers a host created with the field set, which is wiped once before it is first `Available`, and a host moved by `clusterctl move`, which drops `status`: a host that was `Cleaning` or held in `Error` on the source would otherwise arrive unwiped and become `Available`. Setting `Metadata` on any other `Available` host does not wipe it; the wipe runs at its next release. The exception is a `PhysicalHostPool` member: a pool claims only hosts with `HostCleaned=True`, so an `Available` member with `Metadata` and no `HostCleaned=True` is wiped once (see [PhysicalHostPool](physicalhostpool.md)). A wipe also drops the host's `status.inspectionReport`, since it came from the last claimant's inspector, so `hardwareRequirements.matchAt: Claim` does not match the host until a new report exists.
 
 Without `--cleaning-image-url` (chart value `cleaning.imageURL`), hosts that opted in wait in `Cleaning` with `HostCleaned=False`, `CleaningNotConfigured`.
+
+## Inspector console
+
+The inspector writes its progress to the kernel's consoles. Without a `console=` parameter the kernel uses its default, usually the VGA console only, so a serial-over-LAN session or a VM's serial log shows nothing after iPXE. Set `spec.inspector.console` to the consoles to write to:
+
+```yaml
+spec:
+  inspector:
+    console: ["tty0", "ttyS0,115200n8"]
+```
+
+`/boot` renders one `console=` per entry at the end of the inspector's kernel line, on a claim's boot, on a cleaning boot and on an onboarding run's inspect boot (contract §5; the inspect render lands with #289). The field is on the host because the serial port depends on the hardware: serial-over-LAN is on `ttyS0` or `ttyS1` depending on the vendor. The kernel writes its messages to every console listed, and beskar7-inspector v0.7.0 and later do the same with their own lines. The order decides which entry becomes `/dev/console`, the last one. Inspector v0.6.0 and older write only to their stdout, which is `/dev/console`, so with one of those put the console you watch last.
+
+Every boot also gets `loglevel=5`, with or without `spec.inspector.console`, so the kernel's print of its command line, which carries the host's bootstrap token, stays off every console, including a BMC's recorded virtual KVM. The kernel prints a message only when its level is below `loglevel`, so that notice-level line is hidden while warnings, such as missing NIC firmware, still show.
+
+Each entry is a device name such as `tty0`, `ttyS1`, `ttyAMA0` or `hvc0`, optionally followed by serial options such as `,115200n8`; at most 4 entries. A value that does not match is refused by the API server, and `/boot` checks it again before rendering: a host whose value slipped through gets the same opaque `404` as any other failed render, and does not boot.
 
 ## Bootstrap signaling
 

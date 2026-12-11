@@ -195,8 +195,15 @@ type PhysicalHostSpec struct {
 
 	// Inspection configures onboarding: inspecting the host while it is
 	// Available and unclaimed. When unset, the host is inspected only by a claim.
+	// How the inspector boots, on every run, is under spec.inspector.
 	// +optional
 	Inspection *InspectionSpec `json:"inspection,omitempty"`
+
+	// Inspector configures how the inspector boots on this host, such as the
+	// kernel consoles it writes to. When unset, the kernel's defaults apply.
+	// It applies to every run; onboarding itself is under spec.inspection.
+	// +optional
+	Inspector *InspectorSpec `json:"inspector,omitempty"`
 
 	// ConsumerPool is the PhysicalHostPool the current claim was made through.
 	// Set and cleared by the controller together with ConsumerRef; a ConsumerRef

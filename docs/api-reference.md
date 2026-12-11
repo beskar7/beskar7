@@ -102,14 +102,22 @@ If the Secret does not authorise the address, or the host's `caBundleSecretRef`,
 
 #### `spec.inspection`
 
-Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` finds a report on it. Off when unset. The API is in place; the controller does not start onboarding runs yet.
+Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` finds a report on it. Off when unset. The API is in place; the controller does not start onboarding runs yet. How the inspector boots, on every run, is under [`spec.inspector`](#specinspector).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `inspection.imageURL` | string | yes | Base URL of the inspector an onboarding run boots, in the same form as `Beskar7Machine.spec.inspectionImageURL` (`^https?://[^\s]+$`; the host boots `<imageURL>/vmlinuz` and `<imageURL>/initrd.img`). Anyone who can write the `PhysicalHost` chooses this inspector, and with it the report, so keep write access to `PhysicalHost` objects to operators (see [Security configuration](security/configuration.md)). Claimants go through `Beskar7Machine` and never set it. |
 | `inspection.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one onboarding run if the host is `Available` and unclaimed. Otherwise it is only recorded in `status.inspection.observedRequest` and never starts a run later. |
 
-There are no other spec fields. Provisioning is driven by the consumer (the `Beskar7Machine`); the host itself only carries connection info, the consumer reference and, optionally, its network data, disk cleaning and onboarding settings.
+#### `spec.inspector`
+
+How the inspector boots on this host, on every run: a claim's inspection and deploy, a cleaning run and an onboarding run. Off when unset. Onboarding itself is under [`spec.inspection`](#specinspection).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `inspector.console` | `[]string` | no | Kernel consoles, at most 4, each at most 32 characters and matching `^[A-Za-z][A-Za-z0-9]{0,15}(,[0-9]{1,7}([noe][5-8]?r?)?)?$`, e.g. `["tty0", "ttyS0,115200n8"]`. `/boot` renders one `console=` per entry at the end of the inspector's kernel line, in the order given, so the last one is `/dev/console` (contract §5). Unset, the kernel uses its default console, usually VGA only. See [PhysicalHost → Inspector console](physicalhost.md#inspector-console). |
+
+There are no other spec fields. Provisioning is driven by the consumer (the `Beskar7Machine`); the host itself only carries connection info, the consumer reference and, optionally, its network data, disk cleaning, onboarding and inspector settings.
 
 ### `status`
 

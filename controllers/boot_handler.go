@@ -23,6 +23,7 @@ import (
 
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -439,6 +440,12 @@ func (h *BootHandler) renderBootScript(
 		}
 		staticIP = *b7m.Spec.StaticIP
 	}
+	// spec.inspector.console fails closed like StaticIP: it is rendered as kernel
+	// parameters, so an invalid value must never reach the cmdline (SEC-7 / C-1a).
+	console := ph.InspectorConsole()
+	if err := validateConsole(console); err != nil {
+		return "", err
+	}
 
 	// The handler received the {nonce} in the URL; it hands back the bearer token
 	// in the rendered cmdline — these are two distinct secrets (§3, D-009).
@@ -464,20 +471,21 @@ func (h *BootHandler) renderBootScript(
 	// value is simply omitted rather than rendered (omit-on-invalid; SEC-7).
 	bootif, _ := formatBootif(macParam)
 
-	script := buildBootIPXEScript(
-		b7m.Spec.InspectionImageURL,
-		h.Config.APIBase,
-		ph.Namespace,
-		ph.Name,
-		token,
-		b7m.Spec.TargetImageURL,
-		targetDigest,
-		hostProviderID,
-		caB64,
-		b7m.Spec.TargetDisk,
-		bootif,
-		staticIP,
-	)
+	script := buildBootIPXEScript(bootScriptParams{
+		InspectionImageURL: b7m.Spec.InspectionImageURL,
+		APIBase:            h.Config.APIBase,
+		Namespace:          ph.Namespace,
+		HostName:           ph.Name,
+		Token:              token,
+		TargetImageURL:     b7m.Spec.TargetImageURL,
+		TargetDigest:       targetDigest,
+		ProviderID:         hostProviderID,
+		CABase64:           caB64,
+		TargetDisk:         b7m.Spec.TargetDisk,
+		Bootif:             bootif,
+		StaticIP:           staticIP,
+		Console:            console,
+	})
 
 	// Cap the rendered script length (SEC-10). The Linux kernel cmdline cap is
 	// ~2–4 KiB; a script that exceeds bootScriptMaxBytes would silently truncate
@@ -522,55 +530,83 @@ func (h *BootHandler) renderBootScript(
 // address to the inspector for DHCP-less / VLAN-pinned provisioning networks
 // (contract v3 §5, §8.2). When staticIP is empty the token is omitted entirely.
 //
-// BOOTIF is appended last (after beskar7.ip when present, after beskar7.disk
-// when staticIP is absent, after beskar7.ca when both are absent). When bootif
-// is empty the kernel line is byte-identical to the pre-D-013 / pre-v3 format
-// (no trailing space, no empty param).
+// BOOTIF is appended after beskar7.ip when present, after beskar7.disk
+// when staticIP is absent, after beskar7.ca when both are absent. An empty
+// bootif renders no BOOTIF param at all.
+//
+// loglevel=5 and one console= per Console entry come last, in the order given,
+// so the last entry is the kernel's /dev/console.
 //
 // Optional parameters (beskar7.timeout, beskar7.debug) are omitted in
 // contract v4.2 — no operator UI to supply them yet.
-func buildBootIPXEScript(
-	inspectionImageURL string,
-	apiBase string,
-	namespace string,
-	hostName string,
-	token string,
-	targetImageURL string,
-	targetDigest string,
-	providerID string,
-	caB64 string,
-	targetDisk string,
-	bootif string,
-	staticIP string,
-) string {
+func buildBootIPXEScript(p bootScriptParams) string {
 	diskParam := ""
-	if targetDisk != "" {
-		diskParam = " beskar7.disk=" + targetDisk
+	if p.TargetDisk != "" {
+		diskParam = " beskar7.disk=" + p.TargetDisk
 	}
 	staticIPParam := ""
-	if staticIP != "" {
-		staticIPParam = " beskar7.ip=" + staticIP
+	if p.StaticIP != "" {
+		staticIPParam = " beskar7.ip=" + p.StaticIP
 	}
 	bootifParam := ""
-	if bootif != "" {
-		bootifParam = " BOOTIF=" + bootif
+	if p.Bootif != "" {
+		bootifParam = " BOOTIF=" + p.Bootif
 	}
 	return fmt.Sprintf(
-		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.ca=%s%s%s%s\ninitrd %s/initrd.img\nboot\n",
-		inspectionImageURL,
-		apiBase,
-		namespace,
-		hostName,
-		token,
-		targetImageURL,
-		targetDigest,
-		providerID,
-		caB64,
+		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.ca=%s%s%s%s%s\ninitrd %s/initrd.img\nboot\n",
+		p.InspectionImageURL,
+		p.APIBase,
+		p.Namespace,
+		p.HostName,
+		p.Token,
+		p.TargetImageURL,
+		p.TargetDigest,
+		p.ProviderID,
+		p.CABase64,
 		diskParam,
 		staticIPParam,
 		bootifParam,
-		inspectionImageURL,
+		kernelConsoleParams(p.Console),
+		p.InspectionImageURL,
 	)
+}
+
+// bootScriptParams are the inputs of buildBootIPXEScript, all caller-resolved
+// and validated.
+type bootScriptParams struct {
+	InspectionImageURL string
+	APIBase            string
+	Namespace          string
+	HostName           string
+	Token              string
+	TargetImageURL     string
+	TargetDigest       string
+	ProviderID         string
+	CABase64           string
+	TargetDisk         string
+	Bootif             string
+	StaticIP           string
+	Console            []string
+}
+
+const (
+	// kernelParamConsole is the kernel's own console parameter (not a beskar7.* one).
+	kernelParamConsole = "console="
+	// kernelParamLoglevel hides the notice-level (5) "Kernel command line:" print, token included, and keeps warnings (4) on the console.
+	kernelParamLoglevel = "loglevel=5"
+)
+
+// kernelConsoleParams renders " loglevel=5" then " console=<v>" for each value, in order.
+func kernelConsoleParams(values []string) string {
+	var b strings.Builder
+	b.WriteString(" ")
+	b.WriteString(kernelParamLoglevel)
+	for _, v := range values {
+		b.WriteString(" ")
+		b.WriteString(kernelParamConsole)
+		b.WriteString(v)
+	}
+	return b.String()
 }
 
 // bootCredentials returns the cleaning run's credentials on a Cleaning host and the claim's on any other.
@@ -591,6 +627,10 @@ func (h *BootHandler) renderCleaningBootScript(ph *infrav1.PhysicalHost, creds b
 	if creds.token == "" {
 		return "", fmt.Errorf("cleaning credentials of %s/%s hold no token", ph.Namespace, ph.Name)
 	}
+	console := ph.InspectorConsole()
+	if err := validateConsole(console); err != nil {
+		return "", err
+	}
 	if h.Config.CA == nil {
 		return "", fmt.Errorf("no callback CA configured")
 	}
@@ -608,6 +648,7 @@ func (h *BootHandler) renderCleaningBootScript(ph *infrav1.PhysicalHost, creds b
 		Token:              creds.token,
 		CABase64:           base64.StdEncoding.EncodeToString(caBytes),
 		Bootif:             bootif,
+		Console:            console,
 	})
 	if len(script) > bootScriptMaxBytes {
 		log.Info("boot GET: rendered cleaning script exceeds maximum allowed size; operator must shorten CA or URL fields",
@@ -629,16 +670,17 @@ type cleaningScriptParams struct {
 	Token              string
 	CABase64           string
 	Bootif             string
+	Console            []string
 }
 
-// buildCleaningIPXEScript renders api, namespace, host, token, mode, ca and the optional BOOTIF, in that order.
+// buildCleaningIPXEScript renders api, namespace, host, token, mode, ca, the optional BOOTIF, loglevel=5 and the console= params, in that order.
 func buildCleaningIPXEScript(p cleaningScriptParams) string {
 	bootifParam := ""
 	if p.Bootif != "" {
 		bootifParam = " BOOTIF=" + p.Bootif
 	}
 	return fmt.Sprintf(
-		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.mode=%s beskar7.ca=%s%s\ninitrd %s/initrd.img\nboot\n",
+		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.mode=%s beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
 		p.InspectionImageURL,
 		p.APIBase,
 		p.Namespace,
@@ -647,6 +689,7 @@ func buildCleaningIPXEScript(p cleaningScriptParams) string {
 		bootModeClean,
 		p.CABase64,
 		bootifParam,
+		kernelConsoleParams(p.Console),
 		p.InspectionImageURL,
 	)
 }

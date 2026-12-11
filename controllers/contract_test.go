@@ -363,20 +363,20 @@ func TestBuildBootIPXEScript_GoldenCmdline(t *testing.T) {
 	// test cannot itself introduce the divergence it's meant to prevent.
 	pid := providerID(goldenBootNamespace, goldenBootHost)
 
-	got := buildBootIPXEScript(
-		goldenBootInspectionImageURL,
-		goldenBootAPIBase,
-		goldenBootNamespace,
-		goldenBootHost,
-		goldenBootToken,
-		goldenBootTargetImageURL,
-		goldenBootTargetDigest,
-		pid,
-		goldenBootCAB64,
-		goldenBootDisk,
-		goldenBootBootif,
-		"", // no StaticIP in the golden fixture
-	)
+	got := buildBootIPXEScript(bootScriptParams{
+		InspectionImageURL: goldenBootInspectionImageURL,
+		APIBase:            goldenBootAPIBase,
+		Namespace:          goldenBootNamespace,
+		HostName:           goldenBootHost,
+		Token:              goldenBootToken,
+		TargetImageURL:     goldenBootTargetImageURL,
+		TargetDigest:       goldenBootTargetDigest,
+		ProviderID:         pid,
+		CABase64:           goldenBootCAB64,
+		TargetDisk:         goldenBootDisk,
+		Bootif:             goldenBootBootif,
+		StaticIP:           "", // no StaticIP in the golden fixture
+	})
 
 	if got != string(golden) {
 		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n--- got ---\n%q\n--- want ---\n%q",

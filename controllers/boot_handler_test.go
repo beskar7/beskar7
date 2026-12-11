@@ -818,7 +818,7 @@ var _ = Describe("Boot GET handler (D-009 / D-010)", func() {
 	//
 	// We define it as a local closure rather than a top-level helper so it can
 	// capture the test namespace's context cleanly.
-	buildInjectionFakeHandler := func(inspectionURL, targetURL string) (*BootHandler, string) {
+	buildInjectionFakeHandler := func(inspectionURL, targetURL string, console []string) (*BootHandler, string) {
 		noncePlaintext, _, err := auth.MintToken()
 		Expect(err).NotTo(HaveOccurred())
 
@@ -834,6 +834,7 @@ var _ = Describe("Boot GET handler (D-009 / D-010)", func() {
 					Name:       "b7m-inject",
 					Namespace:  "n",
 				},
+				Inspector: &infrav1.InspectorSpec{Console: console},
 			},
 		}
 		b7m := &infrav1.Beskar7Machine{
@@ -898,7 +899,7 @@ var _ = Describe("Boot GET handler (D-009 / D-010)", func() {
 	for _, tc := range injectionCases {
 		tc := tc // capture range variable
 		It("injection rejection (SEC-7): "+tc.name+" → opaque 404", func() {
-			handler, nonce := buildInjectionFakeHandler(tc.inspectionURL, tc.targetURL)
+			handler, nonce := buildInjectionFakeHandler(tc.inspectionURL, tc.targetURL, nil)
 			w := doBootDirect(handler, "n", "h-inject", nonce)
 
 			Expect(w.Code).To(Equal(http.StatusNotFound),
@@ -909,6 +910,39 @@ var _ = Describe("Boot GET handler (D-009 / D-010)", func() {
 				"injected payload must not appear in response body")
 		})
 	}
+
+	// spec.inspector.console is rendered as kernel parameters, so an invalid
+	// entry fails closed like the URL fields (SEC-7 / C-1a).
+	consoleInjectionCases := []struct {
+		name    string
+		console []string
+	}{
+		{name: "console with space", console: []string{"ttyS0 beskar7.token=ATTACKER"}},
+		{name: "console with newline", console: []string{"ttyS0\nATTACKER"}},
+		{name: "console with a second parameter", console: []string{"ttyS0,115200n8=ATTACKER"}},
+		{name: "console with a path", console: []string{"../ATTACKER"}},
+		{name: "too many consoles", console: []string{"tty0", "ttyS0", "ttyS1", "ttyS2", "ATTACKER"}},
+	}
+	for _, tc := range consoleInjectionCases {
+		tc := tc
+		It("injection rejection (SEC-7): "+tc.name+" → opaque 404", func() {
+			handler, nonce := buildInjectionFakeHandler("https://ok.example.com/inspect", "https://ok.example.com/target", tc.console)
+			w := doBootDirect(handler, "n", "h-inject", nonce)
+
+			Expect(w.Code).To(Equal(http.StatusNotFound))
+			Expect(w.Body.String()).To(ContainSubstring(bootHandlerOpaqueFailureBody))
+			Expect(w.Body.String()).NotTo(ContainSubstring("ATTACKER"))
+		})
+	}
+
+	It("spec.inspector.console renders console= params at the end of the kernel line", func() {
+		handler, nonce := buildInjectionFakeHandler("https://ok.example.com/inspect", "https://ok.example.com/target",
+			[]string{"tty0", "ttyS0,115200n8"})
+		w := doBootDirect(handler, "n", "h-inject", nonce)
+
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).To(ContainSubstring(" loglevel=5 console=tty0 console=ttyS0,115200n8\ninitrd "))
+	})
 
 	// ── 6. Digest validation (contract §5 / §8.1 / SEC-7) ───────────────────
 	//
@@ -1387,20 +1421,20 @@ var _ = Describe("buildBootIPXEScript — TargetDisk rendering", func() {
 
 	It("renders beskar7.disk immediately after beskar7.ca when TargetDisk is set", func() {
 		disk := "/dev/disk/by-id/nvme-FOO"
-		script := buildBootIPXEScript(
-			testInspectionURL,
-			testAPIBase,
-			testNamespace,
-			testHost,
-			testToken,
-			testTargetURL,
-			bootTestDigest,
-			testProviderID,
-			testCA,
-			disk,
-			"", // no BOOTIF
-			"", // no StaticIP
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			TargetDisk:         disk,
+			Bootif:             "", // no BOOTIF
+			StaticIP:           "", // no StaticIP
+		})
 
 		By("asserting beskar7.disk appears in the kernel line")
 		Expect(script).To(ContainSubstring("beskar7.disk=" + disk))
@@ -1423,31 +1457,31 @@ var _ = Describe("buildBootIPXEScript — TargetDisk rendering", func() {
 	})
 
 	It("omits beskar7.disk entirely when TargetDisk is empty", func() {
-		script := buildBootIPXEScript(
-			testInspectionURL,
-			testAPIBase,
-			testNamespace,
-			testHost,
-			testToken,
-			testTargetURL,
-			bootTestDigest,
-			testProviderID,
-			testCA,
-			"", // no disk
-			"", // no BOOTIF
-			"", // no StaticIP
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			TargetDisk:         "", // no disk
+			Bootif:             "", // no BOOTIF
+			StaticIP:           "", // no StaticIP
+		})
 
 		By("asserting beskar7.disk is absent")
 		Expect(script).NotTo(ContainSubstring("beskar7.disk"),
 			"empty TargetDisk must produce no beskar7.disk token in the script")
 
-		By("asserting the kernel line ends with beskar7.ca=<value> immediately followed by newline+initrd")
+		By("asserting the kernel line ends with beskar7.ca=<value> loglevel=5")
 		caIdx := strings.Index(script, "beskar7.ca=")
 		Expect(caIdx).To(BeNumerically(">", 0))
 		caEnd := caIdx + len("beskar7.ca=") + len(testCA)
-		Expect(script[caEnd]).To(Equal(byte('\n')),
-			"no trailing space after beskar7.ca when TargetDisk is empty — byte-identical to pre-change format")
+		Expect(script[caEnd:]).To(HavePrefix(" "+kernelParamLoglevel+"\n"),
+			"only loglevel=5 follows beskar7.ca when TargetDisk is empty")
 	})
 
 	// ── BOOTIF rendering (D-013) ────────────────────────────────────────────
@@ -1455,20 +1489,20 @@ var _ = Describe("buildBootIPXEScript — TargetDisk rendering", func() {
 	It("renders BOOTIF after beskar7.disk when both disk and bootif are set", func() {
 		disk := "/dev/sda"
 		bootif := "01-52-54-00-12-34-56"
-		script := buildBootIPXEScript(
-			testInspectionURL,
-			testAPIBase,
-			testNamespace,
-			testHost,
-			testToken,
-			testTargetURL,
-			bootTestDigest,
-			testProviderID,
-			testCA,
-			disk,
-			bootif,
-			"", // no StaticIP
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			TargetDisk:         disk,
+			Bootif:             bootif,
+			StaticIP:           "", // no StaticIP
+		})
 
 		By("asserting BOOTIF appears in the kernel line")
 		Expect(script).To(ContainSubstring("BOOTIF=" + bootif))
@@ -1490,22 +1524,63 @@ var _ = Describe("buildBootIPXEScript — TargetDisk rendering", func() {
 			"BOOTIF must be the immediate successor of beskar7.disk with a single space")
 	})
 
+	// ── console= rendering (spec.inspector.console) ───────────────────────────
+
+	It("renders loglevel=5 then one console= per entry, in order, after BOOTIF", func() {
+		bootif := "01-52-54-00-12-34-56"
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			Bootif:             bootif,
+			Console:            []string{"tty0", "ttyS1,115200n8"},
+		})
+
+		Expect(script).To(ContainSubstring(" BOOTIF="+bootif+" loglevel=5 console=tty0 console=ttyS1,115200n8\ninitrd "),
+			"console= params come last on the kernel line, in spec order, so the last one is /dev/console")
+	})
+
+	It("renders loglevel=5 and no console= when Console is empty", func() {
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			Console:            []string{},
+		})
+
+		Expect(script).NotTo(ContainSubstring("console="))
+		Expect(script).To(ContainSubstring("beskar7.ca="+testCA+" loglevel=5\ninitrd "),
+			"loglevel=5 is rendered on every boot, with or without Console")
+	})
+
 	It("renders BOOTIF after beskar7.ca (no disk) when only bootif is set", func() {
 		bootif := "01-52-54-00-12-34-56"
-		script := buildBootIPXEScript(
-			testInspectionURL,
-			testAPIBase,
-			testNamespace,
-			testHost,
-			testToken,
-			testTargetURL,
-			bootTestDigest,
-			testProviderID,
-			testCA,
-			"", // no disk
-			bootif,
-			"", // no StaticIP
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			TargetDisk:         "", // no disk
+			Bootif:             bootif,
+			StaticIP:           "", // no StaticIP
+		})
 
 		By("asserting BOOTIF appears in the kernel line")
 		Expect(script).To(ContainSubstring("BOOTIF=" + bootif))
@@ -1527,44 +1602,44 @@ var _ = Describe("buildBootIPXEScript — TargetDisk rendering", func() {
 	})
 
 	It("omits BOOTIF entirely when bootif is empty, output byte-identical to pre-D-013 format", func() {
-		script := buildBootIPXEScript(
-			testInspectionURL,
-			testAPIBase,
-			testNamespace,
-			testHost,
-			testToken,
-			testTargetURL,
-			bootTestDigest,
-			testProviderID,
-			testCA,
-			"", // no disk
-			"", // no BOOTIF
-			"", // no StaticIP
-		)
-		scriptWithBootif := buildBootIPXEScript(
-			testInspectionURL,
-			testAPIBase,
-			testNamespace,
-			testHost,
-			testToken,
-			testTargetURL,
-			bootTestDigest,
-			testProviderID,
-			testCA,
-			"",
-			"01-52-54-00-12-34-56",
-			"", // no StaticIP
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			TargetDisk:         "", // no disk
+			Bootif:             "", // no BOOTIF
+			StaticIP:           "", // no StaticIP
+		})
+		scriptWithBootif := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL,
+			APIBase:            testAPIBase,
+			Namespace:          testNamespace,
+			HostName:           testHost,
+			Token:              testToken,
+			TargetImageURL:     testTargetURL,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID,
+			CABase64:           testCA,
+			TargetDisk:         "",
+			Bootif:             "01-52-54-00-12-34-56",
+			StaticIP:           "", // no StaticIP
+		})
 
 		By("asserting BOOTIF is absent when bootif is empty")
 		Expect(script).NotTo(ContainSubstring("BOOTIF"),
 			"empty bootif must produce no BOOTIF token in the script")
 
-		By("asserting the kernel line ends with beskar7.ca=<value> immediately followed by newline")
+		By("asserting the kernel line ends with beskar7.ca=<value> loglevel=5")
 		caIdx := strings.Index(script, "beskar7.ca=")
 		caEnd := caIdx + len("beskar7.ca=") + len(testCA)
-		Expect(script[caEnd]).To(Equal(byte('\n')),
-			"no trailing space after beskar7.ca when bootif is empty — byte-identical to pre-D-013 format")
+		Expect(script[caEnd:]).To(HavePrefix(" "+kernelParamLoglevel+"\n"),
+			"only loglevel=5 follows beskar7.ca when bootif is empty")
 
 		By("the BOOTIF variant is different from the no-BOOTIF variant")
 		Expect(script).NotTo(Equal(scriptWithBootif))
@@ -1589,20 +1664,20 @@ var _ = Describe("buildBootIPXEScript — StaticIP rendering", func() {
 
 	It("renders beskar7.ip after beskar7.ca (no disk) when StaticIP is set", func() {
 		staticIP := "192.168.150.10::192.168.150.1:255.255.255.0"
-		script := buildBootIPXEScript(
-			testInspectionURL2,
-			testAPIBase2,
-			testNamespace2,
-			testHost2,
-			testToken2,
-			testTargetURL2,
-			bootTestDigest,
-			testProviderID2,
-			testCA2,
-			"", // no disk
-			"", // no BOOTIF
-			staticIP,
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL2,
+			APIBase:            testAPIBase2,
+			Namespace:          testNamespace2,
+			HostName:           testHost2,
+			Token:              testToken2,
+			TargetImageURL:     testTargetURL2,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID2,
+			CABase64:           testCA2,
+			TargetDisk:         "", // no disk
+			Bootif:             "", // no BOOTIF
+			StaticIP:           staticIP,
+		})
 
 		By("asserting beskar7.ip appears in the kernel line")
 		Expect(script).To(ContainSubstring("beskar7.ip=" + staticIP))
@@ -1622,20 +1697,20 @@ var _ = Describe("buildBootIPXEScript — StaticIP rendering", func() {
 	It("renders beskar7.ip after beskar7.disk when both disk and staticIP are set", func() {
 		disk := "/dev/sda"
 		staticIP := "192.168.150.10::192.168.150.1:255.255.255.0"
-		script := buildBootIPXEScript(
-			testInspectionURL2,
-			testAPIBase2,
-			testNamespace2,
-			testHost2,
-			testToken2,
-			testTargetURL2,
-			bootTestDigest,
-			testProviderID2,
-			testCA2,
-			disk,
-			"", // no BOOTIF
-			staticIP,
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL2,
+			APIBase:            testAPIBase2,
+			Namespace:          testNamespace2,
+			HostName:           testHost2,
+			Token:              testToken2,
+			TargetImageURL:     testTargetURL2,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID2,
+			CABase64:           testCA2,
+			TargetDisk:         disk,
+			Bootif:             "", // no BOOTIF
+			StaticIP:           staticIP,
+		})
 
 		By("asserting beskar7.disk and beskar7.ip both appear")
 		Expect(script).To(ContainSubstring("beskar7.disk=" + disk))
@@ -1660,20 +1735,20 @@ var _ = Describe("buildBootIPXEScript — StaticIP rendering", func() {
 		disk := "/dev/sda"
 		staticIP := "192.168.150.10::192.168.150.1:255.255.255.0"
 		bootif := "01-52-54-00-12-34-56"
-		script := buildBootIPXEScript(
-			testInspectionURL2,
-			testAPIBase2,
-			testNamespace2,
-			testHost2,
-			testToken2,
-			testTargetURL2,
-			bootTestDigest,
-			testProviderID2,
-			testCA2,
-			disk,
-			bootif,
-			staticIP,
-		)
+		script := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL2,
+			APIBase:            testAPIBase2,
+			Namespace:          testNamespace2,
+			HostName:           testHost2,
+			Token:              testToken2,
+			TargetImageURL:     testTargetURL2,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID2,
+			CABase64:           testCA2,
+			TargetDisk:         disk,
+			Bootif:             bootif,
+			StaticIP:           staticIP,
+		})
 
 		By("asserting all three optional params appear")
 		Expect(script).To(ContainSubstring("beskar7.disk=" + disk))
@@ -1689,44 +1764,44 @@ var _ = Describe("buildBootIPXEScript — StaticIP rendering", func() {
 	})
 
 	It("omits beskar7.ip entirely when StaticIP is empty, output byte-identical to v2 format", func() {
-		scriptV2 := buildBootIPXEScript(
-			testInspectionURL2,
-			testAPIBase2,
-			testNamespace2,
-			testHost2,
-			testToken2,
-			testTargetURL2,
-			bootTestDigest,
-			testProviderID2,
-			testCA2,
-			"", // no disk
-			"", // no BOOTIF
-			"", // no StaticIP
-		)
-		scriptWithIP := buildBootIPXEScript(
-			testInspectionURL2,
-			testAPIBase2,
-			testNamespace2,
-			testHost2,
-			testToken2,
-			testTargetURL2,
-			bootTestDigest,
-			testProviderID2,
-			testCA2,
-			"", // no disk
-			"", // no BOOTIF
-			"192.168.150.10::192.168.150.1:255.255.255.0",
-		)
+		scriptV2 := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL2,
+			APIBase:            testAPIBase2,
+			Namespace:          testNamespace2,
+			HostName:           testHost2,
+			Token:              testToken2,
+			TargetImageURL:     testTargetURL2,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID2,
+			CABase64:           testCA2,
+			TargetDisk:         "", // no disk
+			Bootif:             "", // no BOOTIF
+			StaticIP:           "", // no StaticIP
+		})
+		scriptWithIP := buildBootIPXEScript(bootScriptParams{
+			InspectionImageURL: testInspectionURL2,
+			APIBase:            testAPIBase2,
+			Namespace:          testNamespace2,
+			HostName:           testHost2,
+			Token:              testToken2,
+			TargetImageURL:     testTargetURL2,
+			TargetDigest:       bootTestDigest,
+			ProviderID:         testProviderID2,
+			CABase64:           testCA2,
+			TargetDisk:         "", // no disk
+			Bootif:             "", // no BOOTIF
+			StaticIP:           "192.168.150.10::192.168.150.1:255.255.255.0",
+		})
 
 		By("asserting beskar7.ip is absent when staticIP is empty")
 		Expect(scriptV2).NotTo(ContainSubstring("beskar7.ip"),
 			"empty StaticIP must produce no beskar7.ip token in the script")
 
-		By("asserting the kernel line ends with beskar7.ca=<value> immediately followed by newline")
+		By("asserting the kernel line ends with beskar7.ca=<value> loglevel=5")
 		caIdx := strings.Index(scriptV2, "beskar7.ca=")
 		caEnd := caIdx + len("beskar7.ca=") + len(testCA2)
-		Expect(scriptV2[caEnd]).To(Equal(byte('\n')),
-			"no trailing space after beskar7.ca when StaticIP is empty — byte-identical to pre-v3 format")
+		Expect(scriptV2[caEnd:]).To(HavePrefix(" "+kernelParamLoglevel+"\n"),
+			"only loglevel=5 follows beskar7.ca when StaticIP is empty")
 
 		By("the StaticIP variant differs from the empty-StaticIP variant")
 		Expect(scriptV2).NotTo(Equal(scriptWithIP))
