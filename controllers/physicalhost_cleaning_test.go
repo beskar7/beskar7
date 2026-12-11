@@ -698,7 +698,7 @@ var _ = Describe("buildCleaningIPXEScript", func() {
 			Bootif:             "01-52-54-00-12-34-56",
 		})
 		Expect(script).To(Equal("#!ipxe\n" +
-			"kernel https://img.example/inspector/vmlinuz beskar7.api=https://beskar7.example:8082 beskar7.namespace=ns beskar7.host=host beskar7.token=tok beskar7.mode=clean beskar7.ca=Q0E= BOOTIF=01-52-54-00-12-34-56 loglevel=4\n" +
+			"kernel https://img.example/inspector/vmlinuz beskar7.api=https://beskar7.example:8082 beskar7.namespace=ns beskar7.host=host beskar7.token=tok beskar7.mode=clean beskar7.ca=Q0E= BOOTIF=01-52-54-00-12-34-56 loglevel=5\n" +
 			"initrd https://img.example/inspector/initrd.img\n" +
 			"boot\n"))
 		for _, param := range []string{"beskar7.target", "beskar7.disk", "beskar7.provider-id", "console="} {
@@ -706,7 +706,7 @@ var _ = Describe("buildCleaningIPXEScript", func() {
 		}
 	})
 
-	It("renders loglevel=4 and spec.inspector.console after BOOTIF, in order", func() {
+	It("renders loglevel=5 and spec.inspector.console after BOOTIF, in order", func() {
 		script := buildCleaningIPXEScript(cleaningScriptParams{
 			InspectionImageURL: "https://img.example/inspector",
 			APIBase:            "https://beskar7.example:8082",
@@ -718,7 +718,7 @@ var _ = Describe("buildCleaningIPXEScript", func() {
 			Console:            []string{"tty0", "ttyS0,115200n8"},
 		})
 		Expect(script).To(ContainSubstring(
-			"beskar7.ca=Q0E= BOOTIF=01-52-54-00-12-34-56 loglevel=4 console=tty0 console=ttyS0,115200n8\ninitrd "))
+			"beskar7.ca=Q0E= BOOTIF=01-52-54-00-12-34-56 loglevel=5 console=tty0 console=ttyS0,115200n8\ninitrd "))
 	})
 })
 

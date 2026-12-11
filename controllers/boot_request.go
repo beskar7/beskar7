@@ -326,8 +326,9 @@ var providerIDPattern = regexp.MustCompile(`^b7://[a-z0-9.-]+/[a-z0-9.-]+$`)
 
 // consolePattern matches one console= value: a device name such as tty0,
 // ttyS1 or hvc0, with optional serial options such as 115200n8. It is the
-// CRD's items pattern for spec.inspector.console, and admits no whitespace,
-// "=" or "/", so a matching value cannot inject another parameter (SEC-7).
+// CRD's items pattern for spec.inspector.console, kept equal by
+// TestConsolePattern_MatchesCRD, and admits no whitespace, "=" or "/", so a
+// matching value cannot inject another parameter (SEC-7).
 var consolePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,15}(,[0-9]{1,7}([noe][5-8]?r?)?)?$`)
 
 // staticIPPattern is compiled once at init time. It admits only the

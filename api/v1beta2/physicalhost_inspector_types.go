@@ -17,7 +17,7 @@ limitations under the License.
 package v1beta2
 
 // InspectorSpec configures how the inspector boots on this host, for every run:
-// a claim's inspection and deploy, and a cleaning run.
+// a claim's inspection and deploy, a cleaning run and an onboarding run.
 type InspectorSpec struct {
 	// Console lists the kernel consoles the inspector writes to, each rendered
 	// as a console= kernel parameter in the order given, e.g.

@@ -534,7 +534,7 @@ func (h *BootHandler) renderBootScript(
 // when staticIP is absent, after beskar7.ca when both are absent. An empty
 // bootif renders no BOOTIF param at all.
 //
-// loglevel=4 and one console= per Console entry come last, in the order given,
+// loglevel=5 and one console= per Console entry come last, in the order given,
 // so the last entry is the kernel's /dev/console.
 //
 // Optional parameters (beskar7.timeout, beskar7.debug) are omitted in
@@ -592,11 +592,11 @@ type bootScriptParams struct {
 const (
 	// kernelParamConsole is the kernel's own console parameter (not a beskar7.* one).
 	kernelParamConsole = "console="
-	// kernelParamLoglevel keeps the kernel's notice-level "Kernel command line:" print, token included, off every console.
-	kernelParamLoglevel = "loglevel=4"
+	// kernelParamLoglevel hides the notice-level (5) "Kernel command line:" print, token included, and keeps warnings (4) on the console.
+	kernelParamLoglevel = "loglevel=5"
 )
 
-// kernelConsoleParams renders " loglevel=4" then " console=<v>" for each value, in order.
+// kernelConsoleParams renders " loglevel=5" then " console=<v>" for each value, in order.
 func kernelConsoleParams(values []string) string {
 	var b strings.Builder
 	b.WriteString(" ")
@@ -673,7 +673,7 @@ type cleaningScriptParams struct {
 	Console            []string
 }
 
-// buildCleaningIPXEScript renders api, namespace, host, token, mode, ca, the optional BOOTIF, loglevel=4 and the console= params, in that order.
+// buildCleaningIPXEScript renders api, namespace, host, token, mode, ca, the optional BOOTIF, loglevel=5 and the console= params, in that order.
 func buildCleaningIPXEScript(p cleaningScriptParams) string {
 	bootifParam := ""
 	if p.Bootif != "" {

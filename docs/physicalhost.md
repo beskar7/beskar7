@@ -124,9 +124,9 @@ spec:
     console: ["tty0", "ttyS0,115200n8"]
 ```
 
-`/boot` renders one `console=` per entry at the end of the inspector's kernel line, on a claim's boot and on a cleaning boot (contract §5). The field is on the host because the serial port depends on the hardware: serial-over-LAN is on `ttyS0` or `ttyS1` depending on the vendor. The kernel writes its messages to every console listed, and a current inspector does the same with its own lines. The order only decides which entry becomes `/dev/console`, the last one, which matters only for an older inspector that writes to its stdout alone: with one of those, put the console you watch last.
+`/boot` renders one `console=` per entry at the end of the inspector's kernel line, on a claim's boot, on a cleaning boot and on an onboarding run's inspect boot (contract §5; the inspect render lands with #289). The field is on the host because the serial port depends on the hardware: serial-over-LAN is on `ttyS0` or `ttyS1` depending on the vendor. The kernel writes its messages to every console listed, and beskar7-inspector v0.7.0 and later do the same with their own lines. The order decides which entry becomes `/dev/console`, the last one. Inspector v0.6.0 and older write only to their stdout, which is `/dev/console`, so with one of those put the console you watch last.
 
-Every boot also gets `loglevel=4`, with or without `spec.inspector.console`, so the kernel's print of its command line, which carries the host's bootstrap token, stays off every console, including a BMC's recorded virtual KVM.
+Every boot also gets `loglevel=5`, with or without `spec.inspector.console`, so the kernel's print of its command line, which carries the host's bootstrap token, stays off every console, including a BMC's recorded virtual KVM. The kernel prints a message only when its level is below `loglevel`, so that notice-level line is hidden while warnings, such as missing NIC firmware, still show.
 
 Each entry is a device name such as `tty0`, `ttyS1`, `ttyAMA0` or `hvc0`, optionally followed by serial options such as `,115200n8`; at most 4 entries. A value that does not match is refused by the API server, and `/boot` checks it again before rendering: a host whose value slipped through gets the same opaque `404` as any other failed render, and does not boot.
 

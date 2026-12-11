@@ -102,7 +102,7 @@ If the Secret does not authorise the address, or the host's `caBundleSecretRef`,
 
 #### `spec.inspection`
 
-Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` finds a report on it. Off when unset. The API is in place; the controller does not start onboarding runs yet.
+Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` finds a report on it. Off when unset. The API is in place; the controller does not start onboarding runs yet. How the inspector boots, on every run, is under [`spec.inspector`](#specinspector).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -111,7 +111,7 @@ Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Be
 
 #### `spec.inspector`
 
-How the inspector boots on this host, on every run: a claim's inspection and deploy, and a cleaning run. Off when unset.
+How the inspector boots on this host, on every run: a claim's inspection and deploy, a cleaning run and an onboarding run. Off when unset. Onboarding itself is under [`spec.inspection`](#specinspection).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
