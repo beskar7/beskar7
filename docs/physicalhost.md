@@ -124,11 +124,11 @@ The Secret's `purpose` key says which routes its token opens:
 
 | `purpose` | Bound to | Routes |
 |---|---|---|
-| `provision` | `consumer`, the claiming `Beskar7Machine` | `/boot`, `/inspection`, `/bootstrap`, `/network-data`, `/provisioned`, `/provision-failed` |
+| none, or `provision` | `consumer`, the claiming `Beskar7Machine` | `/boot`, `/inspection`, `/bootstrap`, `/network-data`, `/provisioned`, `/provision-failed` |
 | `clean` | nothing (unclaimed `Cleaning` host) | `/boot`, `/cleaned`, `/clean-failed` |
 | `inspect` | `run-id`, which must equal `status.inspection.runID` (unclaimed `Onboarding` host, run `Booting`) | `/inspection` |
 
-Only a `provision` token ever gets a 200 from `/bootstrap`, where the join secret is. A Secret written by an older release has no `purpose`, and counts as `provision` only when it has a `consumer`. A report annotation signed with `inspect` credentials uses its own HMAC domain (`beskar7-inspect-binding-v1`) and binds the run ID, so it can't be replayed as a claim's. Nothing mints `inspect` credentials or sets `status.inspection.runID` yet, so today no `inspect` token exists; `/boot` does not render one.
+Only a claim's token ever gets a 200 from `/bootstrap`, where the join secret is. A claim's Secret is written without a `purpose` key for now, as v0.14 wrote it: v0.14 refuses a `provision` purpose, so a rollback to v0.14, or a v0.14 callback-only instance (`--controllers=none`) next to newer controllers, would otherwise fail every run in flight. A later release will write `provision`, which is already read as a claim's. A Secret with no `purpose` counts as a claim's only when it has a `consumer`. A report annotation signed with `inspect` credentials uses its own HMAC domain (`beskar7-inspect-binding-v1`) and binds the run ID, so it can't be replayed as a claim's. Nothing mints `inspect` credentials or sets `status.inspection.runID` yet, so today no `inspect` token exists; `/boot` does not render one.
 
 The `infrastructure.cluster.x-k8s.io/bootstrap-token` and `infrastructure.cluster.x-k8s.io/boot-nonce` annotations are retired: releases before D-029 promoted them into `Status.Bootstrap`, which let anyone allowed to patch a PhysicalHost forge callback credentials (SEC-12). The reconciler removes either one on sight without reading it.
 
