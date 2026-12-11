@@ -714,10 +714,64 @@ var _ = Describe("Cleaning credentials on a claimed host", func() {
 
 		creds := ensureCredentials(r, machine, getPhysicalHost(key), time.Now())
 
-		Expect(creds.purpose).To(Equal(credentialPurposeProvision))
+		Expect(creds.purpose).To(Equal(credentialPurposeUnset))
 		Expect(creds.token).NotTo(Equal(cleaningToken), "a cleaning run's token never carries into a claim")
-		stored := readBootstrapCredentials(getCredentialSecret(key))
+		secret := getCredentialSecret(key)
+		Expect(secret.Data).NotTo(HaveKey(bootstrapPurposeSecretKey), "v0.14 wrote no purpose for a claim and refuses any other")
+		stored := readBootstrapCredentials(secret)
+		Expect(stored.forProvision()).To(BeTrue())
 		Expect(stored.forCleaning()).To(BeFalse())
 		Expect(stored.consumer).To(Equal(machineName))
+	})
+})
+
+var _ = Describe("Claim credentials stamped provision by a build of main", func() {
+	var ns *corev1.Namespace
+
+	BeforeEach(func() {
+		ns = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "claim-purpose-"}}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+	})
+
+	AfterEach(func() {
+		Expect(k8sClient.Delete(ctx, ns)).To(Succeed())
+	})
+
+	setup := func(hostName, machineName string) (client.ObjectKey, *Beskar7MachineReconciler, *infrav1.Beskar7Machine) {
+		key := provisioningHost(ns.Name, hostName, machineName, infrav1.StateInUse, nil)
+		ensureCallbackCredentials(key)
+		secret := getCredentialSecret(key)
+		secret.Data[bootstrapPurposeSecretKey] = []byte(credentialPurposeProvision)
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		machine := &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{
+			Name: machineName, Namespace: ns.Name, UID: types.UID(fixtureConsumerUID),
+		}}
+		return key, &Beskar7MachineReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Log: ctrl.Log}, machine
+	}
+
+	It("is reused unchanged while its token and nonce are reusable", func() {
+		key, r, machine := setup("claim-purpose-reuse", "claim-purpose-reuse-machine")
+		before := getCredentialSecret(key)
+
+		creds := ensureCredentials(r, machine, getPhysicalHost(key), time.Now())
+
+		Expect(creds.token).To(Equal(string(before.Data[bootstrapTokenSecretKey])))
+		after := getCredentialSecret(key)
+		Expect(after.ResourceVersion).To(Equal(before.ResourceVersion), "a reusable Secret is not rewritten")
+		Expect(string(after.Data[bootstrapPurposeSecretKey])).To(Equal(credentialPurposeProvision))
+		Expect(readBootstrapCredentials(after).forProvision()).To(BeTrue())
+	})
+
+	It("is re-minted without a purpose key once its token has expired", func() {
+		key, r, machine := setup("claim-purpose-remint", "claim-purpose-remint-machine")
+		oldToken := string(getCredentialSecret(key).Data[bootstrapTokenSecretKey])
+
+		creds := ensureCredentials(r, machine, getPhysicalHost(key), time.Now().Add(2*time.Hour))
+
+		Expect(creds.token).NotTo(Equal(oldToken))
+		secret := getCredentialSecret(key)
+		Expect(string(secret.Data[bootstrapTokenSecretKey])).To(Equal(creds.token))
+		Expect(secret.Data).NotTo(HaveKey(bootstrapPurposeSecretKey))
+		Expect(readBootstrapCredentials(secret).forProvision()).To(BeTrue())
 	})
 })

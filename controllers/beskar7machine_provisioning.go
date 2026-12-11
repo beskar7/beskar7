@@ -456,7 +456,12 @@ func (r *Beskar7MachineReconciler) ensureBootstrapCredentials(
 		return creds, nil
 	}
 	creds.consumer, creds.consumerUID, creds.consumerNS = b7machine.Name, string(b7machine.UID), b7machine.Namespace
-	creds.purpose = credentialPurposeProvision
+	// v0.14 knows only an empty purpose for a claim and refuses any other, so a
+	// rollback to it, or a v0.14 callback-only instance next to these
+	// controllers, would 401 every run in flight on a Secret that says
+	// "provision". Write none for one release; writing
+	// credentialPurposeProvision is for a later one.
+	creds.purpose = credentialPurposeUnset
 	if err := r.writeBootstrapCredentials(ctx, logger, physicalHost, secret, creds); err != nil {
 		return bootstrapCredentials{}, fmt.Errorf("store bootstrap credentials: %w", err)
 	}

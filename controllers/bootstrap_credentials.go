@@ -82,9 +82,11 @@ const (
 
 // Purposes of the credentials in a bootstrap-token Secret.
 const (
-	// credentialPurposeProvision is the purpose of a claim's credentials, the only ones /bootstrap accepts.
+	// credentialPurposeProvision is a purpose a claim's credentials may carry, read as a claim's but not
+	// written yet: v0.14 refuses it, so a later release switches the write to it.
 	credentialPurposeProvision = "provision"
-	// credentialPurposeUnset is how a claim's credentials minted by an older release read; see forProvision.
+	// credentialPurposeUnset is the purpose a claim's credentials are written with, as v0.14 wrote them,
+	// so a rollback to it or a v0.14 callback-only instance still serves a run in flight; see forProvision.
 	credentialPurposeUnset = ""
 	// credentialPurposeClean is the purpose of credentials minted for a cleaning run.
 	credentialPurposeClean = "clean"
@@ -169,9 +171,10 @@ func (c bootstrapCredentials) writeTo(secret *corev1.Secret) {
 	put(bootstrapRunIDSecretKey, c.runID)
 }
 
-// forProvision reports whether c was minted for a claim. A Secret an older
-// release wrote carries no purpose and counts only with a consumer, so a
-// missing purpose alone never grants a claim's routes.
+// forProvision reports whether c was minted for a claim. A claim's Secret is
+// written with no purpose (as v0.14 wrote it), and counts only with a
+// consumer, so a missing purpose alone never grants a claim's routes. A
+// "provision" purpose counts too, which a later release will write.
 func (c bootstrapCredentials) forProvision() bool {
 	switch c.purpose {
 	case credentialPurposeProvision:
