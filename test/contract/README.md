@@ -70,13 +70,15 @@ The byte-exact `/boot` script for an inspect boot (`beskar7.mode=inspect`): the
 inputs of `golden_boot_cmdline.txt` without a claim's parameters
 (`beskar7.target`, `beskar7.target-digest`, `beskar7.provider-id`,
 `beskar7.disk`, `beskar7.ip`), with `beskar7.mode=inspect` right after
-`beskar7.token`. That is the shape of a cleaning boot
-(`buildCleaningIPXEScript`) with the other mode. The inspector's cmdline parser
-must accept it in inspect mode. The controller does not render inspect boots
-yet (#289), so `TestGoldenInspectBootCmdline_MatchesProvisioningRender`
-(`inspect_boot_cmdline_test.go`) derives it from the provisioning fixture and
-asserts the bytes match; once the render exists, a byte-equality test against
-it replaces that derivation. There is no fixture for the v4.4 clean boot.
+`beskar7.token`. That is the shape of a cleaning boot with the other mode: both
+come from `buildRunIPXEScript`. The inspector's cmdline parser must accept it
+in inspect mode. Beskar7's `controllers/contract_test.go`
+(`TestBuildRunIPXEScript_GoldenInspectCmdline`) renders it with the real
+`buildRunIPXEScript` and asserts byte-equality, and
+`TestGoldenInspectBootCmdline_MatchesProvisioningRender`
+(`inspect_boot_cmdline_test.go`) also derives it from the provisioning fixture,
+so the two fixtures stay on the same inputs. There is no fixture for the v4.4
+clean boot.
 
 ## `golden_generic_boot_cmdline.txt` (contract v5, Generic layout)
 

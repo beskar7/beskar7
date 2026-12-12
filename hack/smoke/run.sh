@@ -418,6 +418,62 @@ layer_3_reconcile() {
 }
 
 # ---------------------------------------------------------------------------
+# Layer 3b: onboarding run (spec.inspection) on the Available host
+#
+#   1. Set spec.inspection on smoke-host-01.
+#   2. Run cmd/mock-inspector --mode=inspect, which waits for the run to boot
+#      and POSTs the report with the run's token.
+#   3. Wait for the host to be Available again with HardwareInventoried=True.
+# ---------------------------------------------------------------------------
+
+layer_3b_onboarding() {
+  info "[layer 3b] onboarding smoke-host-01 through spec.inspection"
+
+  local args api_base
+  args="$(kubectl -n "${OPERATOR_NS}" get deploy "${OPERATOR_DEPLOY}" \
+    -o jsonpath='{.spec.template.spec.containers[0].args}' 2>/dev/null || true)"
+  api_base="$(printf '%s' "${args}" | grep -oE -- '--bootstrap-url-base=[^",]+' | head -1 | cut -d= -f2-)"
+  if [[ -z "${api_base}" ]]; then
+    fail "[layer 3b] could not read --bootstrap-url-base from ${OPERATOR_DEPLOY}"
+    return 1
+  fi
+
+  kubectl -n "${SMOKE_NS}" patch physicalhost smoke-host-01 --type merge \
+    -p '{"spec":{"inspection":{"imageURL":"http://images.beskar7-smoke.invalid/inspector","request":"smoke-1"}}}' \
+    >/dev/null
+
+  resolve_component_image mock-inspector "${MOCK_INSPECTOR_IMAGE:-}" MOCK_INSPECTOR_IMAGE
+  render_component_manifest "${MANIFEST_DIR}/35-onboarding-inspector-job.yaml" mock-inspector \
+    | sed "s|__API_BASE__|${api_base}|" | kubectl apply -f - >/dev/null
+
+  info "  waiting up to ${WAIT_TIMEOUT} for the onboarding-inspector Job to complete"
+  if ! kubectl -n "${SMOKE_NS}" wait --for=condition=Complete \
+        job/onboarding-inspector --timeout="${WAIT_TIMEOUT}" >/dev/null 2>&1; then
+    fail "[layer 3b] onboarding-inspector Job did not complete successfully"
+    kubectl -n "${SMOKE_NS}" logs -l app.kubernetes.io/name=onboarding-inspector --tail=50 || true
+    kubectl -n "${SMOKE_NS}" get physicalhost smoke-host-01 -o jsonpath='{.status.inspection}' || true
+    return 1
+  fi
+  pass "[layer 3b] inspect-mode report accepted"
+
+  info "  waiting up to ${WAIT_TIMEOUT} for state=Available with HardwareInventoried=True"
+  local deadline=$(( $(date +%s) + ${WAIT_TIMEOUT%s} ))
+  local observed=""
+  while [[ "$(date +%s)" -lt "${deadline}" ]]; do
+    observed="$(kubectl -n "${SMOKE_NS}" get physicalhost smoke-host-01 \
+      -o jsonpath='{.status.state}/{.status.conditions[?(@.type=="HardwareInventoried")].status}' 2>/dev/null || true)"
+    [[ "${observed}" == "Available/True" ]] && break
+    sleep 3
+  done
+  if [[ "${observed}" != "Available/True" ]]; then
+    fail "[layer 3b] host did not end the run Available with HardwareInventoried=True (last seen: ${observed:-<empty>})"
+    kubectl -n "${SMOKE_NS}" get physicalhost smoke-host-01 -o jsonpath='{.status.inspection}' || true
+    return 1
+  fi
+  pass "[layer 3b] host inventoried and Available again"
+}
+
+# ---------------------------------------------------------------------------
 # Layer 4: CAPI claim path
 # ---------------------------------------------------------------------------
 
@@ -776,6 +832,7 @@ declare -i FAILED=0
 layer_1_static          || FAILED=1
 [[ "${RUN_LAYER_2}" -eq 1 ]] && { layer_2_admission  || FAILED=1; }
 [[ "${RUN_LAYER_3}" -eq 1 ]] && { layer_3_reconcile  || FAILED=1; }
+[[ "${RUN_LAYER_3}" -eq 1 ]] && { layer_3b_onboarding || FAILED=1; }
 [[ "${RUN_LAYER_4}" -eq 1 ]] && { layer_4_claim      || FAILED=1; }
 [[ "${RUN_LAYER_5}" -eq 1 ]] && { layer_5_inspection || FAILED=1; }
 [[ "${RUN_LAYER_6}" -eq 1 ]] && { layer_6_isolation  || FAILED=1; }

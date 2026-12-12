@@ -29,6 +29,7 @@ hack/smoke/
 │   ├── 10-mock-redfish.yaml          # Deployment + Service for the fake BMC
 │   ├── 20-bmc-secret.yaml            # Credentials the operator uses to talk to it
 │   ├── 30-physicalhost.yaml          # PhysicalHost pointing at the fake BMC
+│   ├── 35-onboarding-inspector-job.yaml # Layer 3b: Job + RBAC for the inspect-mode simulator
 │   ├── 40-cluster-and-machine.yaml   # Beskar7Cluster + Beskar7Machine + CAPI Machine
 │   ├── 50-mock-inspector-job.yaml    # Job + RBAC for the inspector simulator
 │   ├── 60-mock-redfish-b.yaml        # Second fake BMC, for the layer-7 pool
@@ -57,6 +58,8 @@ Flags:
 - `--wait-for-bootstrap` (default 3m): how long to poll for the Bootstrap status fields
 - `--insecure-skip-verify` (default true): the controller's callback cert covers `capb7-webhook-service`, not the controller-manager service the bootstrap URL points at
 - `--ca-bundle-file`: alternative to insecure-skip-verify, PEM CA(s) to trust
+- `--mode` (default `provision`): `clean` reports a `Cleaning` host's wipe; `inspect` plays an onboarding run (contract v4.5). In `inspect` mode it waits for the host to be `Onboarding` with `status.inspection.phase: Booting` and `startedAt` set, reads the run's token from the Secret and POSTs only the report
+- `--api-base`: the callback server base URL (the manager's `--bootstrap-url-base`). Required with `--mode=inspect`, since an unclaimed host has no `Status.Bootstrap.URL` to derive it from
 
 The image is published as `ghcr.io/beskar7/mock-inspector:<tag>` alongside the controller (`ghcr.io/projectbeskar/beskar7/mock-inspector` for releases up to `v0.12.0`). Smoke runs it as a one-shot `batch/v1` Job (`hack/smoke/manifests/50-mock-inspector-job.yaml`) with a namespaced Role that only allows reading the PhysicalHost and its bootstrap-token Secret.
 
@@ -69,6 +72,7 @@ The plaintext token is never logged. Only the first 12 chars of the hex hashes a
 1. Verifies the operator pod is running and the 4 CRDs are installed
 2. Submits a CR with a malformed Redfish address via `kubectl --dry-run=server` and asserts CRD validation rejects it
 3. Applies the mock, waits for its rollout **and** for the Service to answer a Redfish request, then applies the `PhysicalHost` and waits for `Status.Ready=true` **and** `Status.State=Available`
+   - 3b. Sets `spec.inspection` on the host, runs `35-onboarding-inspector-job.yaml` (`--mode=inspect`, `--api-base` read from the manager Deployment's `--bootstrap-url-base`), and waits for the host to be `Available` again with `HardwareInventoried=True`. Runs with layer 3 (`--skip-layer-3` skips both)
 4. Applies `Beskar7Cluster` + `Beskar7Machine` + CAPI `Machine` (with a pre-baked bootstrap data Secret — see below). Verifies (a) the controller sets `consumerRef` on the `PhysicalHost` and (b) the host state machine progresses out of `Available` (to `InUse` or `Inspecting`).
 5. Applies the `mock-inspector` Job (image auto-derived from the installed controller's tag, or overridden via `MOCK_INSPECTOR_IMAGE`). The binary handles the Bootstrap-status polling, token read, hash cross-check, URL derivation, and POST. The runner then waits for `Job condition=Complete`, then for `PhysicalHost.Status.State=Ready` and `Beskar7Machine.Spec.ProviderID=b7://<ns>/<host>`.
 

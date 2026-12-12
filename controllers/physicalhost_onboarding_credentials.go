@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
@@ -37,6 +38,17 @@ var errOnboardingClaimedHost = errors.New("a claimed host gets no inspect creden
 // errOnboardingNoRunID is returned by mintInspectCredentials without a run ID to bind to.
 var errOnboardingNoRunID = errors.New("inspect credentials need a run ID")
 
+// inspectReportGrace is how long after a run's token expired a report the handler accepted is still applied.
+const inspectReportGrace = 2 * time.Minute
+
+// errInspectReportTooLate is why a report is refused once inspectReportGrace has passed.
+var errInspectReportTooLate = errors.New("the onboarding run's token expired too long ago")
+
+// inspectReportTooLate reports whether a report signed with creds comes too late; an unknown expiry counts as too late.
+func inspectReportTooLate(creds bootstrapCredentials, now time.Time) bool {
+	return !now.Before(creds.tokenExpiresAt.Add(inspectReportGrace))
+}
+
 // onboardingTimeout returns OnboardingTimeout, or DefaultOnboardingTimeout when unset.
 func (r *PhysicalHostReconciler) onboardingTimeout() time.Duration {
 	if r.OnboardingTimeout > 0 {
@@ -49,13 +61,23 @@ func (r *PhysicalHostReconciler) onboardingTimeout() time.Duration {
 // host's bootstrap-token Secret and returns them. It returns the Secret's own
 // when they are already runID's and still usable, so a restart in the middle
 // of a run never locks out the host it booted; anything else is replaced. The
-// token lives for the boot nonce's lifetime plus the onboarding timeout.
+// token lives for the boot nonce's lifetime plus the onboarding timeout, and
+// the Secret keeps spec.inspection.imageURL, so /boot renders the image the run
+// was started with.
 func (r *PhysicalHostReconciler) mintInspectCredentials(ctx context.Context, host *infrav1.PhysicalHost, runID string) (bootstrapCredentials, error) {
 	if host.Spec.ConsumerRef != nil {
 		return bootstrapCredentials{}, fmt.Errorf("%w: %s/%s", errOnboardingClaimedHost, host.Namespace, host.Name)
 	}
 	if runID == "" {
 		return bootstrapCredentials{}, errOnboardingNoRunID
+	}
+	// host may be a stale read; a claim that landed since must keep its credentials.
+	live := &infrav1.PhysicalHost{}
+	if err := r.bindingReader().Get(ctx, client.ObjectKeyFromObject(host), live); err != nil {
+		return bootstrapCredentials{}, fmt.Errorf("read the PhysicalHost before minting inspect credentials: %w", err)
+	}
+	if live.Spec.ConsumerRef != nil {
+		return bootstrapCredentials{}, fmt.Errorf("%w: %s/%s", errOnboardingClaimedHost, host.Namespace, host.Name)
 	}
 	existing, err := r.bootstrapTokenSecret(ctx, host)
 	if err != nil {
@@ -85,6 +107,7 @@ func (r *PhysicalHostReconciler) mintInspectCredentials(ctx context.Context, hos
 		nonceExpiresAt: auth.NonceLifetimeFor(now).Time,
 		purpose:        credentialPurposeInspect,
 		runID:          runID,
+		inspectImage:   host.InspectionImageURL(),
 	}
 	if err := writeBootstrapCredentialsSecret(ctx, writeCredentialsParams{
 		Client:   r.Client,
@@ -98,31 +121,31 @@ func (r *PhysicalHostReconciler) mintInspectCredentials(ctx context.Context, hos
 	return creds, nil
 }
 
-// inspectCredentialsReusable reports whether creds are runID's unexpired inspect
-// credentials, so a token retireInspectCredentials has expired is never handed out again.
+// inspectCredentialsReusable reports whether creds are runID's inspect credentials
+// with an unexpired token and nonce, so retired ones are never handed out again.
 func inspectCredentialsReusable(creds bootstrapCredentials, runID string, now time.Time) bool {
 	return creds.forInspection() && creds.consumer == "" && creds.runID == runID &&
-		creds.nonce != "" && creds.tokenValid(now)
+		creds.tokenValid(now) && creds.nonceValid(now)
 }
 
-// retireInspectCredentials expires the host's inspect token and boot nonce at
-// once, when the run's report is applied or the run has timed out. No grace:
-// once the run is not booting no callback gets in (boundInspectCredentials),
-// and a report accepted before that is checked without the token's expiry
-// (inspectRunCredentials). Credentials of any other purpose are left alone.
+// retireInspectCredentials removes the inspect token and boot nonce of the
+// host's current run from its Secret when the run ends, and expires them, so
+// nothing can sign with them afterwards. Credentials of another purpose or
+// another run are left alone.
 func (r *PhysicalHostReconciler) retireInspectCredentials(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) error {
 	existing, err := r.bootstrapTokenSecret(ctx, host)
 	if err != nil || existing == nil {
 		return err
 	}
 	creds := readBootstrapCredentials(existing)
-	if !bootstrapSecretOwnedBy(existing, host) || !creds.forInspection() {
+	if !bootstrapSecretOwnedBy(existing, host) || !creds.forInspection() || creds.runID != host.InspectionRunID() {
+		return nil
+	}
+	if creds.token == "" && creds.nonce == "" {
 		return nil
 	}
 	now := time.Now()
-	if !creds.tokenExpiresAt.After(now) && !creds.nonceExpiresAt.After(now) {
-		return nil
-	}
+	creds.token, creds.nonce = "", ""
 	creds.tokenExpiresAt = minTime(creds.tokenExpiresAt, now)
 	creds.nonceExpiresAt = minTime(creds.nonceExpiresAt, now)
 	if err := writeBootstrapCredentialsSecret(ctx, writeCredentialsParams{

@@ -75,6 +75,7 @@ type InspectionStatus struct {
 	// when a run starts, and the run's callback credentials are bound to it.
 	// It is a label, not a secret.
 	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	RunID string `json:"runID,omitempty"`
 }
@@ -97,10 +98,52 @@ func (h *PhysicalHost) InspectionRunID() string {
 
 // SetInspectionRunID records id in status.inspection.runID.
 func (h *PhysicalHost) SetInspectionRunID(id string) {
+	h.EnsureInspectionStatus().RunID = id
+}
+
+// InspectionImageURL returns spec.inspection.imageURL, or "" when onboarding is not configured.
+func (h *PhysicalHost) InspectionImageURL() string {
+	if h.Spec.Inspection == nil {
+		return ""
+	}
+	return h.Spec.Inspection.ImageURL
+}
+
+// InspectionRequest returns spec.inspection.request.
+func (h *PhysicalHost) InspectionRequest() string {
+	if h.Spec.Inspection == nil {
+		return ""
+	}
+	return h.Spec.Inspection.Request
+}
+
+// ObservedInspectionRequest returns status.inspection.observedRequest.
+func (h *PhysicalHost) ObservedInspectionRequest() string {
+	if h.Status.Inspection == nil {
+		return ""
+	}
+	return h.Status.Inspection.ObservedRequest
+}
+
+// SetObservedInspectionRequest records request in status.inspection.observedRequest.
+func (h *PhysicalHost) SetObservedInspectionRequest(request string) {
+	h.EnsureInspectionStatus().ObservedRequest = request
+}
+
+// OnboardingStartedAt returns status.inspection.startedAt.
+func (h *PhysicalHost) OnboardingStartedAt() *metav1.Time {
+	if h.Status.Inspection == nil {
+		return nil
+	}
+	return h.Status.Inspection.StartedAt
+}
+
+// EnsureInspectionStatus returns status.inspection, creating it when unset.
+func (h *PhysicalHost) EnsureInspectionStatus() *InspectionStatus {
 	if h.Status.Inspection == nil {
 		h.Status.Inspection = &InspectionStatus{}
 	}
-	h.Status.Inspection.RunID = id
+	return h.Status.Inspection
 }
 
 // Onboarding condition and reasons. The condition is present only on a host
@@ -121,4 +164,7 @@ const (
 	// OnboardingFailedReason marks a host the controller could not take through
 	// an onboarding run, for example because the BMC refused to power it on.
 	OnboardingFailedReason string = "OnboardingFailed"
+	// ReportClearedReason marks a host whose report was dropped after it was
+	// inventoried, for example by a cleaning run.
+	ReportClearedReason string = "ReportCleared"
 )

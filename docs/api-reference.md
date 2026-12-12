@@ -102,12 +102,12 @@ If the Secret does not authorise the address, or the host's `caBundleSecretRef`,
 
 #### `spec.inspection`
 
-Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` finds a report on it. Off when unset. The API is in place; the controller does not start onboarding runs yet. How the inspector boots, on every run, is under [`spec.inspector`](#specinspector).
+Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` finds a report on it. Off when unset. See [PhysicalHost → Onboarding](physicalhost.md#onboarding). How the inspector boots, on every run, is under [`spec.inspector`](#specinspector).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `inspection.imageURL` | string | yes | Base URL of the inspector an onboarding run boots, in the same form as `Beskar7Machine.spec.inspectionImageURL` (`^https?://[^\s]+$`; the host boots `<imageURL>/vmlinuz` and `<imageURL>/initrd.img`). Anyone who can write the `PhysicalHost` chooses this inspector, and with it the report, so keep write access to `PhysicalHost` objects to operators (see [Security configuration](security/configuration.md)). Claimants go through `Beskar7Machine` and never set it. |
-| `inspection.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one onboarding run if the host is `Available` and unclaimed. Otherwise it is only recorded in `status.inspection.observedRequest` and never starts a run later. |
+| `inspection.imageURL` | string | yes | Base URL of the inspector an onboarding run boots, in the same form as `Beskar7Machine.spec.inspectionImageURL` (`^https?://[^\s]+$`; the host boots `<imageURL>/vmlinuz` and `<imageURL>/initrd.img`). A run boots the value it was started with; a change applies to the next run. Removing `spec.inspection` during a run ends it. Anyone who can write the `PhysicalHost` chooses this inspector, and with it the report, so keep write access to `PhysicalHost` objects to operators (see [Security configuration](security/configuration.md)). Claimants go through `Beskar7Machine` and never set it. |
+| `inspection.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one onboarding run if the host is `Available` and unclaimed. Otherwise (claimed, `Cleaning`, held after a failed wipe, or already `Onboarding`) it is only recorded in `status.inspection.observedRequest`, `status.inspection.message` says why, and it never starts a run later. The controller reads it once its BMC answers. |
 
 #### `spec.inspector`
 
@@ -124,7 +124,7 @@ There are no other spec fields. Provisioning is driven by the consumer (the `Bes
 | Field | Type | Description |
 |---|---|---|
 | `ready` | bool | True when the host is reachable via Redfish and has a current state. |
-| `state` | string | One of the constants in `api/v1beta2/physicalhost_types.go`. The controller sets `"Available"`, `"InUse"`, `"Inspecting"`, `"Deploying"`, `"Ready"`, `"Cleaning"` and `"Error"`; a host reads `""` until its first successful BMC contact. `"Unknown"` and `"Enrolling"` are defined but never set, and `"Onboarding"` (an unclaimed host booted into an onboarding run) is not set yet. `Deploying` is entered after the inspection-complete signal while the inspector writes the OS image to disk, and left only when the inspector POSTs the provisioned callback (D-015). See [State Management](state-management.md). |
+| `state` | string | One of the constants in `api/v1beta2/physicalhost_types.go`. The controller sets `"Available"`, `"InUse"`, `"Inspecting"`, `"Deploying"`, `"Ready"`, `"Cleaning"`, `"Onboarding"` and `"Error"`; a host reads `""` until its first successful BMC contact. `"Onboarding"` while an unclaimed host is in an onboarding run (never claimable). `"Unknown"` and `"Enrolling"` are defined but never set. `Deploying` is entered after the inspection-complete signal while the inspector writes the OS image to disk, and left only when the inspector POSTs the provisioned callback (D-015). See [State Management](state-management.md). |
 | `observedPowerState` | string | Last observed Redfish power state (e.g. `On`, `Off`). |
 | `errorMessage` | string | Set when state is `Error`; cleared when the host recovers. |
 | `hardwareDetails` | `HardwareDetails` | Manufacturer, model, serial, and BMC-reported health. Populated from `GetSystemInfo`. |
@@ -134,12 +134,12 @@ There are no other spec fields. Provisioning is driven by the consumer (the `Bes
 | `inspectionTimestamp` | `*metav1.Time` | Time the inspection started. |
 | `cleaning.startedAt` | `*metav1.Time` | Time the controller booted the host into its cleaning run; `--cleaning-timeout` is measured from it. Cleared when the run ends. |
 | `cleaning.observedRequest` | string | Last `spec.cleaning.request` the controller has seen, whether or not it started a run. |
-| `inspection.phase` | string | Phase of the last onboarding run: `Booting`, then `Complete`, `Timeout`, or `Failed` when the controller could not run it. Separate from `inspectionPhase`, which describes a claim's run. |
+| `inspection.phase` | string | Phase of the last onboarding run: `Pending` until the run's credentials are minted, `Booting` while `/boot` and `/inspection` take the run's credentials, then `Complete` (report applied), `Timeout`, or `Failed` (the controller could not run it, the host was claimed, or `spec.inspection` was removed). Separate from `inspectionPhase`, which describes a claim's run. |
 | `inspection.observedRequest` | string | Last `spec.inspection.request` the controller has seen, whether or not it started a run. |
-| `inspection.startedAt` | `*metav1.Time` | Time the controller booted the host into the last onboarding run. |
+| `inspection.startedAt` | `*metav1.Time` | Time the controller booted the host into the last onboarding run; `--onboarding-timeout` (default `10m`) is measured from it. |
 | `inspection.completedAt` | `*metav1.Time` | Time the last onboarding run ended, with or without a report. |
 | `inspection.message` | string | Why the phase last changed, or why a request was ignored. |
-| `inspection.runID` | string | ID of the last onboarding run; the run's callback credentials are bound to it. Nothing sets it yet. A label, not a secret. At most 64 characters. |
+| `inspection.runID` | string | ID of the last onboarding run, a new UUID for each run; the run's callback credentials are bound to it. A label, not a secret. Lowercase letters, digits and `-`, at most 64 characters. |
 | `bootstrap` | `*BootstrapStatus` | Per-host bootstrap data fetch coordinates and the hashed bearer token. See below. |
 | `conditions` | `[]metav1.Condition` | Native Kubernetes conditions; key types listed below. Max 32 entries. |
 
@@ -204,14 +204,14 @@ Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback 
 - `RedfishConnectionReady`, `HostAvailable` and `HostInspected`: always.
 - `NetworkDataReady`: while `spec.networkDataSecretRef` is set.
 - `HostCleaned`: from the release of a host with `spec.cleaning.mode: Metadata` until its next claim.
-- `HardwareInventoried`: once onboarding runs on a host with `spec.inspection` set.
+- `HardwareInventoried`: once an onboarding run starts on a host with `spec.inspection` set; removed when `spec.inspection` is.
 
 | Type | Set by | True reason | False reasons |
 |---|---|---|---|
 | `RedfishConnectionReady` | `PhysicalHost` | `RedfishConnected` | `MissingCredentials` (covers a missing secret ref, a secret that doesn't exist, a `Get` error, or a missing `username`/`password` key — the controller collapses all credential-fetch failures to this one reason), `BMCUnreachable` (the BMC cannot be reached at the network level — retried every 15 s and clears by itself; a consuming `Beskar7Machine` waits it out), `CredentialsNotAuthorized` (the credentials Secret's [annotations](#credentials-secret-annotations) do not authorise `address` or its transport — no request is made; cleared by annotating the Secret, and a consuming `Beskar7Machine` waits for that too), `RedfishConnectionFailed`, `RedfishQueryFailed`, `InsecureCABundleConflict`, `CABundleFetchFailed`. |
-| `HostAvailable` | `PhysicalHost` | `HostAvailable` | `HostClaimed` (a consumer holds the host: `spec.consumerRef` is set; the condition returns to `True` once the claim is released. It follows the claim only: BMC health is `RedfishConnectionReady`), `HostCleaning` (released and being wiped), `CleaningFailed` / `CleaningTimedOut` (held after a failed wipe). |
+| `HostAvailable` | `PhysicalHost` | `HostAvailable` | `HostClaimed` (a consumer holds the host: `spec.consumerRef` is set; the condition returns to `True` once the claim is released. It follows the claim only: BMC health is `RedfishConnectionReady`), `HostCleaning` (released and being wiped), `CleaningFailed` / `CleaningTimedOut` (held after a failed wipe), `OnboardingInProgress` (in an onboarding run). |
 | `HostCleaned` | `PhysicalHost` | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed` (the inspector's `/clean-failed`), `CleaningTimedOut`, `CleaningNotConfigured` (no `--cleaning-image-url`), `CleaningSkipped` (`cleaning.mode` set to `Disabled` before the wipe finished). |
-| `HardwareInventoried` | `PhysicalHost` | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut` (no report in time, for example from an inspector older than `v4.5`), `OnboardingFailed` (the controller could not run it). Present only with `spec.inspection` set, and not set yet: the onboarding run comes later. Kept when a claim is released. |
+| `HardwareInventoried` | `PhysicalHost` | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut` (no report in time, for example from an inspector older than `v4.5`), `OnboardingFailed` (the controller could not boot the run, or the host was claimed during it), `ReportCleared` (a cleaning run dropped the report). Present only with `spec.inspection` set. Kept when a claim is released. |
 | `HostInspected` | `PhysicalHost` | `HostInspected` | `HostReleased` (the host went back to `Available`; the prior inspection describes a run that ended, not the hardware). |
 | `NetworkDataReady` | `PhysicalHost` | `NetworkDataAvailable` | `NetworkDataSecretNotFound`, `NetworkDataNotAuthorized` (the Secret's `network-data-host` annotation does not name the host), `NetworkDataInvalid` (no non-empty `networkData` key, or over 64 KiB). While it is not `True` for the host's current generation, no `Beskar7Machine` claims the host, and one already holding it does not boot it and waits (`WaitingForNetworkData`); when it turns `True` on an `Available` host, machines waiting for a host are woken. If the Secret breaks after the boot, the `/network-data` endpoint answers `409` and the inspector fails the deploy. Removed when the ref is unset. |
 

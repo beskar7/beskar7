@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
-	"github.com/stmcginnis/gofish/schemas"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,7 +33,6 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
 	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
-	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
 // Cleaning run of a released host: released -> Cleaning -> Available, or -> Error (held).
@@ -84,7 +82,8 @@ func cleaningHeld(host *infrav1.PhysicalHost) bool {
 
 // hostStateHeld reports whether a connection failure must leave the host's state alone.
 func hostStateHeld(host *infrav1.PhysicalHost) bool {
-	return inProvisioningSubState(host) || host.Status.State == infrav1.StateCleaning || cleaningHeld(host)
+	return inProvisioningSubState(host) || host.Status.State == infrav1.StateCleaning ||
+		host.Status.State == infrav1.StateOnboarding || cleaningHeld(host)
 }
 
 // releasedForCleaning reports whether an unclaimed host must be wiped first: it carries a claim's state or
@@ -136,6 +135,10 @@ func (r *PhysicalHostReconciler) hostReadBehind(ctx context.Context, host *infra
 // enterCleaning puts host at the start of a cleaning run and drops its inspection report: the claim run's
 // inspector was the claimant's choice, and the next claim may come through a pool (matchAt: Claim).
 func enterCleaning(host *infrav1.PhysicalHost) {
+	if host.Status.InspectionReport != nil && conditions.Get(host, infrav1.HardwareInventoriedCondition) != nil {
+		setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.ReportClearedReason,
+			"The cleaning run dropped the inspection report")
+	}
 	host.Status.InspectionReport = nil
 	host.Status.State = infrav1.StateCleaning
 	host.Status.Ready = false
@@ -196,15 +199,8 @@ func cleaningElapsed(host *infrav1.PhysicalHost) time.Duration {
 	return time.Since(startedAt.Time)
 }
 
-// cleaningPass is one reconcile pass over a Cleaning host whose BMC answered.
-type cleaningPass struct {
-	Logger  logr.Logger
-	Host    *infrav1.PhysicalHost
-	Redfish internalredfish.Client
-}
-
 // reconcileCleaning advances a Cleaning host whose BMC answered.
-func (r *PhysicalHostReconciler) reconcileCleaning(ctx context.Context, pass cleaningPass) (ctrl.Result, error) {
+func (r *PhysicalHostReconciler) reconcileCleaning(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	switch {
 	case !cleaningEnabled(host):
@@ -219,7 +215,7 @@ func (r *PhysicalHostReconciler) reconcileCleaning(ctx context.Context, pass cle
 }
 
 // bootCleaningRun mints the run's credentials, then boots the inspector in clean mode.
-func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass cleaningPass) (ctrl.Result, error) {
+func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host, logger := pass.Host, pass.Logger
 	if r.CleaningImageURL == "" {
 		setFalse(host, infrav1.HostCleanedCondition, infrav1.CleaningNotConfiguredReason,
@@ -242,7 +238,7 @@ func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass clean
 	if err := pass.Redfish.SetBootSourcePXE(ctx); err != nil {
 		return ctrl.Result{}, fmt.Errorf("set a one-time PXE boot for the cleaning run: %w", err)
 	}
-	if err := r.powerOnForCleaning(ctx, pass); err != nil {
+	if err := r.powerOnForRun(ctx, pass); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -254,37 +250,15 @@ func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass clean
 	return ctrl.Result{RequeueAfter: cleaningPollInterval}, nil
 }
 
-// powerOnForCleaning powers the host on, or restarts it so the PXE override takes effect.
-func (r *PhysicalHostReconciler) powerOnForCleaning(ctx context.Context, pass cleaningPass) error {
-	host := pass.Host
-	state, err := pass.Redfish.GetPowerState(ctx)
-	if err != nil {
-		return fmt.Errorf("read the power state before the cleaning boot: %w", err)
-	}
-	operation := internalmetrics.PowerOperationOn
-	if state == schemas.OnPowerState {
-		operation = internalmetrics.PowerOperationReset
-		err = pass.Redfish.Reset(ctx)
-	} else {
-		err = pass.Redfish.SetPowerState(ctx, schemas.OnPowerState)
-	}
-	if err != nil {
-		internalmetrics.RecordPhysicalHostPowerOperation(operation, host.Namespace, internalmetrics.ProvisioningOutcomeFailed)
-		return fmt.Errorf("boot the host for the cleaning run: %w", err)
-	}
-	internalmetrics.RecordPhysicalHostPowerOperation(operation, host.Namespace, internalmetrics.ProvisioningOutcomeSuccess)
-	return nil
-}
-
 // watchCleaningRun fails a booted run that has not reported within the cleaning timeout.
-func (r *PhysicalHostReconciler) watchCleaningRun(ctx context.Context, pass cleaningPass) (ctrl.Result, error) {
+func (r *PhysicalHostReconciler) watchCleaningRun(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	elapsed := cleaningElapsed(host)
 	timeout := r.CleaningTimeout
 	if elapsed < timeout {
 		return ctrl.Result{RequeueAfter: min(cleaningPollInterval, timeout-elapsed)}, nil
 	}
-	if err := r.powerOffAfterCleaning(ctx, pass); err != nil {
+	if err := r.powerOffAfterRun(ctx, pass); err != nil {
 		pass.Logger.Error(err, "Failed to power off the host after its cleaning run timed out")
 	}
 	r.failCleaning(ctx, pass.Logger, host, cleaningFailure{
@@ -296,9 +270,9 @@ func (r *PhysicalHostReconciler) watchCleaningRun(ctx context.Context, pass clea
 }
 
 // finishCleaning powers off a wiped host, retires its credentials and makes it Available.
-func (r *PhysicalHostReconciler) finishCleaning(ctx context.Context, pass cleaningPass) (ctrl.Result, error) {
+func (r *PhysicalHostReconciler) finishCleaning(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
-	if err := r.powerOffAfterCleaning(ctx, pass); err != nil {
+	if err := r.powerOffAfterRun(ctx, pass); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.retireCleaningCredentials(ctx, pass.Logger, host); err != nil {
@@ -315,10 +289,10 @@ func (r *PhysicalHostReconciler) finishCleaning(ctx context.Context, pass cleani
 
 // skipCleaning ends a run, or the hold after a failed one, that the owner disabled, and makes the host Available
 // without a wipe.
-func (r *PhysicalHostReconciler) skipCleaning(ctx context.Context, pass cleaningPass) (ctrl.Result, error) {
+func (r *PhysicalHostReconciler) skipCleaning(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	if host.CleaningStartedAt() != nil {
-		if err := r.powerOffAfterCleaning(ctx, pass); err != nil {
+		if err := r.powerOffAfterRun(ctx, pass); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -342,24 +316,6 @@ func releaseUncleaned(host *infrav1.PhysicalHost) {
 	setFalse(host, infrav1.HostCleanedCondition, infrav1.CleaningSkippedReason,
 		"spec.cleaning.mode was set to Disabled; the disks were not wiped")
 	setTrue(host, infrav1.HostAvailableCondition, infrav1.HostAvailableReason)
-}
-
-// powerOffAfterCleaning clears the boot override and forces the host off.
-func (r *PhysicalHostReconciler) powerOffAfterCleaning(ctx context.Context, pass cleaningPass) error {
-	host := pass.Host
-	if err := pass.Redfish.ClearBootSourceOverride(ctx); err != nil {
-		pass.Logger.Info("Failed to clear the boot source override after the cleaning run; continuing", "err", err.Error())
-	}
-	state, err := pass.Redfish.GetPowerState(ctx)
-	if err == nil && state == schemas.OffPowerState {
-		return nil
-	}
-	if err := pass.Redfish.ForcePowerOff(ctx); err != nil {
-		internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOff, host.Namespace, internalmetrics.ProvisioningOutcomeFailed)
-		return fmt.Errorf("power off the host after its cleaning run: %w", err)
-	}
-	internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOff, host.Namespace, internalmetrics.ProvisioningOutcomeSuccess)
-	return nil
 }
 
 // validateCleaningConfig checks the cleaning flags at setup.

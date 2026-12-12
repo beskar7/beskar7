@@ -6,6 +6,18 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **Onboarding runs (#289).** A new `spec.inspection.request` on an `Available`, unclaimed `PhysicalHost` starts an
+  onboarding run: the host goes `Onboarding`, boots the inspector from `spec.inspection.imageURL` in inspect mode
+  (`beskar7.mode=inspect`, contract `v4.5`), and once the report is applied it is forced off and made `Available`
+  again with `HardwareInventoried=True`. The run's token opens `/inspection` only. A run with no report ends on the new
+  `--onboarding-timeout` flag (default `10m`, chart value `onboarding.timeout`). A claim and a run never overlap, a
+  claimed host gets no power action, and a paused host starts no run.
+- `cmd/mock-inspector --mode=inspect --api-base=<url>` plays an onboarding run's inspector, and the smoke test has a
+  layer `3b` for it.
+- `HardwareInventoried=False`, `ReportCleared` when a cleaning run drops an inventoried report.
+
 ## [v0.15.1] - 2026-12-12
 
 Security release. The images are built with Go 1.27.5 and `golang.org/x/net` v0.64.0, which fix six advisories

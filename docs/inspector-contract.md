@@ -59,8 +59,8 @@ version bump and requires updating this document and the golden fixture
 > their absence, and an older inspector never reports in inspect mode (a v4.3
 > one fails on the missing `beskar7.target`, a v4.4 one refuses the unknown
 > mode), so the controller's onboarding timeout ends the run. **No endpoint
-> added.** The controller does not render an inspect boot yet: that, and the
-> run that consumes the report, come with the onboarding work (#287 to #289).
+> added.** The controller renders the inspect boot for an onboarding run
+> (`PhysicalHost.spec.inspection`) since #289.
 
 > **v4.4 in one line:** adds an opt-in clean mode for released hosts
 > (`PhysicalHost.spec.cleaning.mode: Metadata`, #306): `/boot` renders
@@ -307,10 +307,11 @@ HTTPS listener (default `:8082`, `controllers/callback_server.go`
   The cleaning run's nonce lives as
   long as `--cleaning-timeout`, not the 10 minutes of a claim's.
 
-- **Inspect boot** (v4.5, **not rendered by the controller yet**): the `/boot`
-  render of an onboarding run for an unclaimed host. The onboarding work
-  (#287 to #289) decides the host state, the run's credentials and the image;
-  the contract fixes only the script. It boots the inspector with only
+- **Inspect boot** (v4.5): the `/boot` render of an onboarding run for an
+  unclaimed host that is `Onboarding` with `status.inspection.phase: Booting`.
+  The nonce is the run's (bootstrap-token Secret `purpose: inspect`, bound to
+  `status.inspection.runID`), and the image is the `spec.inspection.imageURL`
+  the run was started with, kept in the Secret. It boots the inspector with only
   `beskar7.api`, `beskar7.namespace`, `beskar7.host`, `beskar7.token`,
   `beskar7.mode=inspect`, `beskar7.ca`, the optional `BOOTIF`, `loglevel=5` and the optional
   `console=` parameters (§5), in that order
@@ -402,10 +403,11 @@ gatewayed winner on a multi-NIC host (§8.2).
   host nobody claims.
 - **Inspect mode** (v4.5): the host of an onboarding run is unclaimed, so this
   rule cannot hold for it as written. The inspector presents `beskar7.token`
-  exactly as in a provisioning run; which credential the controller accepts for
-  an unclaimed host, and that it accepts it on this route and no other, is
-  defined with the onboarding run (#288, #289). Until then the controller
-  answers such a report with the opaque `401` above.
+  exactly as in a provisioning run. On an unclaimed host that is `Onboarding`
+  with `status.inspection.phase: Booting`, the controller accepts the run's
+  token instead (bootstrap-token Secret `purpose: inspect`, its `run-id` equal
+  to `status.inspection.runID`, unexpired), on this route and no other. Once
+  the run has ended, any report gets the opaque `401` above.
 - **Body**: JSON, the `InspectionReportRequest` schema in §6. Max 1 MiB
   (`inspectionMaxBodyBytes`); over-limit → `413`.
 - **Success**: **`202 Accepted`** with body `{"status":"accepted"}`. The 202 (not
@@ -776,8 +778,7 @@ major number after `v`; a value that does not parse counts as absent. A
 
 > **Implementation status (v4.5):** `InspectionReportRequest` decodes the four
 > fields, and the golden report carries them. The controller records all four
-> in `status.inspectionReport` (#364), and does not yet render an inspect boot
-> (#289).
+> in `status.inspectionReport` (#364), and renders the inspect boot (#289).
 
 > **Implementation status (v5):** `contractVersion` is recorded, but the
 > `Generic` gate on it and `InspectorContractUnsupported` follow with the
@@ -1238,16 +1239,18 @@ claim (#284). It:
    success, a transient failure is retried with backoff within
    `beskar7.timeout`, and a `401` ends the run without a retry.
 4. SHOULD power the host off, once the report is accepted or the inspector
-   gives up. Ending the run, including forcing the host off, is the
-   controller's job and part of the onboarding work (#289); the power-off only
-   keeps the host from sitting in the ramdisk until then.
+   gives up. Ending the run is the controller's job: it forces the host off
+   through the BMC once it has applied the report, or on its onboarding
+   timeout. The power-off only keeps the host from sitting in the ramdisk
+   until then.
 
 In inspect mode the inspector MUST NOT call `/bootstrap`, `/network-data`,
 `/provisioned`, `/provision-failed`, `/cleaned` or `/clean-failed`, MUST NOT
 fetch or write any image, and MUST NOT write, wipe or partition any disk,
 write the ESP or change the firmware boot entries. There is no failure
 callback: an inspector that cannot report stops or powers off, and the
-controller ends the run on its onboarding timeout (#289).
+controller ends the run on its onboarding timeout (`--onboarding-timeout`,
+default 10 min).
 
 **Older inspectors.** A v4.3 or older inspector given an inspect boot fails
 `MissingRequired` on the absent `beskar7.target`, and a v4.4 inspector refuses
@@ -1414,11 +1417,12 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
   - [`test/contract/golden_inspect_boot_cmdline.txt`](../test/contract/golden_inspect_boot_cmdline.txt)
     (v4.5): the byte-exact `/boot` render of an inspect boot, for the inputs of
     `golden_boot_cmdline.txt` without a claim's parameters. The inspector's
-    cmdline tests parse it. Until the controller renders inspect boots (#289),
+    cmdline tests parse it. `TestBuildRunIPXEScript_GoldenInspectCmdline`
+    (`controllers/contract_test.go`) renders it with the real
+    `buildRunIPXEScript` and asserts byte-equality, and
     `TestGoldenInspectBootCmdline_MatchesProvisioningRender` (`test/contract/`)
-    derives it from the provisioning fixture (drop the claim's parameters,
-    insert `beskar7.mode=inspect` after `beskar7.token`) and asserts the bytes
-    match; #289 replaces that derivation with the real render.
+    still derives it from the provisioning fixture (drop the claim's
+    parameters, insert `beskar7.mode=inspect` after `beskar7.token`).
   - [`test/contract/golden_generic_boot_cmdline.txt`](../test/contract/golden_generic_boot_cmdline.txt)
     (v5): the byte-exact `/boot` render for a `Generic` machine, the inputs of
     `golden_boot_cmdline.txt` with a generic target URL and
@@ -1603,6 +1607,13 @@ change. These are not new contract versions.
   create the links resolves them as before. Whether the inspector should
   resolve these names itself or accept a serial or WWN pin is #350. Nothing
   changed in the inspector, the controller or on the wire.
+- **Inspect boot rendered (2026-12-11):** §4.1, §4.2 and §9.4 described the
+  inspect boot and its report as not handled by the controller yet. The
+  controller now runs onboarding (#289): it renders the inspect boot exactly as
+  `test/contract/golden_inspect_boot_cmdline.txt` fixes it, accepts the run's
+  token on `/inspection` only, and forces the host off once the report is
+  applied or `--onboarding-timeout` passes. The text now says so. Nothing
+  changed on the wire, so there is no version bump.
 
 ---
 

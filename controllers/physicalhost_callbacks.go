@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
@@ -441,10 +442,13 @@ func (r *PhysicalHostReconciler) verifyCleaningReport(ctx context.Context, logge
 // claim's otherwise. It does not ask whether the run is still booting: a report
 // the handler accepted stays bound to its run after the run ends.
 func (r *PhysicalHostReconciler) verifyInspectionResult(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost, digest string) callbackVerdict {
-	if host.Spec.ConsumerRef != nil || host.InspectionRunID() == "" {
+	if !reportFromOnboardingRun(host) {
 		return verifyCallbackAnnotation(ctx, r.bindingClaims(), logger, host, InspectionResultAnnotation, digest)
 	}
 	creds, err := inspectRunCredentials(ctx, r.bindingReader(), host)
+	if err == nil && inspectReportTooLate(creds, time.Now()) {
+		err = errInspectReportTooLate
+	}
 	return checkCallbackAnnotation(callbackCheck{
 		Logger:   logger,
 		Host:     host,
@@ -648,9 +652,14 @@ func (r *PhysicalHostReconciler) applyInspectionResultAnnotation(ctx context.Con
 
 	// Persist to Status. This is the SOLE place Status.InspectionReport is
 	// set by the controller (D-005); enterCleaning clears it at every wipe.
-	physicalHost.Status.InspectionReport = report
-	physicalHost.Status.InspectionPhase = infrav1.InspectionPhaseComplete
-	setTrue(physicalHost, infrav1.HostInspectedCondition, infrav1.HostInspectedReason)
+	// An onboarding run's report leaves the claim's phase and HostInspected alone.
+	if reportFromOnboardingRun(physicalHost) {
+		applyOnboardingReport(physicalHost, report)
+	} else {
+		physicalHost.Status.InspectionReport = report
+		physicalHost.Status.InspectionPhase = infrav1.InspectionPhaseComplete
+		setTrue(physicalHost, infrav1.HostInspectedCondition, infrav1.HostInspectedReason)
+	}
 	logger.Info("Applied inspection report to Status.InspectionReport", "host", physicalHost.Name)
 
 	// One-shot consumption: delete the ConfigMap and clear the annotation.

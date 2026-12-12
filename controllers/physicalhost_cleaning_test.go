@@ -686,9 +686,10 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 	})
 })
 
-var _ = Describe("buildCleaningIPXEScript", func() {
+var _ = Describe("buildRunIPXEScript", func() {
 	It("renders clean mode and none of a claim's parameters", func() {
-		script := buildCleaningIPXEScript(cleaningScriptParams{
+		script := buildRunIPXEScript(runScriptParams{
+			Mode:               bootModeClean,
 			InspectionImageURL: "https://img.example/inspector",
 			APIBase:            "https://beskar7.example:8082",
 			Namespace:          "ns",
@@ -707,7 +708,8 @@ var _ = Describe("buildCleaningIPXEScript", func() {
 	})
 
 	It("renders loglevel=5 and spec.inspector.console after BOOTIF, in order", func() {
-		script := buildCleaningIPXEScript(cleaningScriptParams{
+		script := buildRunIPXEScript(runScriptParams{
+			Mode:               bootModeClean,
 			InspectionImageURL: "https://img.example/inspector",
 			APIBase:            "https://beskar7.example:8082",
 			Namespace:          "ns",

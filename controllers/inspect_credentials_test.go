@@ -333,11 +333,43 @@ var _ = Describe("Purpose-scoped callback credentials", func() {
 			Expect(signed.Annotations).To(HaveKey(InspectionResultAnnotation))
 		})
 
-		It("keeps it after the host has left Onboarding", func() {
+		It("keeps it after the host has left Onboarding, while the token has not expired", func() {
 			signed := accepted(host)
 			signed.Status.State = infrav1.StateAvailable
 			signed.Status.Inspection.Phase = infrav1.InspectionPhaseTimeout
 			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackBound))
+		})
+
+		// expiredRun stores run-1's credentials with a token that expired ago.
+		expiredRun := func(ago time.Duration) {
+			data := inspectCredentialData(inspectFixtureRunID)
+			data[bootstrapTokenExpiresAtSecretKey] = credentialTime(time.Now().Add(-ago))
+			r.Client = fakeReader(credentialSecret(host, data))
+		}
+
+		It("keeps it within the grace after the token expired", func() {
+			expiredRun(inspectReportGrace / 2)
+			signed := accepted(host)
+			signed.Status.State = infrav1.StateAvailable
+			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackBound))
+		})
+
+		It("removes it once the token expired longer than the grace ago", func() {
+			expiredRun(inspectReportGrace + time.Minute)
+			signed := accepted(host)
+			signed.Status.State = infrav1.StateAvailable
+			signed.Status.Inspection.Phase = infrav1.InspectionPhaseComplete
+			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackRejected))
+			Expect(signed.Annotations).NotTo(HaveKey(InspectionResultAnnotation))
+		})
+
+		It("removes it once the run's credentials were retired", func() {
+			data := inspectCredentialData(inspectFixtureRunID)
+			delete(data, bootstrapTokenSecretKey)
+			delete(data, bootNonceSecretKey)
+			signed := accepted(host)
+			r.Client = fakeReader(credentialSecret(host, data))
+			Expect(r.verifyInspectionResult(ctx, ctrl.Log, signed, digest)).To(Equal(callbackRejected))
 		})
 
 		It("still refuses a new report at the door once the run has timed out", func() {
@@ -423,6 +455,28 @@ var _ = Describe("Purpose-scoped callback credentials", func() {
 			Expect(stored().forProvision()).To(BeFalse())
 		})
 
+		It("mints fresh credentials when the stored nonce has expired", func() {
+			data := inspectCredentialData(inspectFixtureRunID)
+			data[bootNonceExpiresAtSecretKey] = credentialTime(time.Now().Add(-time.Minute))
+			r.Client = fakeReader(host, credentialSecret(host, data))
+
+			creds, err := r.mintInspectCredentials(ctx, host, inspectFixtureRunID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(creds.token).NotTo(Equal(inspectFixtureToken))
+			Expect(creds.nonceValid(time.Now())).To(BeTrue())
+		})
+
+		It("refuses a host the API server has as claimed, even when given a stale unclaimed copy", func() {
+			claimed := host.DeepCopy()
+			claimed.Spec.ConsumerRef = &corev1.ObjectReference{Name: inspectFixtureMachine}
+			data := boundCredentialData(inspectFixtureMachine, "claim-token", time.Hour, "n", time.Minute)
+			r.Client = fakeReader(claimed, credentialSecret(host, data))
+
+			_, err := r.mintInspectCredentials(ctx, host, inspectFixtureRunID)
+			Expect(err).To(MatchError(errOnboardingClaimedHost))
+			Expect(stored().token).To(Equal("claim-token"), "the claim keeps its credentials")
+		})
+
 		It("refuses a claimed host and a missing run ID", func() {
 			_, err := r.mintInspectCredentials(ctx, host, "")
 			Expect(err).To(MatchError(errOnboardingNoRunID))
@@ -444,6 +498,8 @@ var _ = Describe("Purpose-scoped callback credentials", func() {
 
 			Expect(r.retireInspectCredentials(ctx, ctrl.Log, host)).To(Succeed())
 			retired := stored()
+			Expect(retired.token).To(BeEmpty(), "nothing can sign with the run's token afterwards")
+			Expect(retired.nonce).To(BeEmpty())
 			Expect(retired.tokenValid(time.Now())).To(BeFalse(), "no grace: the run is over")
 			Expect(retired.nonceValid(time.Now())).To(BeFalse())
 			Expect(host.Status.Bootstrap.ExpiresAt.Time).To(BeTemporally("~", retired.tokenExpiresAt, time.Second))
@@ -451,6 +507,17 @@ var _ = Describe("Purpose-scoped callback credentials", func() {
 			again, err := r.mintInspectCredentials(ctx, host, inspectFixtureRunID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(again.token).NotTo(Equal(first.token))
+		})
+
+		It("leaves another run's credentials alone on retire", func() {
+			_, err := r.mintInspectCredentials(ctx, host, inspectFixtureRunID)
+			Expect(err).NotTo(HaveOccurred())
+			before := stored()
+
+			older := host.DeepCopy()
+			older.Status.Inspection.RunID = "run-0"
+			Expect(r.retireInspectCredentials(ctx, ctrl.Log, older)).To(Succeed())
+			Expect(stored()).To(Equal(before))
 		})
 
 		It("leaves credentials of any other purpose alone on retire", func() {
