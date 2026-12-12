@@ -49,11 +49,9 @@ jobs:
         echo "tag=${tag}" >> "$GITHUB_OUTPUT"
         echo "Latest release: ${tag}"
 
-    # The release's own osv-scanner.toml decides what it accepts.
-    - name: Checkout the release
+    # osv-scanner.toml comes from main, not the tag, so an advisory accepted after the release counts here too.
+    - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ steps.release.outputs.tag }}
 
     - name: Pull and export ${{ matrix.image }}
       env:
@@ -63,8 +61,6 @@ jobs:
         image="$(echo "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}" | tr '[:upper:]' '[:lower:]'):${TAG}"
         docker pull "${image}"
         docker save -o osv-image.tar "${image}"
-        # Releases before the image scan gate have no ignore file.
-        [ -f osv-scanner.toml ] || : > osv-scanner.toml
         echo "IMAGE_REF=${image}" >> "$GITHUB_ENV"
 
     - name: Scan ${{ matrix.image }} with OSV-Scanner

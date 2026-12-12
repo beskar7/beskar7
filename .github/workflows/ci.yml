@@ -58,17 +58,20 @@ jobs:
           exit 1
         fi
 
-    # osv-scanner accepts an entry without a date or reason, and such an entry never expires.
+    # Only dated, explained IgnoredVulns entries: other keys (PackageOverrides, GoVersionOverride)
+    # can hide findings with no end date.
     - name: Check osv-scanner.toml entries
       shell: python
       run: |
         import datetime, sys, tomllib
-        entries = tomllib.load(open("osv-scanner.toml", "rb")).get("IgnoredVulns", [])
-        bad = [e.get("id", "?") for e in entries
-               if not (e.get("id") and e.get("reason") and isinstance(e.get("effectiveUntil"), datetime.date))]
-        for vuln_id in bad:
-            print(f"::error file=osv-scanner.toml::{vuln_id}: needs id, reason and an effectiveUntil date")
-        sys.exit(1 if bad else 0)
+        config = tomllib.load(open("osv-scanner.toml", "rb"))
+        errors = [f"{key}: only IgnoredVulns is allowed" for key in config if key != "IgnoredVulns"]
+        errors += [f'{e.get("id", "?")}: needs id, reason and an effectiveUntil date'
+                   for e in config.get("IgnoredVulns", [])
+                   if not (e.get("id") and e.get("reason") and isinstance(e.get("effectiveUntil"), datetime.date))]
+        for error in errors:
+            print(f"::error file=osv-scanner.toml::{error}")
+        sys.exit(1 if errors else 0)
 
   # Job 2: Dependency vulnerability scan (OSV-Scanner, https://google.github.io/osv-scanner/).
   # A pull request is diffed against its base branch, so only a vulnerability the

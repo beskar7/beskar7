@@ -521,8 +521,9 @@ jobs:
         echo "🐳 Container image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}"
         echo "Release URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
         
+    # A failed scan skips release rather than failing it, so check for anything but success.
     - name: Notify failure
-      if: ${{ needs.release.result == 'failure' }}
+      if: ${{ needs.release.result != 'success' }}
       run: |
         echo "❌ Release ${{ github.ref_name }} failed!"
         echo "Please check the workflow logs for details."
