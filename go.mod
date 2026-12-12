@@ -2,7 +2,7 @@ module github.com/beskar7/beskar7
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/go-logr/logr v1.4.4
@@ -12,7 +12,7 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/stmcginnis/gofish v0.28.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/time v0.16.0
 	k8s.io/api v0.35.11
 	k8s.io/apiextensions-apiserver v0.35.11
