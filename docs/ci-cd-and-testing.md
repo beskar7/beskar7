@@ -27,12 +27,11 @@ Runs on every push and pull request to `main` and `develop` branches.
 Triggered on Git tags starting with `v*`.
 
 **Jobs:**
-- **Container Image Building**: Multi-arch builds with SBOM generation
-- **Security Scanning**: Container image vulnerability assessment
+- **Build and Scan**: builds the three images for `linux/amd64` and scans each one; no registry or signing access
+- **Publish Images**: runs only when every scan passed, then pushes the scanned images, signs them and attests the manager SBOM
+- **Publish Helm Chart**: `helm-publish.yml`, called after the images are published
 - **Release Artifact Generation**: Kubernetes manifests and checksums
-- **Helm Chart Creation**: Automated Helm chart packaging
 - **GitHub Release**: Automated release creation with artifacts
-- **Documentation Updates**: Version updates in documentation
 
 ### Pipeline Features
 
@@ -202,9 +201,18 @@ golangci-lint run --fix
 
 Vulnerability scanning uses [OSV-Scanner](https://google.github.io/osv-scanner/) against the [OSV](https://osv.dev) database:
 
-- **Pull requests**: the dependency scan is diffed against the base branch, so a PR fails only when it introduces a vulnerability (`Security Scanning` job). The container image built for the PR is scanned as well and reported to the Security tab without blocking.
-- **Pushes to `main`** and a **weekly schedule** (`.github/workflows/osv-scanner-scheduled.yml`): full dependency scans feed the Security tab; the weekly run fails when an advisory affects the tree.
-- **Releases**: the published image is scanned and `osv-scanner-report.txt` is attached to the GitHub release.
+- **Pull requests**: the dependency scan is diffed against the base branch, so a PR fails only when it introduces a vulnerability (`Security Scanning` job). The images built for the PR are scanned as well: any finding fails `Image Scan`, even one the PR did not introduce. A re-run reuses the PR's old merge commit, so after a fix lands on `main`, update the PR (rebase or merge `main`) to pick it up.
+- **Pushes to `main`**: a full dependency scan feeds the Security tab.
+- **Daily schedule** (`.github/workflows/osv-scanner-scheduled.yml`): the dependency scan of `main` fails on any advisory, and the images of the latest release are scanned again. A finding there opens an issue, "Released images have known vulnerabilities", or comments on the open one.
+- **Releases**: all three images are built and scanned before any is pushed. A finding or a scanner error in any image fails the release, so nothing is pushed, signed, released or published as a chart. `osv-scanner-report.txt` is attached to the GitHub release.
+- **Accepted advisories**: list them in `osv-scanner.toml` at the repo root, each with an `id`, a `reason` and an `effectiveUntil` date; the lint job checks that all three are set. Every scan reads the file, an entry stops counting after its date, and the release report lists the accepted ones with their reasons.
+
+```toml
+[[IgnoredVulns]]
+id = "GO-2026-7051"
+effectiveUntil = 2027-01-31
+reason = "No Go patch release yet; the Redfish transport only talks to BMCs on the management network."
+```
 
 Dependency and base-image updates are proposed weekly by Dependabot
 (`.github/dependabot.yml`). It is deliberately scoped to the updates that are safe to take
@@ -218,15 +226,15 @@ routinely, so anything that changes a contract stays a human decision:
 
 Image scanning covers **every image the repository publishes**, not just the manager: `Image Scan
 (manager)`, `Image Scan (mock-redfish)` and `Image Scan (mock-inspector)` run on each pull request,
-and the release workflow repeats them against the pushed tags. OSV-Scanner takes one image per
-archive, so each is a separate matrix leg with its own SARIF category. The release attaches a single
+and the release workflow's `Build and Scan` jobs repeat them before anything is pushed. OSV-Scanner
+takes one image per archive, so each image is a separate matrix leg with its own SARIF category. The release attaches a single
 `osv-scanner-report.txt` with a section per image.
 
 ```bash
 # Run the same scans locally
 go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest
 osv-scanner scan source -r .
-osv-scanner scan image ghcr.io/beskar7/manager:latest
+osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 ```
 
 ## Development Workflow
@@ -301,11 +309,14 @@ osv-scanner scan image ghcr.io/beskar7/manager:latest
    ```
 
 2. **Automated Release** - GitHub Actions automatically:
-   - Builds and pushes container images
+   - Builds and scans the container images, then pushes and signs them only if every scan passed
    - Generates Kubernetes manifests
-   - Creates Helm charts
+   - Publishes the Helm chart
    - Publishes GitHub release
-   - Updates documentation
+
+3. **If the scan fails**, nothing is published. Leave the tag where it is and cut the next patch or
+   release candidate once the fix (or an `osv-scanner.toml` entry) is merged. Don't move a published tag:
+   the Go module proxy and checksum database keep the first commit they saw for a version.
 
 ## Testing Without Real Hardware
 

@@ -1,12 +1,13 @@
 name: OSV-Scanner (scheduled)
 
-# A weekly full dependency scan of the default branch, so an advisory published
-# against code that has not changed still surfaces: the run turns red and the
-# findings land in the Security tab. Pull requests and pushes are scanned by
-# ci.yml; released images by release.yml.
+# A daily scan, so an advisory published after a change or a release still surfaces:
+# - scan: the dependency tree of the default branch. The run turns red on findings.
+# - released-images: the images of the latest release. Findings open an issue, or
+#   comment on the open one, so they don't wait for someone to look at the Actions tab.
+# Pull requests and pushes are scanned by ci.yml; release candidates by release.yml.
 on:
   schedule:
-    - cron: "12 12 * * 1"
+    - cron: "12 12 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -22,3 +23,122 @@ jobs:
       scan-args: |-
         -r
         ./
+      # The push scan in ci.yml already uploads the same results; a second category on main
+      # that pull requests never upload keeps the code scanning PR check from comparing.
+      upload-sarif: false
+
+  released-images:
+    name: Scan released image (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [manager, mock-redfish, mock-inspector]
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+    - name: Find the latest release
+      id: release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        tag="$(gh release view --repo "${{ github.repository }}" --json tagName --jq .tagName)"
+        echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+        echo "Latest release: ${tag}"
+
+    # osv-scanner.toml comes from main, not the tag, so an advisory accepted after the release counts here too.
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Pull and export ${{ matrix.image }}
+      env:
+        TAG: ${{ steps.release.outputs.tag }}
+      run: |
+        set -euo pipefail
+        image="$(echo "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}" | tr '[:upper:]' '[:lower:]'):${TAG}"
+        docker pull "${image}"
+        docker save -o osv-image.tar "${image}"
+        echo "IMAGE_REF=${image}" >> "$GITHUB_ENV"
+
+    - name: Scan ${{ matrix.image }} with OSV-Scanner
+      id: scan
+      uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+      continue-on-error: true # any non-zero exit; "Fail on scan result" below acts on it after the report
+      with:
+        scan-args: |-
+          scan
+          image
+          --config=osv-scanner.toml
+          --archive
+          osv-image.tar
+          --format=table
+          --output=report-body.txt
+
+    - name: Write the ${{ matrix.image }} report
+      env:
+        OUTCOME: ${{ steps.scan.outcome }}
+      run: |
+        {
+          echo "### ${IMAGE_REF} (${OUTCOME})"
+          echo
+          echo '```'
+          cat report-body.txt 2>/dev/null || echo "(scan produced no output, see the scan step log)"
+          echo '```'
+          echo
+        } > "released-report-${{ matrix.image }}.md"
+        cat "released-report-${{ matrix.image }}.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload the ${{ matrix.image }} report
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: released-report-${{ matrix.image }}
+        path: released-report-${{ matrix.image }}.md
+        retention-days: 7
+
+    - name: Fail on scan result
+      if: steps.scan.outcome == 'failure'
+      run: |
+        echo "::error::OSV-Scanner failed on ${IMAGE_REF} (findings or a scanner error)."
+        exit 1
+
+  report-released-images:
+    name: Open an issue for the released images
+    needs: released-images
+    if: failure() && needs.released-images.result == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+    - name: Download the reports
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: released-report-*
+        path: reports
+        merge-multiple: true
+
+    - name: Open the issue, or comment on the open one
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        TAG: ${{ needs.released-images.outputs.tag }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        TITLE: Released images have known vulnerabilities
+      run: |
+        set -euo pipefail
+        {
+          echo "The daily scan of the \`${TAG}\` images failed: ${RUN_URL}"
+          echo
+          echo "Fix it in a patch release, or accept an advisory in \`osv-scanner.toml\` with a reason and an end date."
+          echo
+          cat reports/*.md 2>/dev/null || echo "(no report was written, see the run log)"
+        } > body.md
+        number="$(gh issue list --repo "${REPO}" --state open --search "in:title \"${TITLE}\"" \
+          --json number,title --jq "map(select(.title == \"${TITLE}\"))[0].number // empty")"
+        if [ -n "${number}" ]; then
+          gh issue comment "${number}" --repo "${REPO}" --body-file body.md
+        else
+          gh issue create --repo "${REPO}" --title "${TITLE}" --body-file body.md
+        fi

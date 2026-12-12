@@ -58,6 +58,21 @@ jobs:
           exit 1
         fi
 
+    # Only dated, explained IgnoredVulns entries: other keys (PackageOverrides, GoVersionOverride)
+    # can hide findings with no end date.
+    - name: Check osv-scanner.toml entries
+      shell: python
+      run: |
+        import datetime, sys, tomllib
+        config = tomllib.load(open("osv-scanner.toml", "rb"))
+        errors = [f"{key}: only IgnoredVulns is allowed" for key in config if key != "IgnoredVulns"]
+        errors += [f'{e.get("id", "?")}: needs id, reason and an effectiveUntil date'
+                   for e in config.get("IgnoredVulns", [])
+                   if not (e.get("id") and e.get("reason") and isinstance(e.get("effectiveUntil"), datetime.date))]
+        for error in errors:
+            print(f"::error file=osv-scanner.toml::{error}")
+        sys.exit(1 if errors else 0)
+
   # Job 2: Dependency vulnerability scan (OSV-Scanner, https://google.github.io/osv-scanner/).
   # A pull request is diffed against its base branch, so only a vulnerability the
   # PR introduces fails the job. Pushes run a full scan that feeds the Security
@@ -251,12 +266,14 @@ jobs:
       run: docker save -o osv-image.tar "scan-target:${{ matrix.image.name }}"
 
     - name: Scan ${{ matrix.image.name }} with OSV-Scanner
+      id: scan
       uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
-      continue-on-error: true # exits 1 on findings; the SARIF below is the report
+      continue-on-error: true # any non-zero exit; "Fail on scan result" below acts on it after the SARIF upload
       with:
         scan-args: |-
           scan
           image
+          --config=osv-scanner.toml
           --archive
           osv-image.tar
           --format=json
@@ -276,6 +293,13 @@ jobs:
       with:
         sarif_file: osv-image-results.sarif
         category: osv-scanner-image-${{ matrix.image.name }}
+
+    - name: Fail on scan result
+      if: steps.scan.outcome == 'failure'
+      run: |
+        echo "::error::OSV-Scanner failed on the ${{ matrix.image.name }} image (findings or a scanner error)." \
+          "Fix the findings, or list an accepted advisory in osv-scanner.toml with a reason and an end date."
+        exit 1
 
   manifests:
     name: Generate and Validate Manifests
