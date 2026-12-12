@@ -78,6 +78,8 @@ const (
 	bootstrapRunIDSecretKey = "run-id"
 	// cleaningImageURLSecretKey holds --cleaning-image-url so the /boot handler needs no flag of its own.
 	cleaningImageURLSecretKey = "cleaning-image-url"
+	// inspectImageURLSecretKey holds the spec.inspection.imageURL an onboarding run was minted with.
+	inspectImageURLSecretKey = "inspect-image-url"
 )
 
 // Purposes of the credentials in a bootstrap-token Secret.
@@ -112,6 +114,7 @@ type bootstrapCredentials struct {
 	consumerUID    string
 	purpose        string
 	cleaningImage  string
+	inspectImage   string
 	consumerNS     string
 	runID          string
 }
@@ -140,6 +143,7 @@ func readBootstrapCredentials(secret *corev1.Secret) bootstrapCredentials {
 		consumerUID:    string(secret.Data[bootstrapConsumerUIDSecretKey]),
 		purpose:        string(secret.Data[bootstrapPurposeSecretKey]),
 		cleaningImage:  string(secret.Data[cleaningImageURLSecretKey]),
+		inspectImage:   string(secret.Data[inspectImageURLSecretKey]),
 		consumerNS:     string(secret.Data[bootstrapConsumerNamespaceSecretKey]),
 		runID:          string(secret.Data[bootstrapRunIDSecretKey]),
 	}
@@ -168,6 +172,7 @@ func (c bootstrapCredentials) writeTo(secret *corev1.Secret) {
 	put(bootstrapConsumerNamespaceSecretKey, c.consumerNS)
 	put(bootstrapPurposeSecretKey, c.purpose)
 	put(cleaningImageURLSecretKey, c.cleaningImage)
+	put(inspectImageURLSecretKey, c.inspectImage)
 	put(bootstrapRunIDSecretKey, c.runID)
 }
 

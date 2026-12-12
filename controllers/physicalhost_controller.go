@@ -189,13 +189,14 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	// credentials the inspector does not hold. So a pass that may boot one goes
 	// ahead only on the current host, and otherwise leaves it untouched for the
 	// event of the write the cache is missing.
-	if mayBootCleaning(physicalHost, r.HostPools) {
+	// An onboarding run powers the host on and off the same way.
+	if mayBootCleaning(physicalHost, r.HostPools) || physicalHost.Status.State == infrav1.StateOnboarding {
 		behind, err := r.hostReadBehind(ctx, physicalHost)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		if behind {
-			logger.V(1).Info("Host read is older than the API server's; not booting a cleaning run from it")
+			logger.V(1).Info("Host read is older than the API server's; not acting on its run from it")
 			return ctrl.Result{RequeueAfter: requeueShortly}, nil
 		}
 	}
@@ -291,6 +292,10 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	r.applyCleaningRequest(logger, physicalHost)
 	r.applyCleanFailedRequestAnnotation(ctx, logger, physicalHost)
 	r.applyCleanedRequestAnnotation(ctx, logger, physicalHost)
+
+	// A claim ends an onboarding run before anything can power the host.
+	r.abandonOnboardingOnClaim(ctx, logger, physicalHost)
+	syncInventoryCondition(physicalHost)
 
 	// The inspector's reports go first, before the BMC is tried. They need
 	// nothing from the BMC, and the run's Error they may write outlasts whatever
@@ -428,6 +433,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	setTrue(physicalHost, infrav1.RedfishConnectionReadyCondition, infrav1.RedfishConnectedReason)
 
 	r.applyRunAnnotations(ctx, logger, physicalHost)
+	ignoreInspectionRequest(logger, physicalHost)
 
 	// Determine state based on ConsumerRef
 	if physicalHost.Spec.ConsumerRef != nil {
@@ -448,8 +454,20 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 			"Claimed by %s %s", physicalHost.Spec.ConsumerRef.Kind, physicalHost.Spec.ConsumerRef.Name)
 	} else {
 		switch {
+		case physicalHost.Status.State == infrav1.StateOnboarding:
+			return r.reconcileOnboarding(ctx, hostRunPass{
+				Logger:  logger,
+				Host:    physicalHost,
+				Redfish: rfClient,
+				Run:     runOnboarding,
+			})
 		case physicalHost.Status.State == infrav1.StateCleaning:
-			return r.reconcileCleaning(ctx, cleaningPass{Logger: logger, Host: physicalHost, Redfish: rfClient})
+			return r.reconcileCleaning(ctx, hostRunPass{
+				Logger:  logger,
+				Host:    physicalHost,
+				Redfish: rfClient,
+				Run:     runCleaning,
+			})
 		case cleaningHeld(physicalHost) && cleaningEnabled(physicalHost):
 			// failCleaning only logs a failed retire, so it is retried here.
 			if err := r.retireCleaningCredentials(ctx, logger, physicalHost); err != nil {
@@ -458,7 +476,12 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 			logger.Info("Holding the host in Error after a failed cleaning run", "errorMessage", physicalHost.Status.ErrorMessage)
 			return ctrl.Result{RequeueAfter: cleaningIdleRequeue}, nil
 		case cleaningHeld(physicalHost):
-			return r.skipCleaning(ctx, cleaningPass{Logger: logger, Host: physicalHost, Redfish: rfClient})
+			return r.skipCleaning(ctx, hostRunPass{
+				Logger:  logger,
+				Host:    physicalHost,
+				Redfish: rfClient,
+				Run:     runCleaning,
+			})
 		}
 		if physicalHost.Status.State != infrav1.StateAvailable {
 			logger.Info("Host available, transitioning to Available")
@@ -467,6 +490,9 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		// Same level-triggered shape as the claimed branch: True for as long
 		// as nobody holds the host.
 		setTrue(physicalHost, infrav1.HostAvailableCondition, infrav1.HostAvailableReason)
+		if mayStartOnboarding(physicalHost) {
+			return r.enterOnboarding(ctx, logger, physicalHost)
+		}
 	}
 
 	logger.Info("Reconciliation complete", "state", physicalHost.Status.State, "ready", physicalHost.Status.Ready)

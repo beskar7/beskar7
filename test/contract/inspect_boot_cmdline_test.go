@@ -23,8 +23,7 @@ import (
 )
 
 // TestGoldenInspectBootCmdline_MatchesProvisioningRender keeps the inspect-mode
-// fixture on the provisioning fixture's inputs until the controller renders
-// inspect boots (#289); from then on the real render guards it instead.
+// fixture on the provisioning fixture's inputs; controllers/contract_test.go checks it against the real render.
 func TestGoldenInspectBootCmdline_MatchesProvisioningRender(t *testing.T) {
 	provisioning, err := os.ReadFile("golden_boot_cmdline.txt")
 	if err != nil {

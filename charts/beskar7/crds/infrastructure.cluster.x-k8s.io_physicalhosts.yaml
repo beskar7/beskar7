@@ -263,6 +263,7 @@ spec:
                     type: string
                   runID:
                     maxLength: 64
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
                   startedAt:
                     format: date-time

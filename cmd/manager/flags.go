@@ -206,6 +206,8 @@ type managerConfig struct {
 
 	cleaningImageURL string
 	cleaningTimeout  time.Duration
+
+	onboardingTimeout time.Duration
 }
 
 // hostPools reports whether PhysicalHostPool claims are on: --enable-host-pools

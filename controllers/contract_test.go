@@ -323,6 +323,9 @@ const (
 	// sync contract.
 	goldenBootCmdlinePath = "../test/contract/golden_boot_cmdline.txt"
 
+	// goldenInspectBootCmdlinePath is the byte-exact /boot render of an onboarding run.
+	goldenInspectBootCmdlinePath = "../test/contract/golden_inspect_boot_cmdline.txt"
+
 	// goldenProviderIDArtifactPath is the canonical descriptor of the
 	// inspector-written /oem/beskar7/provider-id COS_OEM artifact.
 	goldenProviderIDArtifactPath = "../test/contract/golden_provider_id_artifact.json"
@@ -382,6 +385,29 @@ func TestBuildBootIPXEScript_GoldenCmdline(t *testing.T) {
 	if got != string(golden) {
 		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n--- got ---\n%q\n--- want ---\n%q",
 			goldenBootCmdlinePath, got, string(golden))
+	}
+}
+
+// TestBuildRunIPXEScript_GoldenInspectCmdline guards the onboarding render: inspect
+// mode with none of a claim's parameters, byte-identical to the shared fixture.
+func TestBuildRunIPXEScript_GoldenInspectCmdline(t *testing.T) {
+	golden, err := os.ReadFile(filepath.Clean(goldenInspectBootCmdlinePath))
+	if err != nil {
+		t.Fatalf("read golden inspect boot cmdline at %s: %v", goldenInspectBootCmdlinePath, err)
+	}
+	got := buildRunIPXEScript(runScriptParams{
+		InspectionImageURL: goldenBootInspectionImageURL,
+		APIBase:            goldenBootAPIBase,
+		Namespace:          goldenBootNamespace,
+		HostName:           goldenBootHost,
+		Token:              goldenBootToken,
+		Mode:               bootModeInspect,
+		CABase64:           goldenBootCAB64,
+		Bootif:             goldenBootBootif,
+	})
+	if got != string(golden) {
+		t.Errorf("buildRunIPXEScript output does not match golden fixture %s (byte drift).\n"+
+			"--- got ---\n%q\n--- want ---\n%q", goldenInspectBootCmdlinePath, got, string(golden))
 	}
 }
 

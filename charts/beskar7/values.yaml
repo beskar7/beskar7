@@ -200,6 +200,12 @@ cleaning:
   # --cleaning-timeout. Empty uses the manager default (20m); must stay below 30m.
   timeout: ""
 
+# Onboarding runs of unclaimed hosts (PhysicalHost spec.inspection.request).
+onboarding:
+  # How long an onboarding run may take from its boot to its report, rendered as
+  # --onboarding-timeout. Empty uses the manager default (10m).
+  timeout: ""
+
 # Network policies
 networkPolicy:
   enabled: false

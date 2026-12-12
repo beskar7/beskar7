@@ -211,7 +211,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// no oracle for "unclaimed" vs "bad nonce" vs "expired" vs "consumed".
 	creds, consumerKey, err := bootCredentials(ctx, h.claims(), ph)
 	if err != nil {
-		log.V(1).Info("boot GET: no credentials bound to the host's claim or cleaning run", "err", err.Error())
+		log.V(1).Info("boot GET: no credentials bound to the host's claim or run", "err", err.Error())
 		h.opaqueFailure(w)
 		return
 	}
@@ -326,8 +326,8 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case creds.forProvision():
 		script, err = h.renderBootScript(ctx, log, ph, consumerKey, creds.token, mac)
-	case creds.forCleaning():
-		script, err = h.renderCleaningBootScript(ph, creds, mac)
+	case creds.forCleaning(), creds.forInspection():
+		script, err = h.renderRunBootScript(ph, creds, mac)
 	default:
 		log.V(1).Info("boot GET: credentials carry an unknown purpose", "purpose", creds.purpose)
 		h.opaqueFailure(w)
@@ -607,89 +607,4 @@ func kernelConsoleParams(values []string) string {
 		b.WriteString(v)
 	}
 	return b.String()
-}
-
-// bootCredentials returns the cleaning run's credentials on a Cleaning host and the claim's on any other.
-func bootCredentials(ctx context.Context, c claimReader, ph *infrav1.PhysicalHost) (bootstrapCredentials, types.NamespacedName, error) {
-	if ph.Status.State != infrav1.StateCleaning {
-		return boundBootstrapCredentials(ctx, c, ph)
-	}
-	creds, err := boundCleaningCredentials(ctx, c, ph)
-	return creds, types.NamespacedName{}, err
-}
-
-// renderCleaningBootScript renders a cleaning boot with beskar7.mode=clean and none of a claim's parameters.
-func (h *BootHandler) renderCleaningBootScript(ph *infrav1.PhysicalHost, creds bootstrapCredentials, macParam string) (string, error) {
-	log := h.Log.WithValues("namespace", ph.Namespace, "host", ph.Name)
-	if err := validateBootURL("cleaning image URL", creds.cleaningImage); err != nil {
-		return "", err
-	}
-	if creds.token == "" {
-		return "", fmt.Errorf("cleaning credentials of %s/%s hold no token", ph.Namespace, ph.Name)
-	}
-	console := ph.InspectorConsole()
-	if err := validateConsole(console); err != nil {
-		return "", err
-	}
-	if h.Config.CA == nil {
-		return "", fmt.Errorf("no callback CA configured")
-	}
-	caBytes, err := h.Config.CA()
-	if err != nil {
-		log.Error(err, "boot GET: cannot read the callback CA from the cert dir")
-		return "", fmt.Errorf("read callback CA: %w", err)
-	}
-	bootif, _ := formatBootif(macParam)
-	script := buildCleaningIPXEScript(cleaningScriptParams{
-		InspectionImageURL: creds.cleaningImage,
-		APIBase:            h.Config.APIBase,
-		Namespace:          ph.Namespace,
-		HostName:           ph.Name,
-		Token:              creds.token,
-		CABase64:           base64.StdEncoding.EncodeToString(caBytes),
-		Bootif:             bootif,
-		Console:            console,
-	})
-	if len(script) > bootScriptMaxBytes {
-		log.Info("boot GET: rendered cleaning script exceeds maximum allowed size; operator must shorten CA or URL fields",
-			"scriptBytes", len(script), "maxBytes", bootScriptMaxBytes)
-		return "", fmt.Errorf("rendered boot script (%d bytes) exceeds bootScriptMaxBytes (%d)", len(script), bootScriptMaxBytes)
-	}
-	return script, nil
-}
-
-// bootModeClean is the beskar7.mode value of a cleaning boot.
-const bootModeClean = "clean"
-
-// cleaningScriptParams are the inputs of buildCleaningIPXEScript.
-type cleaningScriptParams struct {
-	InspectionImageURL string
-	APIBase            string
-	Namespace          string
-	HostName           string
-	Token              string
-	CABase64           string
-	Bootif             string
-	Console            []string
-}
-
-// buildCleaningIPXEScript renders api, namespace, host, token, mode, ca, the optional BOOTIF, loglevel=5 and the console= params, in that order.
-func buildCleaningIPXEScript(p cleaningScriptParams) string {
-	bootifParam := ""
-	if p.Bootif != "" {
-		bootifParam = " BOOTIF=" + p.Bootif
-	}
-	return fmt.Sprintf(
-		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.mode=%s beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
-		p.InspectionImageURL,
-		p.APIBase,
-		p.Namespace,
-		p.HostName,
-		p.Token,
-		bootModeClean,
-		p.CABase64,
-		bootifParam,
-		kernelConsoleParams(p.Console),
-		p.InspectionImageURL,
-	)
 }

@@ -122,6 +122,7 @@ func main() {
 		connectTimeout     time.Duration
 		expectNetworkData  bool
 		mode               string
+		apiBase            string
 	)
 
 	flag.StringVar(&namespace, "namespace", "", "Namespace containing the PhysicalHost (required).")
@@ -144,7 +145,10 @@ func main() {
 		"Fail unless the host serves network data (contract v4.3). Without it, a 404 is fine.")
 	flag.StringVar(&mode, "mode", modeProvision,
 		"What the simulated inspector boots for: \"provision\" (inspect, then report provisioned) "+
-			"or \"clean\" (contract v4.4: report the disks of a Cleaning host wiped).")
+			"\"clean\" (contract v4.4: report the disks of a Cleaning host wiped) "+
+			"or \"inspect\" (contract v4.5: report the hardware of an Onboarding host).")
+	flag.StringVar(&apiBase, "api-base", "",
+		"Callback server base URL (the manager's --bootstrap-url-base). Required with --mode=inspect.")
 	flag.Parse()
 
 	if namespace == "" {
@@ -156,8 +160,8 @@ func main() {
 	if caBundleFile != "" && insecureSkipVerify {
 		log.Fatal("--ca-bundle-file and --insecure-skip-verify=true are mutually exclusive")
 	}
-	if mode != modeProvision && mode != modeClean {
-		log.Fatalf("--mode must be %q or %q", modeProvision, modeClean)
+	if mode != modeProvision && mode != modeClean && mode != modeInspect {
+		log.Fatalf("--mode must be %q, %q or %q", modeProvision, modeClean, modeInspect)
 	}
 
 	// Build the Kubernetes REST config.
@@ -176,6 +180,26 @@ func main() {
 	}
 
 	ctx := context.Background()
+
+	if mode == modeInspect {
+		httpClient, err := buildHTTPClient(insecureSkipVerify, caBundleFile, connectTimeout)
+		if err != nil {
+			log.Fatalf("build HTTP client: %v", err)
+		}
+		if err := runInspect(ctx, inspectRun{
+			Dyn:       dynClient,
+			Typed:     typedClient,
+			HTTP:      httpClient,
+			Namespace: namespace,
+			HostName:  hostName,
+			APIBase:   apiBase,
+			Timeout:   waitForBootstrap,
+		}); err != nil {
+			log.Fatalf("inspect-mode report failed: %v", err)
+		}
+		log.Printf("mock-inspector: onboarding report accepted for host %s/%s", namespace, hostName)
+		return
+	}
 
 	if mode == modeClean {
 		// Wait for Cleaning so the token read is the cleaning run's, not the claim's.

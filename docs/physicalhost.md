@@ -87,6 +87,9 @@ any claimed state → Available                  (Beskar7Machine deletion clears
 any claimed state → Cleaning                   (Beskar7Machine deletion clears consumerRef; cleaning.mode Metadata)
 Cleaning → Available                           (inspector POSTs /api/v1/cleaned; host powered off)
 Cleaning → Error                               (inspector POSTs /api/v1/clean-failed, or --cleaning-timeout; held until a new cleaning.request or cleaning.mode Disabled)
+Available → Onboarding                         (new spec.inspection.request on an unclaimed host)
+Onboarding → Available                         (report applied, --onboarding-timeout, BMC refused the boot, or spec.inspection removed; host forced off)
+Onboarding → InUse                             (claimed during the run; the run ends with no power action)
 ```
 
 For the diagram and the full transition table, see [State Management](state-management.md).
@@ -114,6 +117,30 @@ An unclaimed host with `Metadata` and no state at all is wiped too. That covers 
 
 Without `--cleaning-image-url` (chart value `cleaning.imageURL`), hosts that opted in wait in `Cleaning` with `HostCleaned=False`, `CleaningNotConfigured`.
 
+## Onboarding
+
+Onboarding inspects an `Available`, unclaimed host through its BMC before any claim, so its report is on `status.inspectionReport` when a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` looks for a host, and asset tooling can read it from the `PhysicalHost`. Set `spec.inspection` and a new `request` to start one run:
+
+```yaml
+spec:
+  inspection:
+    imageURL: http://images.example.com/inspector   # the inspector to boot, contract v4.5 or later
+    request: "2026-12-11"                           # any new value starts one run
+```
+
+1. The controller reads the host from the API server, and only if it is still `Available` and unclaimed it writes `Onboarding` (phase `Pending`, a new `status.inspection.runID`). The write fails if a claim landed meanwhile, and the claim fails if this write landed first, so a host is never both. Claims take only `Available` hosts, so an `Onboarding` host is never claimed; `HostAvailable=False`, `OnboardingInProgress`.
+2. It mints credentials for the run into `<host>-bootstrap-token` (`purpose: inspect`, `run-id`, the image URL, no `consumer`) and sets phase `Booting`. Then it sets a one-time PXE boot and powers the host on, or restarts it if it is on (`status.inspection.startedAt`).
+3. `/boot` renders the inspector from the run's image URL with `beskar7.mode=inspect` and none of a claim's parameters. The inspector posts its report to `/inspection` with the run's token, the only route that token opens, and powers off (contract §9.4).
+4. The controller applies the report to `status.inspectionReport` (`HardwareInventoried=True`, `InventoryComplete`, phase `Complete`), clears the boot override, forces the host off (the inspector ignores ACPI), removes the run's token and nonce from the Secret and makes the host `Available`. A report is applied at most 2 minutes after the run's token expired, so nothing signed with it counts once the run is over. The claim's own `inspectionPhase` and `HostInspected` are left alone.
+
+A run that reports nothing within `--onboarding-timeout` (default `10m`, chart value `onboarding.timeout`) is ended the same way without a report: phase `Timeout`, `HardwareInventoried=False`, `OnboardingTimedOut`. An inspector older than contract `v4.5` never reports in inspect mode, so its run always ends here. If the BMC refuses the PXE boot or the power-on, the run ends at once with phase `Failed` and `OnboardingFailed`. A report already on the host stays in every case. Set a new `request` to try again; the controller never retries by itself.
+
+`request` acts only on an `Available`, unclaimed host. On a claimed host, a host that is `Cleaning` or held after a failed wipe, or during a run, a new value is recorded in `status.inspection.observedRequest`, `status.inspection.message` says why, and it never starts a run later. The controller reads `request` once the host's BMC answers.
+
+A run is held through a BMC outage: the host stays `Onboarding`, and a report that arrives meanwhile is applied, but the host goes back to `Available` only once the controller has forced it off. Removing `spec.inspection` during a run ends it the same way and removes `HardwareInventoried`. A host claimed during a run, which the write in step 1 rules out except by hand, gets no power action: the run ends `Failed` and the claim takes the host. A paused host (`cluster.x-k8s.io/paused`) starts no run, and a run in progress waits, its timeout checked once it is unpaused.
+
+A cleaning run drops the report it wipes the disks under, which sets `HardwareInventoried=False`, `ReportCleared`.
+
 ## Inspector console
 
 The inspector writes its progress to the kernel's consoles. Without a `console=` parameter the kernel uses its default, usually the VGA console only, so a serial-over-LAN session or a VM's serial log shows nothing after iPXE. Set `spec.inspector.console` to the consoles to write to:
@@ -124,7 +151,7 @@ spec:
     console: ["tty0", "ttyS0,115200n8"]
 ```
 
-`/boot` renders one `console=` per entry at the end of the inspector's kernel line, on a claim's boot, on a cleaning boot and on an onboarding run's inspect boot (contract §5; the inspect render lands with #289). The field is on the host because the serial port depends on the hardware: serial-over-LAN is on `ttyS0` or `ttyS1` depending on the vendor. The kernel writes its messages to every console listed, and beskar7-inspector v0.7.0 and later do the same with their own lines. The order decides which entry becomes `/dev/console`, the last one. Inspector v0.6.0 and older write only to their stdout, which is `/dev/console`, so with one of those put the console you watch last.
+`/boot` renders one `console=` per entry at the end of the inspector's kernel line, on a claim's boot, on a cleaning boot and on an onboarding run's inspect boot (contract §5). The field is on the host because the serial port depends on the hardware: serial-over-LAN is on `ttyS0` or `ttyS1` depending on the vendor. The kernel writes its messages to every console listed, and beskar7-inspector v0.7.0 and later do the same with their own lines. The order decides which entry becomes `/dev/console`, the last one. Inspector v0.6.0 and older write only to their stdout, which is `/dev/console`, so with one of those put the console you watch last.
 
 Every boot also gets `loglevel=5`, with or without `spec.inspector.console`, so the kernel's print of its command line, which carries the host's bootstrap token, stays off every console, including a BMC's recorded virtual KVM. The kernel prints a message only when its level is below `loglevel`, so that notice-level line is hidden while warnings, such as missing NIC firmware, still show.
 
@@ -170,14 +197,15 @@ The annotation carries a binding in `infrastructure.cluster.x-k8s.io/inspection-
 
 ## Conditions
 
-Native `metav1.Condition` (`status.conditions[]`) — no `severity` field, and a `True` condition carries a `reason` too. `PhysicalHost` is not a CAPI contract resource: it has no `Ready` summary condition (only these three) and no `Paused` condition — its pause check (`controllers/conditions.go:isPaused`) is the `cluster.x-k8s.io/paused` annotation on the host itself; a `PhysicalHost` has no owning `Cluster` to read `spec.paused` from. See [API Reference → Conditions and the CAPI mirror](api-reference.md#conditions-and-the-capi-mirror).
+Native `metav1.Condition` (`status.conditions[]`) — no `severity` field, and a `True` condition carries a `reason` too. `PhysicalHost` is not a CAPI contract resource: it has no `Ready` summary condition and no `Paused` condition — its pause check (`controllers/conditions.go:isPaused`) is the `cluster.x-k8s.io/paused` annotation on the host itself; a `PhysicalHost` has no owning `Cluster` to read `spec.paused` from. See [API Reference → Conditions and the CAPI mirror](api-reference.md#conditions-and-the-capi-mirror).
 
 | Type | Meaning | True reason | Other reasons |
 |---|---|---|---|
 | `RedfishConnectionReady` | BMC reachable and authenticating successfully. | `RedfishConnected` | `BMCUnreachable` (the BMC cannot be reached at the network level; retried every 15 s and clears by itself, so a `Beskar7Machine` holding the host waits for it), `CredentialsNotAuthorized` (the credentials Secret does not [authorise the address, or the CA Secret](#binding-the-credentials-to-their-bmc); no request is made, and a `Beskar7Machine` holding the host waits for the Secret to be annotated), `MissingCredentials` (the credentials Secret is missing, unreadable, or lacks `username`/`password`), `RedfishConnectionFailed`, `RedfishQueryFailed`, `InsecureCABundleConflict`, `CABundleFetchFailed`. |
-| `HostAvailable` | No consumer holds the host (`spec.consumerRef` is unset). Follows the claim only; BMC health is `RedfishConnectionReady`. | `HostAvailable` | `HostClaimed` (a consumer holds the host; back to `True` once the claim is released), `HostCleaning` (released and being wiped), `CleaningFailed` and `CleaningTimedOut` (held after a failed wipe). |
+| `HostAvailable` | No consumer holds the host (`spec.consumerRef` is unset). Follows the claim only; BMC health is `RedfishConnectionReady`. | `HostAvailable` | `HostClaimed` (a consumer holds the host; back to `True` once the claim is released), `HostCleaning` (released and being wiped), `CleaningFailed` and `CleaningTimedOut` (held after a failed wipe), `OnboardingInProgress` (in an onboarding run). |
 | `HostInspected` | An inspection report has been persisted. | `HostInspected` | `HostReleased` (host went back to `Available`; the prior run's inspection no longer describes it). |
 | `HostCleaned` | The disks of a released host with `cleaning.mode: Metadata` were wiped. Present from that host's release until its next claim, which removes it. | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed`, `CleaningTimedOut`, `CleaningNotConfigured`, `CleaningSkipped`. See [Disk cleaning on release](#disk-cleaning-on-release). |
+| `HardwareInventoried` | The host holds the report of an onboarding run. Present only with `spec.inspection` set. | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut`, `OnboardingFailed`, `ReportCleared`. See [Onboarding](#onboarding). |
 
 ## Deletion
 

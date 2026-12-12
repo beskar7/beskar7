@@ -68,6 +68,9 @@ spec:
         {{- with (.Values.cleaning | default dict).timeout }}
         - {{ printf "--cleaning-timeout=%s" . | quote }}
         {{- end }}
+        {{- with (.Values.onboarding | default dict).timeout }}
+        - {{ printf "--onboarding-timeout=%s" . | quote }}
+        {{- end }}
         ports:
         - containerPort: 8443
           name: metrics

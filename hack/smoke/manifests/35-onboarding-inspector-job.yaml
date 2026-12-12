@@ -1,0 +1,111 @@
+# Job that runs cmd/mock-inspector in inspect mode (contract v4.5) against an
+# Onboarding PhysicalHost: it waits for the run to boot and POSTs the report
+# with the run's token. layer_3b_onboarding replaces __API_BASE__ with the
+# manager's --bootstrap-url-base before applying it.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: onboarding-inspector
+  namespace: beskar7-smoke
+  labels:
+    app.kubernetes.io/name: onboarding-inspector
+    app.kubernetes.io/part-of: beskar7
+    app.kubernetes.io/component: smoke-test
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: onboarding-inspector
+        app.kubernetes.io/part-of: beskar7
+        app.kubernetes.io/component: smoke-test
+    spec:
+      restartPolicy: Never
+      serviceAccountName: onboarding-inspector
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: mock-inspector
+        image: ghcr.io/beskar7/mock-inspector:v0.4.0-alpha.3
+        imagePullPolicy: IfNotPresent
+        args:
+        - --namespace=beskar7-smoke
+        - --host-name=smoke-host-01
+        - --mode=inspect
+        - --api-base=__API_BASE__
+        - --wait-for-bootstrap=3m
+        - --insecure-skip-verify=true
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            cpu: 200m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: onboarding-inspector
+  namespace: beskar7-smoke
+  labels:
+    app.kubernetes.io/name: onboarding-inspector
+    app.kubernetes.io/part-of: beskar7
+    app.kubernetes.io/component: smoke-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: onboarding-inspector
+  namespace: beskar7-smoke
+  labels:
+    app.kubernetes.io/name: onboarding-inspector
+    app.kubernetes.io/part-of: beskar7
+    app.kubernetes.io/component: smoke-test
+rules:
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - physicalhosts
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: onboarding-inspector
+  namespace: beskar7-smoke
+  labels:
+    app.kubernetes.io/name: onboarding-inspector
+    app.kubernetes.io/part-of: beskar7
+    app.kubernetes.io/component: smoke-test
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: onboarding-inspector
+subjects:
+- kind: ServiceAccount
+  name: onboarding-inspector
+  namespace: beskar7-smoke

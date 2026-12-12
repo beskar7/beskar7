@@ -19,6 +19,7 @@ The state constants are defined in `api/v1beta2/physicalhost_types.go`. The tran
 | `StateDeploying` | `"Deploying"` | Hardware inspection passed and the inspector is writing the OS image to disk. Entered when the inspection report is accepted; left through the inspector's provisioned or provision-failed callback. The deployment timeout fails only the Beskar7Machine and does not signal the host. |
 | `StateReady` | `"Ready"` | OS deployment complete (the inspector's provisioned callback was received). `Beskar7Machine.Spec.ProviderID`, `Status.Ready`, and `Status.Initialization.Provisioned` are set at this point. |
 | `StateCleaning` | `"Cleaning"` | A host released with `spec.cleaning.mode: Metadata` is booting the inspector in clean mode to wipe its disks. Left for `Available` on the inspector's `/cleaned` report, or for a held `Error` on `/clean-failed` or the cleaning timeout. Never claimable. See [PhysicalHost → Disk cleaning on release](physicalhost.md#disk-cleaning-on-release). |
+| `StateOnboarding` | `"Onboarding"` | An unclaimed host in an onboarding run (`spec.inspection.request`): booting the inspector in inspect mode to report its hardware before any claim. Left for `Available` once the report is applied and the host forced off, on `--onboarding-timeout`, when the BMC refuses the boot or when `spec.inspection` is removed. Never claimable. See [PhysicalHost → Onboarding](physicalhost.md#onboarding). |
 | `StateError` | `"Error"` | A terminal-or-recoverable error condition. See `Status.ErrorMessage`. An unreachable BMC (`RedfishConnectionReady` reason `BMCUnreachable`) is the kind that clears by itself. A failed provisioning run — the inspector's `/provision-failed` report or an inspection timeout — is the kind that does not: a claimed host keeps that `Error` until it is released. |
 
 The legacy `Claimed`, `Provisioning`, `Provisioned`, `Deprovisioning` strings from v0.3 are gone. The Go code previously kept deprecated alias constants (`StateClaimed = "InUse"`, etc.); those aliases have been removed. Code that imported them must switch to the canonical state constants above.
@@ -90,6 +91,10 @@ The legacy `Claimed`, `Provisioning`, `Provisioned`, `Deprovisioning` strings fr
 | `Cleaning` | `Error` (held) | The inspector's `/clean-failed` report, or no report within `--cleaning-timeout`. The host stays in `Error` and is never made `Available` by itself. | `physicalhost_cleaning.go:failCleaning` |
 | `Error` held after a failed cleaning run | `Cleaning` | A new non-empty `spec.cleaning.request`. A change in any other state is only recorded in `status.cleaning.observedRequest`. | `physicalhost_callbacks.go:applyCleaningRequest` |
 | `Cleaning` / `Error` held after a failed cleaning run | `Available` | `spec.cleaning.mode: Disabled` (`HostCleaned=False`, `CleaningSkipped`). | `physicalhost_cleaning.go:skipCleaning` |
+| `Available` | `Onboarding` | A new non-empty `spec.inspection.request` on an unclaimed host whose BMC answered. Written with an optimistic lock after a read from the API server confirms the host is still `Available` and unclaimed; the claim patch takes the same lock, so only one of the two lands. A request on a host in any other state is only recorded in `status.inspection.observedRequest`. | `physicalhost_onboarding.go:enterOnboarding`, `physicalhost_onboarding.go:ignoreInspectionRequest` |
+| `Onboarding` | `Available` | The run's report applied (`HardwareInventoried=True`), then the boot override cleared and the host forced off. Also, without a report: `--onboarding-timeout` (`OnboardingTimedOut`), a BMC that refuses the PXE boot or the power-on (`OnboardingFailed`), or `spec.inspection` removed. The run's token and nonce are removed from its Secret in every case, and a report signed with them is no longer applied. | `physicalhost_onboarding.go:finishOnboarding`, `timeoutOnboarding`, `failOnboarding`, `cancelOnboarding` |
+| `Onboarding` | `InUse` | A claim landed during the run (only by hand, given the lock above). The run ends `Failed` with no power action, and the claim takes the host. | `physicalhost_onboarding.go:abandonOnboardingOnClaim` |
+| `Onboarding` | unchanged | BMC unreachable, or another BMC fault. The run keeps its phase, and a report that arrives meanwhile is applied; the host goes back to `Available` only once the BMC has forced it off. | `physicalhost_cleaning.go:hostStateHeld` |
 | `Cleaning` / `Error` held after a failed cleaning run | unchanged | BMC unreachable, or another BMC fault. A booted run keeps `status.cleaning.startedAt`, and a held host keeps the failure in `Status.ErrorMessage` and `HostCleaned`, also after the BMC recovers. `RedfishConnectionReady` reports the BMC. | `physicalhost_cleaning.go:hostStateHeld` |
 
 ## Atomic claim
@@ -167,6 +172,10 @@ If the timestamp is older than the `--deployment-timeout` (default 20 min), the 
 - The inspector aborted after the disk write (e.g. digest mismatch, `COS_OEM` mount failure) — check the host's serial console or BMC event log.
 
 To recover, delete and recreate the `Beskar7Machine`. This clears `ConsumerRef`, releases the host to `Available`, and starts a fresh provision cycle with new nonce and token.
+
+### Stuck in `Onboarding`
+
+A run ends by itself within `--onboarding-timeout` of `status.inspection.startedAt`, but only once the BMC answers, since the host is forced off before it is `Available`. Check `RedfishConnectionReady` and `status.inspection.message`. A paused host waits until it is unpaused. Removing `spec.inspection` ends the run in the next pass where the BMC answers.
 
 ### Stuck in `Error`
 

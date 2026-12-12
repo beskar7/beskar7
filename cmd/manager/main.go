@@ -95,6 +95,7 @@ func main() {
 	var enableHostPools bool
 	var cleaningImageURL string
 	var cleaningTimeout time.Duration
+	var onboardingTimeout time.Duration
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8443", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -153,6 +154,10 @@ func main() {
 		"How long a cleaning run may take from its boot to the inspector's report before "+
 			"the host is held in Error (CleaningTimedOut). Must be above zero and below 30m, "+
 			"the cleaning token lifetime.")
+	flag.DurationVar(&onboardingTimeout, "onboarding-timeout", controllers.DefaultOnboardingTimeout,
+		"How long an onboarding run (PhysicalHost spec.inspection.request) may take from its boot "+
+			"to the inspector's report before the host is forced off and made Available again "+
+			"(HardwareInventoried=False, OnboardingTimedOut). Zero or less uses the default.")
 	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", controllers.DefaultMaxConcurrentReconciles,
 		"Number of concurrent reconcile workers per controller. The default (1) matches "+
 			"controller-runtime and preserves historical behaviour. Raise it when a fleet is "+
@@ -272,6 +277,7 @@ func main() {
 		maxConcurrentReconciles: maxConcurrentReconciles,
 		cleaningImageURL:        cleaningImageURL,
 		cleaningTimeout:         cleaningTimeout,
+		onboardingTimeout:       onboardingTimeout,
 	}
 	// flag.Visit only sees flags that were actually given, which is how
 	// validate tells the --leader-elect default apart from an explicit request.
@@ -503,6 +509,7 @@ func setupControllers(mgr ctrl.Manager, cfg managerConfig) error {
 		BootstrapURLBase:        cfg.bootstrapURLBase,
 		CleaningImageURL:        cfg.cleaningImageURL,
 		CleaningTimeout:         cfg.cleaningTimeout,
+		OnboardingTimeout:       cfg.onboardingTimeout,
 		Recorder:                mgr.GetEventRecorder("beskar7-physicalhost-controller"),
 		MaxConcurrentReconciles: cfg.maxConcurrentReconciles,
 		HostPools:               cfg.hostPools(),
