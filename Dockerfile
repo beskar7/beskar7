@@ -3,8 +3,8 @@
 # supply-chain provenance explicit. To bump: pull the new tag and run
 #   docker inspect <tag> --format '{{index .RepoDigests 0}}'
 # then update both the digest and the human-readable tag comment below.
-# golang:1.27.4 (refreshed 2026-11-14) — go1.27.4
-FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 as builder
+# golang:1.27.5 (refreshed 2026-12-12) — go1.27.5
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb as builder
 WORKDIR /workspace
 # Copy the Go Modules manifests
 COPY go.mod go.mod
