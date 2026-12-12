@@ -1,0 +1,7 @@
+# Advisories OSV-Scanner accepts on purpose. The image scans in ci.yml and
+# release.yml fail on any other finding, so keep every entry short-lived:
+#
+# [[IgnoredVulns]]
+# id = "GO-2026-0000"
+# effectiveUntil = 2027-01-31
+# reason = "Why it can't be fixed yet, and why it's safe until then."
