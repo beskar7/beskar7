@@ -9,7 +9,7 @@
 **alpha series before `v0.4.0` contains breaking changes**. Read the section
 for your starting version before upgrading.
 
-**Target `v0.15.0`, not `v0.6.0`.** `v0.6.0` cannot patch objects written by
+**Target `v0.15.1`, not `v0.6.0`.** `v0.6.0` cannot patch objects written by
 `v0.5.0` and freezes their status; `v0.6.1` fixed that, and every release since
 carries the fix.
 
@@ -62,6 +62,7 @@ from the release you deployed:
 
 | beskar7 release | contract |
 |---|---|
+| `v0.15.1` | `v4.6` **frozen** |
 | `v0.15.0` | `v4.6` **frozen** |
 | `v0.14.0` | `v4.5` **frozen** |
 | `v0.13.0` | `v4.4` **frozen** |
@@ -95,6 +96,7 @@ git show v0.12.0:test/contract/VERSION     # -> v4.4
 git show v0.13.0:test/contract/VERSION     # -> v4.4
 git show v0.14.0:test/contract/VERSION     # -> v4.5
 git show v0.15.0:test/contract/VERSION     # -> v4.6
+git show v0.15.1:test/contract/VERSION     # -> v4.6
 
 # earlier tags predate that file — read the contract doc header instead:
 git show v0.4.0-alpha.8:docs/inspector-contract.md | head -5
@@ -113,6 +115,16 @@ docker pull ghcr.io/beskar7/beskar7-inspector:contract-v4.5   # inspector v0.6.0
 Within a frozen `v4.x` line the changes are additive, so a controller tolerates an
 inspector one minor version behind — it simply does not get the newer capability
 (see `docs/inspector-contract.md` §14). Do not rely on that across a major bump.
+
+## `v0.15.0` → `v0.15.1`: Go and x/net security fixes
+
+An in-place controller upgrade with nothing to apply first: no CRD, API, RBAC, chart template or contract change
+(still `v4.6`), so keep your inspector. The images are built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix
+six advisories that every earlier release carries, see the [CHANGELOG](../CHANGELOG.md). Upgrade a callback-only
+instance (`--controllers=none`) too: it runs the same image.
+
+Coming from `v0.14.0` or earlier, go straight to `v0.15.1` and follow the sections below, including the CRDs of
+`v0.15.0`, which go before the controller.
 
 ## `v0.14.0` → `v0.15.0`: onboarding API, NetworkPolicy opt-in
 
@@ -1304,14 +1316,14 @@ shape and the `b7://<namespace>/<name>` format are unchanged — this only matte
 ### Procedure
 
 ```bash
-# 0. These commands install the current release, v0.15.0. From v0.8.x or earlier, stop on v0.9.x first:
+# 0. These commands install the current release, v0.15.1. From v0.8.x or earlier, stop on v0.9.x first:
 #    do the v0.8.0 → v0.9.0 steps (annotate BMC credentials Secrets, set the control-plane endpoint),
 #    run step 1 with v0.9.0 (the v0.9.0 manifest, --version 0.9.0), then follow the
-#    v0.9.x → v0.10.0 section above, installing v0.15.0 where it names v0.10.0, and then the sections after it.
+#    v0.9.x → v0.10.0 section above, installing v0.15.1 where it names v0.10.0, and then the sections after it.
 # 1. CRDs (status schema changed; Helm never touches CRDs on upgrade).
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.15.0/beskar7-manifests-v0.15.0.yaml
+kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.15.1/beskar7-manifests-v0.15.1.yaml
 # or, for a chart install: apply charts/beskar7/crds/*.yaml, then
-helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.15.0 --reset-then-reuse-values
+helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.15.1 --reset-then-reuse-values
 
 # 2. Convert any MachineHealthCheck you maintain by hand to the v1beta2 schema and
 #    raise its timeouts (see examples/machinehealthcheck.yaml).

@@ -6,6 +6,42 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [v0.15.1] - 2026-12-12
+
+Security release. The images are built with Go 1.27.5 and `golang.org/x/net` v0.64.0, which fix six advisories
+published on 2026-12-08, before `v0.15.0` shipped. No other change: no CRD, API, RBAC, chart template, manager flag
+or contract change (still `v4.6`).
+
+> **Every release before `v0.15.1` is affected.** From `v0.15.0` this is an in-place controller upgrade with nothing
+> to apply first. **Upgrade a callback-only instance (`--controllers=none`) too**: it is the same image. Coming from
+> `v0.14.0` or earlier, go straight to `v0.15.1`; the steps of the releases in between still apply, including the
+> CRDs of `v0.15.0`, which go before the controller. Details are in
+> [`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.15.1/docs/upgrading.md#v0150--v0151-go-and-xnet-security-fixes),
+> section `v0.15.0` → `v0.15.1`.
+
+### Security
+
+- **The Go 1.27.4 standard library and `golang.org/x/net` 0.63.0 carry six advisories; the images are now built with
+  Go 1.27.5 and `golang.org/x/net` 0.64.0 (#409).** An OSV scan of the published `v0.15.0`, `v0.14.0` and `v0.13.0`
+  manager images lists all six. The titles are OSV's own:
+  - [GO-2026-7037](https://osv.dev/GO-2026-7037) "Excessive allocations in media type parsing in net/http,
+    net/http/httputil, and mime/multipart";
+  - [GO-2026-7038](https://osv.dev/GO-2026-7038) "Excessive memory consumption from unused JSON errors in decoding in
+    encoding/json";
+  - [GO-2026-7039](https://osv.dev/GO-2026-7039) "Small field names can pin large Content-Disposition headers in
+    memory in mime/multipart";
+  - [GO-2026-7049](https://osv.dev/GO-2026-7049) "HTTPS proxy HTTP/2 connection pooled under target authority in
+    net/http";
+  - [GO-2026-7051](https://osv.dev/GO-2026-7051) "Excessive CPU consumption in IDNA processing in net/http", also in
+    `golang.org/x/net`;
+  - [GO-2026-7052](https://osv.dev/GO-2026-7052) "Excessive CPU usage in ReverseProxy when forwarding many trailers in
+    net/http/httputil", also in `golang.org/x/net`.
+
+  `govulncheck` finds a call path from the manager to each of them. Its paths are static, and most don't match how the
+  manager uses the code: no handler parses a form, and the callback endpoint (`:8082`) serves HTTP/1.1 only. The path a
+  host on the provisioning network does exercise is GO-2026-7038, when the callback endpoint decodes an inspection
+  report, after it has checked the host's bearer token and with the body size capped.
+
 ## [v0.15.0] - 2026-12-11
 
 Adds the `PhysicalHost` onboarding API (the controller does not start onboarding runs yet), stores the contract
