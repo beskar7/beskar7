@@ -1,9 +1,8 @@
 name: Publish Helm Chart
 
 on:
-  push:
-    tags:
-      - 'v*'
+  # Called by release.yml once the images are published, so a chart never points at a missing image.
+  workflow_call:
   workflow_dispatch:
     inputs:
       version:
@@ -44,7 +43,7 @@ jobs:
     - name: Resolve version
       id: ver
       run: |
-        # On tag push: github.ref_name is the tag (e.g. v0.4.0-alpha).
+        # Called from release.yml on a tag push: github.ref_name is the tag (e.g. v0.4.0-alpha).
         # On workflow_dispatch: github.ref_name is the branch; require the
         # `version` input instead.
         if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
