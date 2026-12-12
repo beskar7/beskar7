@@ -132,6 +132,20 @@ const (
 	// BootstrapDataUnavailableReason (Severity=Error, terminal) indicates that the named
 	// bootstrap data Secret was not found in the Beskar7Machine's namespace.
 	BootstrapDataUnavailableReason string = "BootstrapDataUnavailable"
+	// BootstrapFormatUnsupportedReason (terminal) indicates that the bootstrap data
+	// Secret's format key names something other than cloud-config, which neither
+	// image layout can place. The bootstrap config has to change.
+	BootstrapFormatUnsupportedReason string = "BootstrapFormatUnsupported"
+	// InspectorContractUnsupportedReason (terminal) indicates that a Generic
+	// machine's inspection report declared no contractVersion, or one below v5:
+	// that inspector cannot write the config drive, so the host is not deployed
+	// and /bootstrap is never served for the run. Upgrade the inspector image.
+	InspectorContractUnsupportedReason string = "InspectorContractUnsupported"
+	// NodeProviderIDRequiredReason (not terminal) indicates that a Generic machine
+	// waits for the controller to be allowed to set its Node's providerID:
+	// spec.setNodeProviderID on the Beskar7Cluster and --enable-node-provider-id
+	// on the manager. No PhysicalHost is claimed while it lasts.
+	NodeProviderIDRequiredReason string = "NodeProviderIDRequired"
 	// HardwareRequirementsNotMetReason (Severity=Error, terminal) indicates that the
 	// inspection report shows the host does not meet the Beskar7Machine's
 	// HardwareRequirements (CPU/memory/disk). The BMC's hardware cannot change at
@@ -217,8 +231,9 @@ type Beskar7MachineSpec struct {
 	// +kubebuilder:validation:Pattern="^https?://[^\\s]+$"
 	InspectionImageURL string `json:"inspectionImageURL"`
 
-	// TargetImageURL is the URL of the Kairos whole-disk raw image the inspector
-	// writes to the target disk during provisioning. The image is served over
+	// TargetImageURL is the URL of the whole-disk raw image the inspector
+	// writes to the target disk during provisioning: a Kairos image, or a cloud
+	// image when TargetImageLayout is Generic. The image is served over
 	// http(s); integrity is verified by the inspector against TargetImageDigest
 	// (digest pinning, not TLS — see contract §8.1). Plain HTTP is permitted
 	// because the digest is the sole integrity and authenticity anchor for the
@@ -266,6 +281,18 @@ type Beskar7MachineSpec struct {
 	// +kubebuilder:validation:MaxLength=2048
 	// +kubebuilder:validation:Pattern="^https://[^\\s]+$"
 	TargetImageDigestURL string `json:"targetImageDigestURL,omitempty"`
+
+	// TargetImageLayout says how the inspector places the per-host data (the
+	// bootstrap user-data, the provider ID and the network data) on the disk
+	// after writing the image (contract v5 §9.5). Kairos, the default when
+	// unset, writes it to the image's COS_OEM partition. Generic adds a small
+	// cloud-init NoCloud config drive (CIDATA) at the end of the disk, for cloud
+	// images such as Ubuntu, Debian or RHEL-like ones. Generic needs an
+	// inspector at contract v5 or later, a bootstrap Secret in cloud-config
+	// format, and the Node providerID opt-ins (spec.setNodeProviderID on the
+	// Beskar7Cluster and --enable-node-provider-id on the manager).
+	// +optional
+	TargetImageLayout TargetImageLayout `json:"targetImageLayout,omitempty"`
 
 	// TargetDisk optionally pins the disk the inspector writes the OS image to,
 	// by kernel name (/dev/nvme0n1, sda). A /dev/disk/by-id or /dev/disk/by-path
@@ -339,6 +366,25 @@ type Beskar7MachineSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	PoolRef string `json:"poolRef,omitempty"`
+}
+
+// TargetImageLayout says how the per-host data lands on the target disk.
+// +kubebuilder:validation:Enum=Kairos;Generic
+type TargetImageLayout string
+
+const (
+	// TargetImageLayoutKairos writes the per-host data to the image's COS_OEM partition. The default.
+	TargetImageLayoutKairos TargetImageLayout = "Kairos"
+	// TargetImageLayoutGeneric writes it to a cloud-init NoCloud config drive at the end of the disk.
+	TargetImageLayoutGeneric TargetImageLayout = "Generic"
+)
+
+// EffectiveTargetImageLayout is TargetImageLayout, with unset meaning Kairos.
+func (s *Beskar7MachineSpec) EffectiveTargetImageLayout() TargetImageLayout {
+	if s.TargetImageLayout == "" {
+		return TargetImageLayoutKairos
+	}
+	return s.TargetImageLayout
 }
 
 // HardwareMatchPoint says when a machine's HardwareRequirements are checked.

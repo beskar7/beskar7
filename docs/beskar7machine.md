@@ -19,8 +19,9 @@ For the full field reference, see [API Reference: Beskar7Machine](api-reference.
 ```yaml
 spec:
   inspectionImageURL: "https://boot-server.local/inspector"              # base URL serving vmlinuz + initrd.img
-  targetImageURL:     "http://boot-server.local/images/kairos-alpine-v2.8.1.raw"  # Kairos whole-disk raw image
+  targetImageURL:     "http://boot-server.local/images/kairos-alpine-v2.8.1.raw"  # whole-disk raw image
   targetImageDigest:  "sha256:<64-hex-digest-of-the-bytes-at-targetImageURL>"   # or targetImageDigestURL, see below
+  targetImageLayout:  Kairos                                            # default; Generic for cloud images, see below
   hardwareRequirements:                                                 # optional
     minCPUCores: 4
     minMemoryGB: 8
@@ -33,6 +34,39 @@ spec:
 ```
 
 `inspectionImageURL` and `targetImageURL` must match `^https?://[^\s]+$`. **Exactly one** of `targetImageDigest` and `targetImageDigestURL` must be set (a CRD rule, so it holds in a `Beskar7MachineTemplate` too): `targetImageDigest` must match `^sha256:[a-f0-9]{64}$`, and `targetImageDigestURL` must match `^https://[^\s]+$` and is at most 2048 characters, see [below](#naming-the-digest-by-url-targetimagedigesturl). The inspector refuses to mount, inject user-data, or reboot on a digest mismatch (`docs/inspector-contract.md` §8.1). There is no `osFamily`, `imageURL`, `bootMode`, `provisioningMode`, `configURL` (removed v0.3 fields), or `configurationURL` (a dead, never-wired v0.4 field removed before GA).
+
+## Cloud images: `targetImageLayout: Generic`
+
+`targetImageLayout` says where the inspector puts the per-host data (the bootstrap user-data, the provider ID and the network data) after it writes the image:
+
+- **`Kairos`** (the default, also when unset): into the image's `COS_OEM` partition, as `99_beskar7.yaml` and `/oem/beskar7/*`. Only a Kairos image has that partition.
+- **`Generic`**: onto a cloud-init NoCloud config drive the inspector adds at the end of the disk, an 8 MiB vfat partition labelled `CIDATA` with `user-data`, `meta-data` and `network-config`. Use it for Ubuntu, Debian or RHEL-like cloud images, as raw whole-disk images.
+
+```yaml
+spec:
+  targetImageURL:    "http://boot-server.local/images/ubuntu-24.04-server-cloudimg-amd64.raw"
+  targetImageDigest: "sha256:<64-hex-digest-of-the-bytes-at-targetImageURL>"
+  targetImageLayout: Generic
+```
+
+A `Generic` machine needs three things the `Kairos` flow does not:
+
+1. **An inspector at contract `v5` or later.** An older one ignores the layout, and would write the disk and then fail on the missing `COS_OEM`. The controller doesn't let it get that far: it serves `/bootstrap` for a `Generic` machine only after a report that declared `contractVersion` `v5` or later, and fails the machine with `InspectorContractUnsupported` when the report declares less, before anything is written.
+2. **The controller setting the Node's providerID** ([below](#the-controller-sets-it-opt-in)): `--enable-node-provider-id` on the manager and `spec.setNodeProviderID: true` on the `Beskar7Cluster`. Until both are on, the machine claims no host and shows `InfrastructureReady=False`, reason `NodeProviderIDRequired`, with the one that is missing; it checks again every minute. A machine that already holds a host carries on if an opt-in is turned off later.
+3. **A bootstrap Secret in `cloud-config` format** (the `format` key set to `cloud-config`, or not set). This holds for `Kairos` too: a Secret with any other `format`, `ignition` for example, fails the machine with `BootstrapFormatUnsupported` once a host is claimed.
+
+`meta-data` carries `instance-id` and `provider-id` (both `b7://<namespace>/<host>`) and `local-hostname`, which is the name of the owner `Machine`. The controller looks the Node up by that name, so the bootstrap config should name the Node from it. Cluster API's kubeadm bootstrap provider renders its user-data as a cloud-init jinja template, so a `KubeadmConfigTemplate` can read both values per host:
+
+```yaml
+joinConfiguration:
+  nodeRegistration:
+    name: "{{ ds.meta_data.local_hostname }}"
+    kubeletExtraArgs:
+      - name: provider-id                       # optional: the controller sets it either way
+        value: "{{ ds.meta_data.provider_id }}"
+```
+
+See [`examples/generic-cloud-image.yaml`](../examples/generic-cloud-image.yaml) for a full template. The drive is vfat, which has no file modes, so the join secret in `user-data` is readable by anyone who can mount the partition; on the installed OS that is root ([Security](../SECURITY.md)). cloud-init's `growpart` is expected to grow the root partition into the free space before the drive. The wire details are in the [inspector contract §9.5](inspector-contract.md#95-generic-layout-v5).
 
 ## Naming the digest by URL: `targetImageDigestURL`
 
@@ -126,6 +160,7 @@ The reconciler runs through these phases. Each phase corresponds to a state of t
 
 1. **Wait for owner Machine.** If the owning CAPI `Machine` does not have an `OwnerReference` to this Beskar7Machine yet, requeue.
 2. **Resolve the image digest** (only when the spec has `targetImageDigestURL`). `ensureTargetImageDigest` runs before any host is looked up or claimed. It fetches the checksum file, selects the entry for `targetImageURL`'s file name, writes `sha256:<hex>` to `status.targetImageDigest` and ends the pass, so the pin is persisted before the next pass claims a host. Nothing is fetched when `spec.targetImageDigest` is set, when `spec.providerID` is set (the host has been `Ready`), or when status already holds a pin made from the same URL. A URL that does not resolve sets `InfrastructureReady=False (WaitingForTargetImageDigest)` and requeues with a backoff of 30 seconds to 5 minutes, without claiming anything. See [Naming the digest by URL](#naming-the-digest-by-url-targetimagedigesturl).
+    **Check the `Generic` prerequisites** (only for `targetImageLayout: Generic`). `ensureGenericLayoutPrerequisites` runs next, also before any claim: with `--enable-node-provider-id` off, or without `spec.setNodeProviderID` on the cluster's `Beskar7Cluster`, the machine sets `InfrastructureReady=False (NodeProviderIDRequired)` and requeues after a minute without claiming. A machine with `spec.providerID`, or one that already holds a host, skips the check. See [Cloud images](#cloud-images-targetimagelayout-generic).
 3. **Find or claim a host.** `findAndClaimOrGetAssociatedHost` runs three lookups in order:
     1. If `Spec.ProviderID` is set (only once the host has reached `Ready`), `Get` the host directly by the encoded `<ns>/<name>` and return it.
     2. List PhysicalHosts in the namespace and return the one whose `Spec.ConsumerRef.Name` matches this Beskar7Machine — covers the window between claim and `ProviderID` assignment. Without this branch the controller would forget its own claim after the first reconcile (the host has transitioned to `InUse` so the next branch's `Available` filter skips it). The match also requires `ConsumerRef.Namespace` to be empty or equal to the host's own namespace (`resolveConsumerBeskar7Machine`), so a host claimed "by" a same-named machine in a different namespace is never mistaken for this machine's host (SEC-12).
@@ -133,7 +168,7 @@ The reconciler runs through these phases. Each phase corresponds to a state of t
 
     See `controllers/beskar7machine_host.go:findAndClaimOrGetAssociatedHost`.
 4. **Bootstrap data check.** `ensureBootstrapDataReady` runs only *after* a host is claimed. A host is taken from the pool regardless of whether the bootstrap Secret is ready yet.
-    - Read `Machine.Spec.Bootstrap.DataSecretName`. If unset, mark `BootstrapDataReady=False (WaitingForBootstrapData)` and requeue. If set but the Secret is not found, mark `BootstrapDataReady=False (BootstrapDataUnavailable)` and mark the machine terminally failed (terminal).
+    - Read `Machine.Spec.Bootstrap.DataSecretName`. If unset, mark `BootstrapDataReady=False (WaitingForBootstrapData)` and requeue. If set but the Secret is not found, mark `BootstrapDataReady=False (BootstrapDataUnavailable)` and mark the machine terminally failed (terminal). If the Secret's `format` key is set to anything but `cloud-config`, mark `BootstrapDataReady=False (BootstrapFormatUnsupported)` and fail the machine the same way.
     - Nothing is written to the host here. The bootstrap URL, `<--bootstrap-url-base>/api/v1/bootstrap/<ns>/<host>`, is computed by the host reconciler and published to `Status.Bootstrap.URL` with the credentials' hashes.
 5. **Trigger inspection.** When the host transitions to `InUse`:
     - Open a Redfish client with the host's credentials.
@@ -159,9 +194,9 @@ Every condition is a native `metav1.Condition` (`status.conditions[]`: `type`, `
 | Type | Meaning | True reason | Other reasons |
 |---|---|---|---|
 | `Ready` | Summary of the three rows below. | Derived from the summarized conditions. | Same, `False`/`Unknown`. |
-| `InfrastructureReady` | True once the host reaches `Ready` (the inspector's provisioned callback was received) and `ProviderID` is set. | `Provisioned` | `PhysicalHostNotReady` (a host is claimed and not provisioned yet: set from the claim on, through inspection and deployment, so `Ready` never reads `True` early); `WaitingForBMC` (the host cannot reach its BMC, or its credentials Secret does not authorise the BMC's address (`CredentialsNotAuthorized`), not terminal, see [below](#a-bmc-outage-is-not-a-terminal-failure)); `WaitingForTargetImageDigest` (the machine names its digest by `targetImageDigestURL` and the file does not resolve yet: no host is claimed, the controller retries every 30 seconds to 5 minutes, not terminal, see [Naming the digest by URL](#naming-the-digest-by-url-targetimagedigesturl)); `WaitingForNetworkData` (the claimed host names a network data Secret that cannot be served yet: the host is not booted, not terminal, see [API Reference → PhysicalHost spec](api-reference.md#specnetworkdatasecretref)); terminal, see [Terminal failures](#terminal-failures). |
+| `InfrastructureReady` | True once the host reaches `Ready` (the inspector's provisioned callback was received) and `ProviderID` is set. | `Provisioned` | `PhysicalHostNotReady` (a host is claimed and not provisioned yet: set from the claim on, through inspection and deployment, so `Ready` never reads `True` early); `WaitingForBMC` (the host cannot reach its BMC, or its credentials Secret does not authorise the BMC's address (`CredentialsNotAuthorized`), not terminal, see [below](#a-bmc-outage-is-not-a-terminal-failure)); `WaitingForTargetImageDigest` (the machine names its digest by `targetImageDigestURL` and the file does not resolve yet: no host is claimed, the controller retries every 30 seconds to 5 minutes, not terminal, see [Naming the digest by URL](#naming-the-digest-by-url-targetimagedigesturl)); `WaitingForNetworkData` (the claimed host names a network data Secret that cannot be served yet: the host is not booted, not terminal, see [API Reference → PhysicalHost spec](api-reference.md#specnetworkdatasecretref)); `NodeProviderIDRequired` (a `Generic` machine waits for the Node providerID opt-ins: no host is claimed, checked every minute, not terminal, see [Cloud images](#cloud-images-targetimagelayout-generic)); terminal, see [Terminal failures](#terminal-failures). |
 | `PhysicalHostAssociated` | A host has been claimed. | `PhysicalHostAssociated` | `WaitingForPhysicalHost`, `NoMatchingPhysicalHost`, `PhysicalHostAssociationFailed`, `InvalidHostSelector` (terminal). |
-| `BootstrapDataReady` | `Machine.Spec.Bootstrap.DataSecretName` is set and the URL has been signalled. | `BootstrapDataReady` | `WaitingForBootstrapData`, `BootstrapDataUnavailable` (terminal). |
+| `BootstrapDataReady` | `Machine.Spec.Bootstrap.DataSecretName` is set and the URL has been signalled. | `BootstrapDataReady` | `WaitingForBootstrapData`, `BootstrapDataUnavailable` (terminal), `BootstrapFormatUnsupported` (terminal). |
 | `Paused` | Maintained by `sigs.k8s.io/cluster-api/util/paused`. See [Paused](#paused). | `Paused` | `NotPaused`. |
 | `NodeProviderIDReady` | The workload cluster Node named after the owner `Machine` carries this machine's `ProviderID`. Written only when the `Beskar7Cluster` opted in (`spec.setNodeProviderID`) and the host is `Ready`; turning the switch off removes it. **Not** part of the `Ready` summary: the Node joins after the infrastructure is ready. | `NodeProviderIDSet` | `NodeNotFound` (no such Node yet, normal while the host boots and joins; checked every 15 seconds); `NodeProviderIDMismatch` (the Node has a different, non-empty `providerID`, which the API server does not let anyone change; the message names both values; checked every 5 minutes); `WorkloadClusterUnreachable` (no client for the workload cluster yet, for example while its control plane comes up; checked every 30 seconds). None is terminal. |
 
@@ -185,6 +220,8 @@ A terminal failure is `status.phase: Failed`, `status.ready: false`, and the `In
 | Reason | Trigger |
 |---|---|
 | `BootstrapDataUnavailable` | The Secret named by `Machine.Spec.Bootstrap.DataSecretName` does not exist. |
+| `InspectorContractUnsupported` | A `targetImageLayout: Generic` machine's inspection report declared no `contractVersion`, or one below `v5`. That inspector cannot write the config drive, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
+| `BootstrapFormatUnsupported` | The bootstrap data Secret's `format` key names something other than `cloud-config` (for example `ignition`), which neither layout can place. |
 | `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, or disk). |
 | `InvalidHostSelector` | `spec.hostSelector` cannot be parsed (for example an unknown `matchExpressions` operator). It can never match; fix the template and roll the machine. |
 | `InspectionTimedOut` | No inspection report received within the inspection timeout (default 10 min; `--inspection-timeout` flag). |

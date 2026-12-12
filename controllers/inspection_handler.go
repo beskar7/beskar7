@@ -286,7 +286,7 @@ func buildInspectionReport(req InspectionReportRequest) *infrav1.InspectionRepor
 		SerialNumber:     req.SerialNumber,
 		BootModeDetected: req.BootModeDetected,
 		FirmwareVersion:  req.FirmwareVersion,
-		ContractVersion:  req.ContractVersion,
+		ContractVersion:  recordableContractVersion(req.ContractVersion),
 		SystemUUID:       req.SystemUUID,
 		BootMACAddress:   req.BootMACAddress,
 		TargetDisk:       req.TargetDisk,
