@@ -38,7 +38,8 @@ without conversion (see `docs/upgrading.md`).
 
 | Version | Supported |
 |---|---|
-| `v0.15.0` (latest) | ✅ |
+| `v0.15.1` (latest) | ✅ |
+| `v0.15.0` | ✅ |
 | `v0.14.0` | ✅ |
 | `v0.13.0` | ✅ |
 | `v0.12.0` | ✅ |
@@ -100,6 +101,15 @@ OpenTelemetry core modules from 1.45.0 (what `v0.10.0` to `v0.10.2` link) to 1.4
 manager configures no tracer provider). Until you can upgrade, let
 only the provisioning network reach `:8082`, on a callback-only instance as well: firewall the port,
 or limit the source ranges of the load balancer or Ingress in front of it.
+
+**Every release before `v0.15.1`** is built with Go 1.27.4 or older and `golang.org/x/net` 0.63.0 or
+older, so it carries Go advisories published on 2026-12-08: GO-2026-7037, GO-2026-7039, GO-2026-7049,
+GO-2026-7051 and GO-2026-7052, and in builds with Go 1.27 also GO-2026-7038. All but GO-2026-7049 are
+excessive CPU or memory use; GO-2026-7049 is an HTTP/2 connection-pooling bug for clients behind an
+HTTPS proxy. `govulncheck` finds a call path from the manager to each. The one a host on the
+provisioning network reaches directly is GO-2026-7038, in the JSON decoding of an inspection report:
+the callback endpoint (`:8082`) checks the host's bearer token and caps the body first. They are fixed
+in Go 1.27.5 and x/net 0.64.0; see the [CHANGELOG](CHANGELOG.md).
 
 ## Verifying what you run
 

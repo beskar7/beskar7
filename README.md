@@ -26,7 +26,7 @@ A Kubernetes operator that implements the Cluster API infrastructure provider fo
 
 ## Current Status
 
-**Version:** v0.15.0. Adds the `PhysicalHost` onboarding API (`spec.inspection`, the `Onboarding` state; the controller does not start onboarding runs yet), stores the `v4.5` inspection report fields scopes callback credentials by purpose, and adds `spec.inspector.console` to render the kernel's `console=` parameters. The kustomize and clusterctl manifests no longer ship NetworkPolicies: the manager policy is the opt-in component `config/network-policy`. Apply the CRDs before the controller. The contract moves to `v4.6`, which is additive: any `v4.x` inspector keeps working. Coming from an older release, the steps of the releases in between apply too: read [upgrading](docs/upgrading.md).  
+**Version:** v0.15.1. Security release: the images are built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix six advisories that every earlier release carries. It changes no CRD, API, RBAC, chart template or contract, so from v0.15.0 it is an in-place controller upgrade. v0.15.0 added the `PhysicalHost` onboarding API (`spec.inspection`, the `Onboarding` state; the controller does not start onboarding runs yet), credentials scoped by purpose and `spec.inspector.console`, and made the manager's NetworkPolicy the opt-in component `config/network-policy`. The contract is `v4.6`: any `v4.x` inspector keeps working. Coming from an older release, the steps of the releases in between apply too, CRDs before the controller: read [upgrading](docs/upgrading.md).  
 **API:** `infrastructure.cluster.x-k8s.io/v1beta2` is the only served version — the `v1beta1` schema renamed in place, with no conversion webhook: `v1beta1` CRDs and objects must be recreated (see [Upgrading](docs/upgrading.md)). From here the schema evolves **additive-only**.  
 **Contract:** controller↔inspector wire contract **v4.6, frozen** ([contract](docs/inspector-contract.md)). v4.6 is additive, so any `v4.x` [inspector release](https://github.com/beskar7/beskar7-inspector/releases) still works: `v0.6.0` speaks `v4.5`, `v0.5.2` speaks `v4.4`.  
 **Upgrading:** v0.4.0 is **not** compatible with v0.3.x, and the alpha series contains breaking API changes — see [Upgrading](docs/upgrading.md) and the [CHANGELOG](CHANGELOG.md).
@@ -62,7 +62,7 @@ clusterctl init --infrastructure beskar7   # v0.5.0 and later publish the cluste
 **Using Release Manifests:**
 
 ```bash
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.15.0/beskar7-manifests-v0.15.0.yaml
+kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.15.1/beskar7-manifests-v0.15.1.yaml
 ```
 
 See [Installation](docs/installation.md) for detailed install steps, or the [Quick Start](docs/quick-start.md) for the first provisioning flow.
