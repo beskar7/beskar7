@@ -49,11 +49,11 @@ var repoRoot = filepath.Join("..", "..")
 const sampleNamespace = "tmpl-test"
 
 // templates maps each shipped template to a Kubernetes version in the form its
-// distribution uses.
+// distribution's kubelet reports (docs/cluster-templates.md, The Kubernetes version).
 var templates = map[string]string{
-	"cluster-template-kairos-k0s.yaml":              "v1.34.8+k0s.0",
+	"cluster-template-kairos-k0s.yaml":              "v1.34.8+k0s",
 	"cluster-template-kairos-k3s.yaml":              "v1.34.3+k3s3",
-	"cluster-template-kairos-k0s-clusterclass.yaml": "v1.34.8+k0s.0",
+	"cluster-template-kairos-k0s-clusterclass.yaml": "v1.34.8+k0s",
 	"cluster-template-kairos-k3s-clusterclass.yaml": "v1.34.3+k3s3",
 }
 

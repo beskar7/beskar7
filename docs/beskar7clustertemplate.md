@@ -85,7 +85,7 @@ spec:
   topology:
     classRef:
       name: beskar7-cluster-class
-    version: v1.34.8+k0s.0
+    version: v1.34.8+k0s
 ```
 
 ## Versioning

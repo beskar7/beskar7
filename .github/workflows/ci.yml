@@ -738,7 +738,7 @@ jobs:
 
         # name | flavor | Kubernetes version | control-plane replicas
         # (3 exercises the kube-vip block, 1 the single-node path)
-        for spec in "ci-k0s|kairos-k0s|v1.34.8+k0s.0|3" "ci-k3s|kairos-k3s|v1.34.3+k3s3|1"; do
+        for spec in "ci-k0s|kairos-k0s|v1.34.8+k0s|3" "ci-k3s|kairos-k3s|v1.34.3+k3s3|1"; do
           IFS='|' read -r name flavor version replicas <<< "$spec"
           kubectl create namespace "$name"
           clusterctl generate cluster "$name" --infrastructure "beskar7:${OVERRIDE_VERSION}" --flavor "$flavor" \
@@ -777,7 +777,7 @@ jobs:
         b7mt() { kubectl -n "$1" get beskar7machinetemplate "$2" -o jsonpath="{.spec.template.spec.$3}"; }
 
         # name | flavor | Kubernetes version | control-plane replicas | worker token field
-        for spec in "cc-k0s|kairos-k0s-clusterclass|v1.34.8+k0s.0|3|workerTokenSecretRef" \
+        for spec in "cc-k0s|kairos-k0s-clusterclass|v1.34.8+k0s|3|workerTokenSecretRef" \
                     "cc-k3s|kairos-k3s-clusterclass|v1.34.3+k3s3|1|k3sTokenSecretRef"; do
           IFS='|' read -r name flavor version replicas tokenField <<< "$spec"
           kubectl create namespace "$name"

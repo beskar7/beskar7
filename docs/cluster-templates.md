@@ -90,7 +90,7 @@ clusterctl fills `CLUSTER_NAME`, `NAMESPACE`, `KUBERNETES_VERSION`, `CONTROL_PLA
 |---|---|---|
 | `CLUSTER_NAME` | required | Cluster name; every object is named from it. |
 | `NAMESPACE` | required | Namespace of every object. It must already exist. |
-| `KUBERNETES_VERSION` | required | `v1.34.8+k0s.0` form for the `kairos-k0s` flavor, `v1.34.3+k3s3` form for `kairos-k3s`. Informational: the real version is the one baked into the image. |
+| `KUBERNETES_VERSION` | required | The version the image's kubelet reports, exactly: `v1.34.8+k0s` for k0s, `v1.34.3+k3s3` for k3s. See [The Kubernetes version](#the-kubernetes-version). |
 | `CONTROL_PLANE_MACHINE_COUNT` | required | Control-plane replicas: 1, 3 or 5. |
 | `WORKER_MACHINE_COUNT` | required | Worker replicas. |
 | `CONTROL_PLANE_ENDPOINT_HOST` | required | Address of the Kubernetes API, see below. |
@@ -109,6 +109,18 @@ Beskar7 never discovers a control-plane endpoint, so `CONTROL_PLANE_ENDPOINT_HOS
   `kairos-k3s` templates still set `spec.ha.vip`, so `kubectl apply` prints CAPK's warning that kube-vip is not
   rendered for a single-node control plane. That is expected. The ClusterClasses leave `spec.ha` out with one replica.
 
+### The Kubernetes version
+
+`KUBERNETES_VERSION` must be the version the image's kubelet reports, character for character: the `VERSION`
+column of `kubectl get nodes` for a node running that image. CAPK installs nothing from it, because the image already
+runs Kubernetes, but Cluster API v1.14 and later compare it with the kubelet's version as plain strings
+([kubernetes-sigs/cluster-api#14086](https://github.com/kubernetes-sigs/cluster-api/issues/14086)). On a mismatch
+the MachineDeployment never reports its workers up to date, and Cluster API refuses every later change of a
+ClusterClass cluster's `spec.topology.version`.
+
+For k0s that is not the release name: k0s `v1.34.8+k0s.0` runs a kubelet that reports `v1.34.8+k0s`, so use
+`v1.34.8+k0s`. k3s reports its release name, for example `v1.34.3+k3s3`.
+
 ## Generate and apply
 
 ```bash
@@ -122,7 +134,7 @@ export KAIROS_SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)"
 kubectl create namespace demo
 clusterctl generate cluster demo --infrastructure beskar7 --flavor kairos-k0s \
   --target-namespace demo \
-  --kubernetes-version v1.34.8+k0s.0 \
+  --kubernetes-version v1.34.8+k0s \
   --control-plane-machine-count 3 --worker-machine-count 2 \
   > demo.yaml
 kubectl apply -f demo.yaml
@@ -164,7 +176,7 @@ spec:
   topology:
     classRef:
       name: beskar7-kairos-k0s
-    version: v1.34.8+k0s.0
+    version: v1.34.8+k0s
     controlPlane:
       replicas: 3
     workers:
@@ -210,8 +222,8 @@ it. What that rolls out:
   after the change: by a Kubernetes version upgrade (`spec.topology.version`) or a scale-up. A single-node control
   plane is never replaced.
 
-`spec.topology.version` is informational for the image, as `KUBERNETES_VERSION` is: change it together with an
-`image` that runs that version.
+`spec.topology.version` follows the rule for `KUBERNETES_VERSION` ([The Kubernetes version](#the-kubernetes-version)):
+change it together with an `image` whose kubelet reports the new version.
 
 ## Worker join token
 
