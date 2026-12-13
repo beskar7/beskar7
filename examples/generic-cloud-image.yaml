@@ -14,12 +14,16 @@
 #   - an inspector at contract v5 or later. An older one is never served
 #     /bootstrap for it, so it never writes the disk, and the machine fails
 #     with InspectorContractUnsupported;
-#   - the manager started with --enable-node-provider-id, and
-#     spec.setNodeProviderID: true on the Beskar7Cluster below. Without them
-#     the machine claims no host (InfrastructureReady=False,
-#     NodeProviderIDRequired);
+#   - an owner Machine whose name is a single DNS label (at most 63 bytes,
+#     no dots). MachineDeployment names fit; any other name fails the machine
+#     with InvalidMachineHostname before it claims a host;
 #   - a bootstrap Secret in cloud-config format, which the kubeadm bootstrap
 #     provider writes by default.
+#
+# The Node gets its providerID from the kubelet's provider-id arg below, read
+# from meta-data. Alternatively the controller sets it after registration
+# (#297): start the manager with --enable-node-provider-id and uncomment
+# setNodeProviderID on the Beskar7Cluster.
 #
 # The image must be a raw whole-disk image: convert a qcow2 first, for example
 # `qemu-img convert -O raw ubuntu-24.04-server-cloudimg-amd64.img ubuntu.raw`,
@@ -39,8 +43,8 @@ spec:
   controlPlaneEndpoint:
     host: <control-plane-vip>
     port: 6443
-  # Required for Generic machines: the controller sets the Node's providerID.
-  setNodeProviderID: true
+  # Optional (#297): the controller sets the Node's providerID instead of the template.
+  # setNodeProviderID: true
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
 kind: Beskar7MachineTemplate
@@ -70,7 +74,7 @@ spec:
           # config drive carries as local-hostname.
           name: "{{ ds.meta_data.local_hostname }}"
           kubeletExtraArgs:
-            # Optional: the controller sets an empty providerID either way.
+            # The default route for the Node's providerID.
             - name: provider-id
               value: "{{ ds.meta_data.provider_id }}"
 ---

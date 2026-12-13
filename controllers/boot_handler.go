@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -515,20 +514,6 @@ func (h *BootHandler) renderBootScript(
 // bootLayoutGeneric is the beskar7.layout value of a Generic machine (contract v5 §5).
 const bootLayoutGeneric = "generic"
 
-// maxBootHostnameLength is the longest Kubernetes object name, which beskar7.hostname carries.
-const maxBootHostnameLength = 253
-
-// bootHostnamePattern admits a Kubernetes object name (DNS subdomain), which has no cmdline separator.
-var bootHostnamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
-
-// validateBootHostname guards beskar7.hostname against cmdline injection (SEC-7).
-func validateBootHostname(hostname string) error {
-	if len(hostname) > maxBootHostnameLength || !bootHostnamePattern.MatchString(hostname) {
-		return fmt.Errorf("hostname %q is not a valid Kubernetes object name", hostname)
-	}
-	return nil
-}
-
 // genericHostname is the owner Machine's name, which the Node of a Generic machine must carry.
 func (h *BootHandler) genericHostname(ctx context.Context, b7m *infrav1.Beskar7Machine) (string, error) {
 	machine, err := util.GetOwnerMachine(ctx, h.Client, b7m.ObjectMeta)
@@ -538,7 +523,8 @@ func (h *BootHandler) genericHostname(ctx context.Context, b7m *infrav1.Beskar7M
 	if machine == nil {
 		return "", fmt.Errorf("generic Beskar7Machine %s/%s has no owner Machine", b7m.Namespace, b7m.Name)
 	}
-	if err := validateBootHostname(machine.Name); err != nil {
+	// Defense in depth against cmdline injection (SEC-7); the claim already refused an invalid name.
+	if err := validateMachineHostname(machine.Name); err != nil {
 		return "", err
 	}
 	return machine.Name, nil

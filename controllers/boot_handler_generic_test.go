@@ -121,14 +121,17 @@ var _ = Describe("Boot GET handler, Generic layout (contract v5)", func() {
 	})
 })
 
-func TestValidateBootHostname(t *testing.T) {
+func TestValidateMachineHostname(t *testing.T) {
 	cases := map[string]bool{
 		"machine-01":                        true,
 		"md-0-abcde-x7k2p":                  true,
-		"workers.rack-1":                    true,
 		"a":                                 true,
-		strings.Repeat("a", 253):            true,
-		strings.Repeat("a", 254):            false,
+		"0":                                 true,
+		strings.Repeat("a", 63):             true,
+		strings.Repeat("a", 64):             false,
+		"workers.rack-1":                    false,
+		"a.b":                               false,
+		"machine_01":                        false,
 		"":                                  false,
 		"Machine-01":                        false,
 		"-leading":                          false,
@@ -139,12 +142,12 @@ func TestValidateBootHostname(t *testing.T) {
 	}
 	for hostname, valid := range cases {
 		t.Run(hostname, func(t *testing.T) {
-			err := validateBootHostname(hostname)
+			err := validateMachineHostname(hostname)
 			if valid && err != nil {
-				t.Errorf("validateBootHostname(%q) = %v, want nil", hostname, err)
+				t.Errorf("validateMachineHostname(%q) = %v, want nil", hostname, err)
 			}
 			if !valid && err == nil {
-				t.Errorf("validateBootHostname(%q) = nil, want an error", hostname)
+				t.Errorf("validateMachineHostname(%q) = nil, want an error", hostname)
 			}
 		})
 	}

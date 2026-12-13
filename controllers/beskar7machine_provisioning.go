@@ -680,8 +680,8 @@ func (r *Beskar7MachineReconciler) ensureBootstrapDataReady(
 		return ctrl.Result{}, fmt.Errorf("failed to get bootstrap data secret %q: %w", secretName, err)
 	}
 
-	// Terminal: neither layout can place Ignition or any format but cloud-config, so the bootstrap config must change.
-	if format := unsupportedBootstrapFormat(secret.Data); format != "" {
+	// Terminal: a Generic config drive places only cloud-config, so the bootstrap config must change.
+	if format := unsupportedBootstrapFormat(secret.Data); format != "" && b7machine.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric {
 		msg := fmt.Sprintf("bootstrap data secret %q has format %q; only %q is supported", secretName, format, bootstrapFormatCloudConfig)
 		logger.Info("Bootstrap data format is not supported (terminal)", "secret", secretName, "format", format)
 		setFalse(b7machine, infrav1.BootstrapDataReadyCondition, infrav1.BootstrapFormatUnsupportedReason, "%s", msg)

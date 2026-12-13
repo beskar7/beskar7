@@ -87,12 +87,13 @@ The byte-exact `/boot` script for a machine with
 a generic target URL, plus `beskar7.layout=generic beskar7.hostname=machine-01`
 right after `beskar7.ca`. A `Kairos` machine still renders
 `golden_boot_cmdline.txt` byte for byte. The inspector's cmdline parser must
-accept it and pick the config drive path. The controller does not render
-Generic boots yet (#330), so
+accept it and pick the config drive path. Two tests pin it:
+`TestBuildBootIPXEScript_GoldenGenericCmdline` (`controllers/contract_test.go`)
+asserts the controller's Generic render matches it byte for byte, and
 `TestGoldenGenericBootCmdline_MatchesProvisioningRender`
-(`generic_boot_cmdline_test.go`) derives it from the provisioning fixture and
-asserts the bytes match; once the render exists, a byte-equality test against
-it in `controllers/contract_test.go` replaces that derivation.
+(`generic_boot_cmdline_test.go`) asserts it differs from the provisioning
+fixture only by the target URL and the layout params, so the two fixtures
+cannot drift apart.
 
 ## `golden_config_drive_artifact.json` (contract v5, Generic layout)
 

@@ -34,10 +34,10 @@ version bump and requires updating this document and the golden fixture
 > `InspectorContractUnsupported` when the report declares less (§6). The
 > inspector never writes a disk before `/bootstrap` answers `200` (§9.1), so
 > an old inspector leaves the disk untouched. **No endpoint added, no §6 field
-> added.** The controller already records `contractVersion` (#364); the
+> added.** The controller records `contractVersion` (#364) and implements the
 > `spec.targetImageLayout` API, the `Generic` render, the `/bootstrap` layout
 > gate, `InspectorContractUnsupported`, `BootstrapFormatUnsupported` and
-> `InvalidMachineHostname` come with the controller side of #330. Until then every machine is `Kairos` and gets the `v4.6` script.
+> `InvalidMachineHostname` (#330). A `Kairos` machine, the default, gets the `v4.6` script.
 
 > **v4.6 in one line:** `/boot` renders the kernel's own `console=` (§5) from
 > the optional `PhysicalHost.spec.inspector.console` on a claim's, a
@@ -384,8 +384,7 @@ gatewayed winner on a multi-NIC host (§8.2).
   is ready (§5). It is **always** rendered — the controller always knows the
   host's namespace and name, so this parameter has no omitted/optional form
   (contract v4.2, see §5).
-- `beskar7.layout=generic beskar7.hostname={machine}` (v5, not rendered yet:
-  #330) is rendered right
+- `beskar7.layout=generic beskar7.hostname={machine}` (v5) is rendered right
   after `beskar7.ca` only for a machine with `spec.targetImageLayout: Generic`,
   and never for `Kairos` or an unset layout, so a Kairos machine's script is
   byte-identical to `v4.6`. `{machine}` is the name of the Cluster API
@@ -463,7 +462,7 @@ gatewayed winner on a multi-NIC host (§8.2).
   bootstrap data, and a re-pointed `ConsumerRef` never serves another machine's
   (SEC-12). The one exception is a pool claim under `--enable-host-pools`, which
   resolves to the machine in the namespace the pool grants (§4.1).
-- **Layout gate** (v5, not implemented yet: #330): for a machine with `spec.targetImageLayout: Generic`,
+- **Layout gate** (v5): for a machine with `spec.targetImageLayout: Generic`,
   the controller serves the bytes only once the host holds this run's report
   (`status.inspectionPhase: Complete`) and that report declared a
   `contractVersion` of `v5` or later (§6). Until then it answers the same
@@ -705,7 +704,7 @@ these from `/proc/cmdline`.
 | `beskar7.provider-id` | yes (v4.2), except with `beskar7.mode` | `b7://{PhysicalHost.Namespace}/{PhysicalHost.Name}` — the exact string `providerID(ph.Namespace, ph.Name)` computes, which is also the value stamped onto `Beskar7Machine.Spec.ProviderID` once the host is ready. **Always rendered** (the controller always knows the host's identity); there is no omitted form, unlike the bracketed optional params below. The inspector MUST write it verbatim (no trailing newline, mode `0600`, root-owned) to `/oem/beskar7/provider-id` on the `COS_OEM` partition during the same mount session as `99_beskar7.yaml` (§9.1 step 5.4). This is the P2 mechanism that lets a *shared* bootstrap template produce a *per-host* kubelet `--provider-id`, so the workload Node's `ProviderID` matches its Machine's without a hand-authored-per-host config — required for templated `MachineDeployment` pools and multi-replica control planes (see D-014/D-017, `docs/beskar7machine.md`). Anchored server-side by `validateProviderID` (`^b7://[a-z0-9.-]+/[a-z0-9.-]+$`, SEC-7 defence-in-depth — the value is controller-computed from already-validated k8s object names, so this guard cannot fail in production). Non-secret. |
 | `beskar7.ca` | yes | Base64-encoded PEM of the CA the inspector uses to verify the callback's TLS cert. **Inline only.** `/boot` sources it from the manager's callback cert dir (`ca.crt` if present — cert-manager and the chart's self-signed path both provide it — else the self-signed `tls.crt`). Bounded by kernel cmdline length (~2–4 KiB): a single self-signed/issuer cert fits; a full multi-cert chain may not. A `beskar7.ca-url` fetch variant for chain delivery is deferred to a later contract version. See §8. Note: this CA verifies **only** the callback endpoints (`/inspection`, `/bootstrap`); it does NOT verify `beskar7.target` (§8.1). |
 | `beskar7.layout` | no (v5) | How the per-host data lands on the target disk. **Absent** means `kairos`: the `COS_OEM` inject of §9.1 step 5. `generic` means the `CIDATA` config drive of §9.5. Rendered right after `beskar7.ca`, and only as `generic` (from `Beskar7Machine.Spec.TargetImageLayout: Generic`); the controller never renders `kairos`, which the inspector MUST accept as the same as absent. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A `v4.x` inspector ignores the parameter, which is why `/bootstrap` gates a `Generic` machine on the reported `contractVersion` (§4.3). Not rendered with `beskar7.mode`. The controller does not render it today (#330). Non-secret. |
-| `beskar7.hostname` | with `beskar7.layout=generic` (v5) | The name of the Cluster API `Machine` that owns the `Beskar7Machine`, rendered right after `beskar7.layout=generic` and never without it. The inspector writes it as `local-hostname` in the config drive's `meta-data` (§9.5), so the installed OS names itself, and its Node, after the `Machine`. A single DNS label (`[a-z0-9-]`, at most 63 characters): cloud-init would use only the first label of a dotted name, and the controller finds the Node by the full `Machine` name. An inspector given `beskar7.layout=generic` without it MUST fail closed like an unknown layout. The controller does not render it today (#330). Non-secret. |
+| `beskar7.hostname` | with `beskar7.layout=generic` (v5) | The name of the Cluster API `Machine` that owns the `Beskar7Machine`, rendered right after `beskar7.layout=generic` and never without it. The inspector writes it as `local-hostname` in the config drive's `meta-data` (§9.5), so the installed OS names itself, and its Node, after the `Machine`. A single DNS label (`[a-z0-9-]`, at most 63 characters): cloud-init would use only the first label of a dotted name, and the controller finds the Node by the full `Machine` name. An inspector given `beskar7.layout=generic` without it MUST fail closed like an unknown layout. The controller refuses a `Generic` machine whose `Machine` name is not such a label before it claims a host (§9.5). Non-secret. |
 | `beskar7.disk` | no | Operator override pinning the target disk — a device path (`/dev/nvme0n1`, or a `/dev/disk/by-id/...` or `/dev/disk/by-path/...` link) or a kernel name (`sda`). A `/dev/disk/by-*` link resolves only where something creates it: the beskar7-inspector initramfs has no udev, so with that inspector a pin by one fails as missing and only a kernel name works (#350). When **absent**, the inspector auto-selects the smallest eligible disk (§9.1 step 2). When **present**, the inspector MUST resolve it once to its canonical whole-disk kernel device (`/dev/<kname>`, following any `by-id`/`by-path` symlink) and thereafter use *that resolved node* for both validation and the write, so the device validated is the device written (no TOCTOU re-lookup). It MUST use exactly that device and MUST abort — never silently falling back to auto-selection (a wrong pin fails loudly) — if the device is missing, not a block device, **not a whole disk** (a partition, `dm`/loop, or other non-whole-disk node), removable, read-only, **backs the running ramdisk**, or is smaller than the image. The image's size is known only once it streams, so that last check is the §8.1 size bound: the write is capped at the pinned disk's capacity, and an image that does not fit aborts as a size-limit breach. Sourced from the optional `Beskar7Machine.Spec.TargetDisk` field, rendered by `/boot` after `beskar7.ca` when set. Non-secret. |
 | `beskar7.mode` | no (v4.4) | `clean` on a cleaning boot (§4.1, §9.3), or `inspect` on an onboarding boot (v4.5; §4.1, §9.4). **Absent** means a provisioning run, as before v4.4. A cleaning or inspect boot carries none of `beskar7.target`, `beskar7.target-digest`, `beskar7.provider-id`, `beskar7.disk`, `beskar7.ip`, `beskar7.layout` (v5) or `beskar7.hostname` (v5), so the inspector MUST NOT require them in either mode, and MUST NOT act on them if present. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A v4.4 inspector therefore refuses `inspect`. Non-secret. |
 | `beskar7.timeout` | no | Inspector-side overall timeout (seconds). The controller does not render it today. |
@@ -1358,7 +1357,7 @@ After §9.1 step 5.2 (the digest matched), the inspector MUST:
       failure through `/provision-failed` (§4.5) with a reason naming the
       config drive.
 
-**Bootstrap format (not implemented yet: #330).** For a `Generic` machine,
+**Bootstrap format.** For a `Generic` machine,
 the controller reads the `format` key of the bootstrap data Secret before it
 boots the host. `cloud-config`, or no `format` key, passes. Any other value
 (`ignition`) fails the machine terminally with `InfrastructureReady=False`,
@@ -1366,7 +1365,7 @@ reason `BootstrapFormatUnsupported`: the OS would install and silently ignore
 its user-data. The controller never parses `value`; the inspector writes it
 verbatim. A `Kairos` machine is not checked.
 
-**Machine name (not implemented yet: #330).** A `Generic` machine whose owner
+**Machine name.** A `Generic` machine whose owner
 `Machine` name is not a single DNS label (§5, `beskar7.hostname`) fails
 terminally before boot, with `InfrastructureReady=False`, reason
 `InvalidMachineHostname`.
@@ -1449,11 +1448,10 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
     (v5): the byte-exact `/boot` render for a `Generic` machine, the inputs of
     `golden_boot_cmdline.txt` with a generic target URL and
     `beskar7.layout=generic beskar7.hostname=machine-01` after `beskar7.ca`.
-    The controller does not render it yet (#330), so
+    `TestBuildBootIPXEScript_GoldenGenericCmdline` (`controllers/contract_test.go`)
+    pins the render to it byte for byte, and
     `TestGoldenGenericBootCmdline_MatchesProvisioningRender` (`test/contract/`)
-    derives it from the provisioning fixture; once the render exists, a
-    byte-equality test in `controllers/contract_test.go` replaces that
-    derivation.
+    checks it differs from the provisioning fixture only by the layout params.
   - [`test/contract/golden_config_drive_artifact.json`](../test/contract/golden_config_drive_artifact.json)
     (v5): the `CIDATA` config drive of §9.5 (placement, size, filesystem,
     partition types, mount options, the three files and the `meta-data` keys).
@@ -1502,7 +1500,7 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
 | **v4.4** | **Opt-in disk wipe on release (#306). §6 report schema and golden fixtures unchanged. Additive.** `PhysicalHost.spec.cleaning.mode` (`Disabled` default, or `Metadata`), and `spec.cleaning.request` to retry a failed run. A host released with `Metadata` goes `Cleaning` instead of `Available`: the `PhysicalHost` controller mints cleaning credentials (bootstrap-token Secret keys `purpose: clean` and `cleaning-image-url`, no consumer), sets a one-time PXE boot and powers the host on. `/boot` renders `beskar7.mode=clean` (§5) from `--cleaning-image-url` with none of a claim's parameters. Two new endpoints, `POST /api/v1/cleaned/{ns}/{host}` (§4.7) and `POST /api/v1/clean-failed/{ns}/{host}` (§4.8), accept only the cleaning token, which no other route accepts. Clean-mode inspector behaviour in §9.3. **Controller side**: `controllers/physicalhost_cleaning.go`, `controllers/report_handlers.go`; `boundCleaningCredentials`; `StateCleaning`, `HostCleaned` condition, `status.cleaning`; flags `--cleaning-image-url`, `--cleaning-timeout`. Inspector side: `CONTRACT_VERSION="v4.4"`, the clean mode. |
 | **v4.5** | **Inspect mode for onboarding (#284, #286). Additive; no endpoint added.** `beskar7.mode=inspect` (§5): a boot carrying it has none of a claim's parameters (§4.1) and targets an unclaimed host in an onboarding run, and the inspector runs Phase 1 only: network, probe, `POST /inspection`, power off. It never calls `/bootstrap`, `/network-data`, `/provisioned`, `/provision-failed`, `/cleaned` or `/clean-failed`, and never touches a disk (§9.4). `beskar7.target`, `beskar7.target-digest` and `beskar7.provider-id` are required only without `beskar7.mode`. The §6 report gains four optional fields on every run: `contractVersion`, `systemUUID` (SMBIOS Type 1), `bootMACAddress` (the provisioning NIC, one of `nics[]`) and `targetDisk` (the §9.1 step 2 selection, one of `disks[]`); the golden report carries them. New fixture `test/contract/golden_inspect_boot_cmdline.txt`. An older inspector never reports in inspect mode (a v4.3 one fails `MissingRequired`, a v4.4 one refuses the mode), so the onboarding timeout ends the run. **Controller side**: `InspectionReportRequest` decodes the four fields (this change); the controller records them on the `PhysicalHost` (#364), mints the onboarding run's credentials and renders and runs the inspect boot (#289). Inspector side: `CONTRACT_VERSION="v4.5"`, beskar7-inspector#66. |
 | **v4.6** | **Kernel consoles (#343). §6 report schema unchanged; both cmdline golden fixtures gain `loglevel=5`. Additive; no endpoint added.** `/boot` renders `loglevel=5` (§5) on every boot, so the kernel's print of its command line, token included, stays off every console, then one `console=` (§5) per entry of the optional `PhysicalHost.spec.inspector.console` on a claim's, a cleaning and an inspect boot, after every other parameter, in the order given. It is the kernel's own parameter, so the inspector does not parse it and ignores it as an unknown key (§14); it only decides which devices the kernel lists in `/sys/class/tty/console/active`, where the kernel and the inspector write their console output. **Controller side**: `PhysicalHost.spec.inspector.console`, `validateConsole` and the render in `controllers/boot_handler.go`. Inspector side: no code change, only `CONTRACT_VERSION="v4.6"`. |
-| **v5** | **`Generic` image layout (#330). Major: a `v4.x` inspector cannot serve a `Generic` machine, and the controller refuses to let it try. No endpoint and no §6 field added; existing golden fixtures unchanged.** `Beskar7Machine.Spec.TargetImageLayout` (`Kairos` default, `Generic`). A `Generic` machine renders `beskar7.layout=generic beskar7.hostname=<owner Machine>` after `beskar7.ca` (§4.1, §5); a `Kairos` one renders exactly the `v4.6` script. With `generic` the inspector adds an 8 MiB vfat `CIDATA` partition at the end of the target disk and writes `user-data`, `meta-data` (`instance-id`, `provider-id`, `local-hostname`) and `network-config` to it, instead of the `COS_OEM` inject (§9.5). The controller records the report's `contractVersion` on the host (#364), and will fail a `Generic` machine whose report declares less than `v5` with `InspectorContractUnsupported` (§6), and serve `/bootstrap` for a `Generic` machine only after a `v5` report (§4.3). The controller will also refuse a `Generic` machine whose bootstrap Secret's `format` is not `cloud-config` (or absent), with `BootstrapFormatUnsupported`, and one whose owner `Machine` name is not a single DNS label, with `InvalidMachineHostname` (§9.5); its Node gets the `ProviderID` from the template or from the opt-in #297 (§9.5). New fixtures `test/contract/golden_generic_boot_cmdline.txt` and `test/contract/golden_config_drive_artifact.json`. **Controller side**: spec and fixtures only (this change); the `TargetImageLayout` API, the `Generic` render, the `/bootstrap` gate, `InspectorContractUnsupported`, `BootstrapFormatUnsupported` and `InvalidMachineHostname` follow in a later PR (#330). Inspector side: `CONTRACT_VERSION="v5"`, the config drive. A `v5` controller keeps serving `v4.x` inspectors for `Kairos` machines. |
+| **v5** | **`Generic` image layout (#330). Major: a `v4.x` inspector cannot serve a `Generic` machine, and the controller refuses to let it try. No endpoint and no §6 field added; existing golden fixtures unchanged.** `Beskar7Machine.Spec.TargetImageLayout` (`Kairos` default, `Generic`). A `Generic` machine renders `beskar7.layout=generic beskar7.hostname=<owner Machine>` after `beskar7.ca` (§4.1, §5); a `Kairos` one renders exactly the `v4.6` script. With `generic` the inspector adds an 8 MiB vfat `CIDATA` partition at the end of the target disk and writes `user-data`, `meta-data` (`instance-id`, `provider-id`, `local-hostname`) and `network-config` to it, instead of the `COS_OEM` inject (§9.5). The controller records the report's `contractVersion` on the host (#364), fails a `Generic` machine whose report declares less than `v5` with `InspectorContractUnsupported` (§6), and serves `/bootstrap` for a `Generic` machine only after a `v5` report (§4.3). The controller also refuses a `Generic` machine whose bootstrap Secret's `format` is not `cloud-config` (or absent), with `BootstrapFormatUnsupported`, and one whose owner `Machine` name is not a single DNS label, with `InvalidMachineHostname` (§9.5); its Node gets the `ProviderID` from the template or from the opt-in #297 (§9.5). New fixtures `test/contract/golden_generic_boot_cmdline.txt` and `test/contract/golden_config_drive_artifact.json`. **Controller side**: the spec and fixtures came first (#376); the `TargetImageLayout` API, the `Generic` render, the `/bootstrap` gate, `InspectorContractUnsupported`, `BootstrapFormatUnsupported` and `InvalidMachineHostname` landed with #330's implementation PR. Inspector side: `CONTRACT_VERSION="v5"`, the config drive. A `v5` controller keeps serving `v4.x` inspectors for `Kairos` machines. |
 
 ### 10.2 Clarifications (no version bump)
 
@@ -1636,6 +1634,11 @@ change. These are not new contract versions.
   token on `/inspection` only, and forces the host off once the report is
   applied or `--onboarding-timeout` passes. The text now says so. Nothing
   changed on the wire, so there is no version bump.
+- **v5 controller side (2026-12-13):** the status note, §4.1, §4.3, §5, §9.5,
+  §10, §10.1 and §14 marked the `Generic` render, the `/bootstrap` layout gate,
+  `BootstrapFormatUnsupported` and `InvalidMachineHostname` as not implemented
+  yet. The controller side of #330 now implements them as specified, so the
+  markers are gone. Nothing changed on the wire, and no fixture changed.
 
 ---
 
@@ -1806,5 +1809,4 @@ the v4.1 inspector treats that 404 as "unavailable, fall back to the timeout" (�
   kept out by the controller, not by the inspector: a `Generic` machine is served `/bootstrap` only
   after a report that declared `contractVersion` `v5` or later (§4.3), and since the inspector never
   writes the disk before `/bootstrap` answers `200`, an older inspector polls until the failure's
-  token cut (D-036) answers `401`, or its own timeout comes first, and leaves the disk as it was. The controller does not have this gate yet (#330), and until it does it
-  renders no `Generic` machine. Within `v5.x` the additive rules above apply unchanged.
+  token cut (D-036) answers `401`, or its own timeout comes first, and leaves the disk as it was. Within `v5.x` the additive rules above apply unchanged.

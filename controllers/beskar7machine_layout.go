@@ -19,13 +19,10 @@ package controllers
 import (
 	"context"
 	"fmt"
-	"time"
+	"regexp"
 
 	"github.com/go-logr/logr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	"sigs.k8s.io/cluster-api/util"
-	"sigs.k8s.io/cluster-api/util/conditions"
-	ctrl "sigs.k8s.io/controller-runtime"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
@@ -33,14 +30,26 @@ import (
 const (
 	// bootstrapFormatSecretKey is the bootstrap data Secret key naming the data's format (CAPI bootstrap contract).
 	bootstrapFormatSecretKey = "format"
-	// bootstrapFormatCloudConfig is the only format either image layout places.
+	// bootstrapFormatCloudConfig is the only format a Generic machine's config drive places.
 	bootstrapFormatCloudConfig = "cloud-config"
 
-	// nodeProviderIDRequiredRequeue is how often a Generic machine rechecks the providerID opt-ins.
-	nodeProviderIDRequiredRequeue = time.Minute
+	// maxMachineHostnameLength is the longest DNS label, which beskar7.hostname carries (contract v5 §5).
+	maxMachineHostnameLength = 63
 )
 
-// unsupportedBootstrapFormat returns the format a bootstrap data Secret names when no layout can place it, else "".
+// machineHostnamePattern admits a single DNS label, which has no cmdline separator.
+var machineHostnamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// validateMachineHostname checks that a Generic machine's hostname is a single DNS label (contract v5 §9.5, SEC-7).
+func validateMachineHostname(hostname string) error {
+	if len(hostname) > maxMachineHostnameLength || !machineHostnamePattern.MatchString(hostname) {
+		return fmt.Errorf("hostname %q is not a single DNS label (lowercase alphanumerics and '-', at most %d bytes, no dots)",
+			hostname, maxMachineHostnameLength)
+	}
+	return nil
+}
+
+// unsupportedBootstrapFormat returns the format a bootstrap data Secret names when the config drive cannot place it, else "".
 func unsupportedBootstrapFormat(data map[string][]byte) string {
 	format := string(data[bootstrapFormatSecretKey])
 	if format == "" || format == bootstrapFormatCloudConfig {
@@ -49,68 +58,34 @@ func unsupportedBootstrapFormat(data map[string][]byte) string {
 	return format
 }
 
-// ensureGenericLayoutPrerequisites holds a Generic machine before its claim until the controller may set its Node's
-// providerID (contract v5 §9.5). A machine that already holds a host carries on, so turning an opt-in off never
-// strands a run.
-func (r *Beskar7MachineReconciler) ensureGenericLayoutPrerequisites(
+// ensureMachineHostname fails a Generic machine terminally before its claim when its owner Machine's name is not a
+// single DNS label; a machine that already holds a host carries on.
+func (r *Beskar7MachineReconciler) ensureMachineHostname(
 	ctx context.Context,
 	logger logr.Logger,
 	b7machine *infrav1.Beskar7Machine,
 	machine *clusterv1.Machine,
-) (ctrl.Result, bool, error) {
-	if b7machine.Spec.EffectiveTargetImageLayout() != infrav1.TargetImageLayoutGeneric || b7machine.Spec.ProviderID != "" {
-		clearNodeProviderIDRequired(b7machine)
-		return ctrl.Result{}, true, nil
+) (bool, error) {
+	if b7machine.Spec.EffectiveTargetImageLayout() != infrav1.TargetImageLayoutGeneric {
+		return true, nil
 	}
-
-	missing, err := r.missingNodeProviderIDOptIn(ctx, machine)
-	if err != nil {
-		return ctrl.Result{}, false, err
-	}
-	if missing == "" {
-		clearNodeProviderIDRequired(b7machine)
-		return ctrl.Result{}, true, nil
+	hostnameErr := validateMachineHostname(machine.Name)
+	if hostnameErr == nil {
+		return true, nil
 	}
 
 	held, err := r.findClaimedHostForRelease(ctx, logger, b7machine)
 	if err != nil {
-		return ctrl.Result{}, false, fmt.Errorf("check whether the machine holds a host: %w", err)
+		return false, fmt.Errorf("check whether the machine holds a host: %w", err)
 	}
 	if held != nil {
-		logger.Info("Generic machine lost a Node providerID opt-in after its claim; carrying on with the run",
-			"missing", missing, "host", held.Name)
-		clearNodeProviderIDRequired(b7machine)
-		return ctrl.Result{}, true, nil
+		logger.Info("Generic machine holds a host but its Machine name is not a DNS label; the boot render refuses it",
+			"host", held.Name, "machine", machine.Name)
+		return true, nil
 	}
 
-	logger.Info("Generic machine waits for the Node providerID opt-ins before claiming a host", "missing", missing)
-	setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.NodeProviderIDRequiredReason,
-		"targetImageLayout Generic needs the controller to set the Node's providerID: %s", missing)
-	return ctrl.Result{RequeueAfter: nodeProviderIDRequiredRequeue}, false, nil
-}
-
-// missingNodeProviderIDOptIn names the providerID opt-in that is off for machine's Cluster, or "" when both are on.
-func (r *Beskar7MachineReconciler) missingNodeProviderIDOptIn(ctx context.Context, machine *clusterv1.Machine) (string, error) {
-	if !r.NodeProviderIDEnabled {
-		return "start the manager with --enable-node-provider-id", nil
-	}
-	cluster, err := util.GetClusterByName(ctx, r.Client, machine.Namespace, machine.Spec.ClusterName)
-	if err != nil {
-		return "", fmt.Errorf("get Cluster %q: %w", machine.Spec.ClusterName, err)
-	}
-	optedIn, err := nodeProviderIDOptedIn(ctx, r.Client, cluster)
-	if err != nil {
-		return "", fmt.Errorf("read the setNodeProviderID of Cluster %q: %w", cluster.Name, err)
-	}
-	if !optedIn {
-		return fmt.Sprintf("set spec.setNodeProviderID on the Beskar7Cluster of Cluster %q", cluster.Name), nil
-	}
-	return "", nil
-}
-
-// clearNodeProviderIDRequired removes InfrastructureReady when it reports the opt-in wait, so it does not outlive it.
-func clearNodeProviderIDRequired(b7machine *infrav1.Beskar7Machine) {
-	if conditions.GetReason(b7machine, infrav1.InfrastructureReadyCondition) == infrav1.NodeProviderIDRequiredReason {
-		conditions.Delete(b7machine, infrav1.InfrastructureReadyCondition)
-	}
+	msg := fmt.Sprintf("targetImageLayout Generic needs the owner Machine's name as the Node hostname: %v", hostnameErr)
+	logger.Info("Machine name is not a valid hostname (terminal)", "machine", machine.Name)
+	r.markTerminalFailure(b7machine, infrav1.InvalidMachineHostnameReason, msg)
+	return false, nil
 }

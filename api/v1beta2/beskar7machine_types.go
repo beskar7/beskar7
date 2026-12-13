@@ -132,20 +132,18 @@ const (
 	// BootstrapDataUnavailableReason (Severity=Error, terminal) indicates that the named
 	// bootstrap data Secret was not found in the Beskar7Machine's namespace.
 	BootstrapDataUnavailableReason string = "BootstrapDataUnavailable"
-	// BootstrapFormatUnsupportedReason (terminal) indicates that the bootstrap data
-	// Secret's format key names something other than cloud-config, which neither
-	// image layout can place. The bootstrap config has to change.
+	// BootstrapFormatUnsupportedReason (terminal) indicates that a Generic
+	// machine's bootstrap data Secret names a format other than cloud-config,
+	// which its config drive cannot place. The bootstrap config has to change.
 	BootstrapFormatUnsupportedReason string = "BootstrapFormatUnsupported"
 	// InspectorContractUnsupportedReason (terminal) indicates that a Generic
 	// machine's inspection report declared no contractVersion, or one below v5:
 	// that inspector cannot write the config drive, so the host is not deployed
 	// and /bootstrap is never served for the run. Upgrade the inspector image.
 	InspectorContractUnsupportedReason string = "InspectorContractUnsupported"
-	// NodeProviderIDRequiredReason (not terminal) indicates that a Generic machine
-	// waits for the controller to be allowed to set its Node's providerID:
-	// spec.setNodeProviderID on the Beskar7Cluster and --enable-node-provider-id
-	// on the manager. No PhysicalHost is claimed while it lasts.
-	NodeProviderIDRequiredReason string = "NodeProviderIDRequired"
+	// InvalidMachineHostnameReason (terminal) indicates that a Generic machine's
+	// owner Machine name is not a single DNS label, so it cannot be the Node's hostname.
+	InvalidMachineHostnameReason string = "InvalidMachineHostname"
 	// HardwareRequirementsNotMetReason (Severity=Error, terminal) indicates that the
 	// inspection report shows the host does not meet the Beskar7Machine's
 	// HardwareRequirements (CPU/memory/disk). The BMC's hardware cannot change at
@@ -289,8 +287,7 @@ type Beskar7MachineSpec struct {
 	// cloud-init NoCloud config drive (CIDATA) at the end of the disk, for cloud
 	// images such as Ubuntu, Debian or RHEL-like ones. Generic needs an
 	// inspector at contract v5 or later, a bootstrap Secret in cloud-config
-	// format, and the Node providerID opt-ins (spec.setNodeProviderID on the
-	// Beskar7Cluster and --enable-node-provider-id on the manager).
+	// format, and an owner Machine whose name is a single DNS label.
 	// +optional
 	TargetImageLayout TargetImageLayout `json:"targetImageLayout,omitempty"`
 
