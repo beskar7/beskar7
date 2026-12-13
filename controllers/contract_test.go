@@ -43,6 +43,33 @@ import (
 // goldenV45Fields are the optional report fields contract v4.5 added (§6).
 var goldenV45Fields = []string{"contractVersion", "systemUUID", "bootMACAddress", "targetDisk"}
 
+// goldenV51PCIDevicesField is the report field contract v5.1 added (§6).
+const goldenV51PCIDevicesField = "pciDevices"
+
+// §6.1 rules for pciDevices (v5.1).
+const (
+	pciMaxDevices      = 2048
+	pciNUMANodeUnknown = -1
+)
+
+// pciDevices entries built by the decode cases, outside the golden report.
+const (
+	pciTestAddressNode0      = "0000:17:00.0"
+	pciTestAddressNoNode     = "0000:98:00.0"
+	pciTestDeviceID          = "2331"
+	pciTest3DClassCode       = "030200"
+	pciTestVFAddress         = "0000:ca:00.2"
+	pciTestMellanoxVendorID  = "15b3"
+	pciTestVFDeviceID        = "101e"
+	pciTestEthernetClassCode = "020000"
+)
+
+var (
+	pciAddressPattern   = regexp.MustCompile(`^[0-9a-f]{4,8}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
+	pciIDPattern        = regexp.MustCompile(`^[0-9a-f]{4}$`)
+	pciClassCodePattern = regexp.MustCompile(`^[0-9a-f]{6}$`)
+)
+
 // goldenInspectionReportPath is the canonical contract fixture shared with the
 // beskar7-inspector repo. The inspector emits this exact wire format and asserts
 // it round-trips through its Rust serde types; this test asserts the same bytes
@@ -65,8 +92,14 @@ const (
 	goldenNumCPUSockets  = 2
 	goldenNumDIMMs       = 4
 	goldenNumDisks       = 2
-	goldenNumNICs        = 2
+	goldenNumNICs        = 3
 	goldenFirstNICNumIPs = 2
+	goldenNumPCIDevices  = 9
+	goldenNumPCIBridges  = 2 // classCode prefix 06
+	goldenBridgeClass    = "06"
+	goldenNVIDIAVendorID = "10de"
+	goldenNumNVIDIA3D    = 2 // vendorID 10de with classCode prefix 0302
+	golden3DClassPrefix  = "0302"
 )
 
 func readGoldenReport(t *testing.T) []byte {
@@ -114,6 +147,9 @@ func TestInspectorReportContract(t *testing.T) {
 		if req.BootModeDetected == "" || req.FirmwareVersion == "" {
 			t.Errorf("bootModeDetected/firmwareVersion not populated: %+v", req)
 		}
+		if len(req.PCIDevices) != goldenNumPCIDevices {
+			t.Errorf("pciDevices: got %v, want %d entries", req.PCIDevices, goldenNumPCIDevices)
+		}
 	})
 
 	// 2. Strict decode — DisallowUnknownFields fails if the inspector emits a
@@ -130,14 +166,15 @@ func TestInspectorReportContract(t *testing.T) {
 		}
 	})
 
-	// 2a. An inspector older than v4.5 sends none of the optional v4.5 fields;
-	//     its report must still decode, strictly, with every other field intact.
+	// 2a. An inspector older than v4.5 sends none of the optional v4.5 fields,
+	//     nor the v5.1 pciDevices; its report must still decode, strictly, with
+	//     every other field intact.
 	t.Run("decodes a report without the v4.5 fields (older inspector)", func(t *testing.T) {
 		var obj map[string]any
 		if err := json.Unmarshal(golden, &obj); err != nil {
 			t.Fatalf("decode golden to map: %v", err)
 		}
-		for _, key := range goldenV45Fields {
+		for _, key := range append(slices.Clone(goldenV45Fields), goldenV51PCIDevicesField) {
 			if _, ok := obj[key]; !ok {
 				t.Fatalf("golden report lacks %q, so this case proves nothing", key)
 			}
@@ -157,8 +194,95 @@ func TestInspectorReportContract(t *testing.T) {
 		if req.ContractVersion != "" || req.SystemUUID != "" || req.BootMACAddress != "" || req.TargetDisk != "" {
 			t.Errorf("v4.5 fields set from a report that has none: %+v", req)
 		}
+		if req.PCIDevices != nil {
+			t.Errorf("pciDevices set from a report that has none: %v", req.PCIDevices)
+		}
 		if len(req.Disks) != goldenNumDisks || len(req.NICs) != goldenNumNICs {
-			t.Errorf("disks/NICs lost: got %d/%d, want %d/%d", len(req.Disks), len(req.NICs), goldenNumDisks, goldenNumNICs)
+			t.Errorf("disks/NICs lost: got %d/%d, want %d/%d",
+				len(req.Disks), len(req.NICs), goldenNumDisks, goldenNumNICs)
+		}
+	})
+
+	// 2a'. Only an inspector older than v5.1 omits pciDevices; that must decode
+	//      to nil, never to an empty list.
+	t.Run("decodes a report without pciDevices as not reported", func(t *testing.T) {
+		req := decodeGoldenWithPCIDevices(t, golden, nil)
+		if req.PCIDevices != nil {
+			t.Errorf("pciDevices set from a report that has none: %v", req.PCIDevices)
+		}
+		if len(req.Disks) != goldenNumDisks || len(req.NICs) != goldenNumNICs {
+			t.Errorf("disks/NICs lost: got %d/%d, want %d/%d",
+				len(req.Disks), len(req.NICs), goldenNumDisks, goldenNumNICs)
+		}
+	})
+
+	// 2a''. An inspector that found no PCI devices or could not read them sends
+	//       [], which must stay an empty list, distinct from an omitted field.
+	t.Run("decodes an empty pciDevices as reported and empty", func(t *testing.T) {
+		req := decodeGoldenWithPCIDevices(t, golden, []any{})
+		if req.PCIDevices == nil {
+			t.Fatal("an empty pciDevices decoded as not reported")
+		}
+		if len(req.PCIDevices) != 0 {
+			t.Errorf("pciDevices: got %d entries, want 0", len(req.PCIDevices))
+		}
+		reEncoded, err := json.Marshal(req)
+		if err != nil {
+			t.Fatalf("re-encode: %v", err)
+		}
+		if !bytes.Contains(reEncoded, []byte(`"pciDevices":[]`)) {
+			t.Errorf("an empty pciDevices did not survive re-encoding: %s", reEncoded)
+		}
+	})
+
+	// 2a'''. numaNode is always sent, so a missing value must decode apart from
+	//        node 0 for the controller to reject it.
+	t.Run("decodes a missing numaNode apart from node 0", func(t *testing.T) {
+		req := decodeGoldenWithPCIDevices(t, golden, []any{
+			map[string]any{
+				"address":   pciTestAddressNode0,
+				"vendorID":  goldenNVIDIAVendorID,
+				"deviceID":  pciTestDeviceID,
+				"classCode": pciTest3DClassCode,
+				"numaNode":  0,
+			},
+			map[string]any{
+				"address":   pciTestAddressNoNode,
+				"vendorID":  goldenNVIDIAVendorID,
+				"deviceID":  pciTestDeviceID,
+				"classCode": pciTest3DClassCode,
+			},
+		})
+		if len(req.PCIDevices) != 2 {
+			t.Fatalf("pciDevices: got %d entries, want 2", len(req.PCIDevices))
+		}
+		if n := req.PCIDevices[0].NUMANode; n == nil || *n != 0 {
+			t.Errorf("%s: numaNode 0 decoded as %v", pciTestAddressNode0, n)
+		}
+		if n := req.PCIDevices[1].NUMANode; n != nil {
+			t.Errorf("%s: a missing numaNode decoded as %d", pciTestAddressNoNode, *n)
+		}
+	})
+
+	// 2a''''. The golden report has no SR-IOV virtual function, since the ramdisk
+	//         creates none, but a VF the inspector does see must decode and keep
+	//         its own entry.
+	t.Run("decodes an SR-IOV virtual function entry", func(t *testing.T) {
+		vf := map[string]any{
+			"address":   pciTestVFAddress,
+			"vendorID":  pciTestMellanoxVendorID,
+			"deviceID":  pciTestVFDeviceID,
+			"classCode": pciTestEthernetClassCode,
+			"numaNode":  1,
+		}
+		req := decodeGoldenWithPCIDevices(t, golden, []any{vf})
+		if len(req.PCIDevices) != 1 {
+			t.Fatalf("pciDevices: got %d entries, want 1", len(req.PCIDevices))
+		}
+		got := req.PCIDevices[0]
+		assertPCIDeviceFollowsRules(t, got)
+		if got.Address != pciTestVFAddress || got.DeviceID != pciTestVFDeviceID {
+			t.Errorf("virtual function not kept: %+v", got)
 		}
 	})
 
@@ -188,6 +312,27 @@ func TestInspectorReportContract(t *testing.T) {
 		}
 		if !diskFound {
 			t.Errorf("targetDisk %q matches no disks[].name", req.TargetDisk)
+		}
+	})
+
+	// 2c. The fixture's v5.1 pciDevices must follow the §6.1 rules too.
+	t.Run("v5.1 pciDevices follow the §6.1 rules", func(t *testing.T) {
+		var req InspectionReportRequest
+		if err := json.Unmarshal(golden, &req); err != nil {
+			t.Fatalf("decode failed: %v", err)
+		}
+		if req.PCIDevices == nil {
+			t.Fatalf("golden report lacks %q, so this case proves nothing", goldenV51PCIDevicesField)
+		}
+		devices := req.PCIDevices
+		if len(devices) > pciMaxDevices {
+			t.Errorf("pciDevices: %d entries, above the cap of %d", len(devices), pciMaxDevices)
+		}
+		for i, d := range devices {
+			assertPCIDeviceFollowsRules(t, d)
+			if i > 0 && devices[i-1].Address >= d.Address {
+				t.Errorf("pciDevices not sorted by address: %q before %q", devices[i-1].Address, d.Address)
+			}
 		}
 	})
 
@@ -306,7 +451,74 @@ func TestInspectorReportContract(t *testing.T) {
 		if totalDisk != goldenTotalDiskGB {
 			t.Errorf("total disk: got %d GB, want %d GB", totalDisk, goldenTotalDiskGB)
 		}
+
+		// Counted from req, since buildInspectionReport drops pciDevices until the controller side of #345.
+		var nvidia3D, bridges int
+		for _, d := range req.PCIDevices {
+			if strings.HasPrefix(d.ClassCode, goldenBridgeClass) {
+				bridges++
+			}
+			if d.VendorID == goldenNVIDIAVendorID && strings.HasPrefix(d.ClassCode, golden3DClassPrefix) {
+				nvidia3D++
+			}
+		}
+		if nvidia3D != goldenNumNVIDIA3D {
+			t.Errorf("PCI devices with vendorID %s and classCode %s*: got %d, want %d",
+				goldenNVIDIAVendorID, golden3DClassPrefix, nvidia3D, goldenNumNVIDIA3D)
+		}
+		if bridges != goldenNumPCIBridges {
+			t.Errorf("PCI bridges: got %d, want %d", bridges, goldenNumPCIBridges)
+		}
 	})
+}
+
+// decodeGoldenWithPCIDevices strictly decodes the golden report with pciDevices
+// replaced by devices, or removed when devices is nil.
+func decodeGoldenWithPCIDevices(t *testing.T, golden []byte, devices []any) InspectionReportRequest {
+	t.Helper()
+	var obj map[string]any
+	if err := json.Unmarshal(golden, &obj); err != nil {
+		t.Fatalf("decode golden to map: %v", err)
+	}
+	if _, ok := obj[goldenV51PCIDevicesField]; !ok {
+		t.Fatalf("golden report lacks %q, so this case proves nothing", goldenV51PCIDevicesField)
+	}
+	delete(obj, goldenV51PCIDevicesField)
+	if devices != nil {
+		obj[goldenV51PCIDevicesField] = devices
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatalf("re-encode: %v", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var req InspectionReportRequest
+	if err := dec.Decode(&req); err != nil {
+		t.Fatalf("strict decode: %v", err)
+	}
+	return req
+}
+
+// assertPCIDeviceFollowsRules checks one pciDevices entry against §6.1 (v5.1).
+func assertPCIDeviceFollowsRules(t *testing.T, d PCIDeviceData) {
+	t.Helper()
+	if !pciAddressPattern.MatchString(d.Address) {
+		t.Errorf("address %q is not the lower-case domain:bus:device.function form", d.Address)
+	}
+	if !pciIDPattern.MatchString(d.VendorID) || !pciIDPattern.MatchString(d.DeviceID) {
+		t.Errorf("%s: vendorID %q / deviceID %q are not 4 lower-case hex digits", d.Address, d.VendorID, d.DeviceID)
+	}
+	if !pciClassCodePattern.MatchString(d.ClassCode) {
+		t.Errorf("%s: classCode %q is not 6 lower-case hex digits", d.Address, d.ClassCode)
+	}
+	if d.NUMANode == nil {
+		t.Errorf("%s: numaNode is missing", d.Address)
+		return
+	}
+	if *d.NUMANode < pciNUMANodeUnknown {
+		t.Errorf("%s: numaNode %d is below %d", d.Address, *d.NUMANode, pciNUMANodeUnknown)
+	}
 }
 
 // The tests below close the deploy-path (Phase 2) golden-fixture gap named in

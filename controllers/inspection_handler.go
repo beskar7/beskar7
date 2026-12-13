@@ -117,6 +117,19 @@ type InspectionReportRequest struct {
 	SystemUUID      string `json:"systemUUID,omitempty"`
 	BootMACAddress  string `json:"bootMACAddress,omitempty"`
 	TargetDisk      string `json:"targetDisk,omitempty"`
+
+	// PCIDevices is always sent since contract v5.1 (§6); nil means an older inspector.
+	PCIDevices []PCIDeviceData `json:"pciDevices,omitzero"`
+}
+
+// PCIDeviceData is one PCI function of the report (§6, v5.1).
+type PCIDeviceData struct {
+	Address   string `json:"address,omitempty"`
+	VendorID  string `json:"vendorID,omitempty"`
+	DeviceID  string `json:"deviceID,omitempty"`
+	ClassCode string `json:"classCode,omitempty"`
+	// NUMANode is nil when missing or null; 0 is a real node and -1 means unknown.
+	NUMANode *int32 `json:"numaNode"`
 }
 
 type CPUData struct {
