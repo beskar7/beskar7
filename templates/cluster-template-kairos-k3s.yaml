@@ -1,4 +1,4 @@
-# Beskar7 workload cluster on Kairos with k0s (default clusterctl template).
+# Beskar7 workload cluster on Kairos with k3s (the kairos-k3s flavor).
 # Bootstrap and control plane come from cluster-api-provider-kairos; see
 # docs/cluster-templates.md for the prerequisites and the variables.
 apiVersion: cluster.x-k8s.io/v1beta2
@@ -33,7 +33,7 @@ metadata:
   namespace: ${NAMESPACE}
 spec:
   replicas: ${CONTROL_PLANE_MACHINE_COUNT}
-  distribution: k0s
+  distribution: k3s
   version: ${KUBERNETES_VERSION}
   # kube-vip announces the endpoint on 3 or 5 replicas; ignored on 1.
   ha:
@@ -75,7 +75,7 @@ spec:
   template:
     spec:
       role: control-plane
-      distribution: k0s
+      distribution: k3s
       kubernetesVersion: ${KUBERNETES_VERSION}
       userName: kairos
       sshPublicKey: "${KAIROS_SSH_PUBLIC_KEY}"
@@ -134,12 +134,12 @@ spec:
   template:
     spec:
       role: worker
-      distribution: k0s
+      distribution: k3s
       kubernetesVersion: ${KUBERNETES_VERSION}
       serverAddress: https://${CONTROL_PLANE_ENDPOINT_HOST}:${CONTROL_PLANE_ENDPOINT_PORT:=6443}
       # Created by hand once the control plane is up; docs/cluster-templates.md.
       # A missing Secret holds the worker's bootstrap until it appears.
-      workerTokenSecretRef:
+      k3sTokenSecretRef:
         name: ${CLUSTER_NAME}-worker-token
         key: token
       userName: kairos

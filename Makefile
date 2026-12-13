@@ -204,7 +204,7 @@ release-manifests:
 	for f in $$files; do cp "$$tmp/$$f" "$$f"; done; rm -rf "$$tmp"; \
 	if [ $$rc -ne 0 ]; then echo "kustomize build failed ($$rc)"; rm -f infrastructure-components.yaml; exit $$rc; fi; \
 	$(RESOLVE_CLUSTERCTL_DEFAULTS) infrastructure-components.yaml > beskar7-manifests-$(VERSION).yaml; \
-	cp templates/cluster-template.yaml templates/cluster-template-k3s.yaml .; \
+	cp templates/cluster-template-kairos-k0s.yaml templates/cluster-template-kairos-k3s.yaml .; \
 	echo "Release manifests generated: infrastructure-components.yaml (clusterctl), beskar7-manifests-$(VERSION).yaml (kubectl) and the cluster templates"
 
 # Publish the release assets into a clusterctl local repository so that
@@ -212,7 +212,7 @@ release-manifests:
 # VERSION must be a semantic version (the directory name is one).
 clusterctl-override: release-manifests
 	mkdir -p $(CLUSTERCTL_OVERRIDES)/infrastructure-beskar7/$(VERSION)
-	cp infrastructure-components.yaml metadata.yaml cluster-template.yaml cluster-template-k3s.yaml $(CLUSTERCTL_OVERRIDES)/infrastructure-beskar7/$(VERSION)/
+	cp infrastructure-components.yaml metadata.yaml cluster-template-kairos-k0s.yaml cluster-template-kairos-k3s.yaml $(CLUSTERCTL_OVERRIDES)/infrastructure-beskar7/$(VERSION)/
 	@echo "clusterctl local repository: $(CLUSTERCTL_OVERRIDES)/infrastructure-beskar7/$(VERSION)"
 	@echo "install with: clusterctl init --infrastructure beskar7:$(VERSION)  (provider 'beskar7' must be in your clusterctl config, see docs/installation.md)"
 

@@ -5,8 +5,11 @@ Each release ships two workload cluster templates next to `infrastructure-compon
 
 | Template | Flavor | Distribution |
 |---|---|---|
-| `cluster-template.yaml` | (default) | k0s |
-| `cluster-template-k3s.yaml` | `k3s` | k3s |
+| `cluster-template-kairos-k0s.yaml` | `kairos-k0s` | k0s |
+| `cluster-template-kairos-k3s.yaml` | `kairos-k3s` | k3s |
+
+Neither is the default template, so `clusterctl generate cluster` needs `--flavor`. Without it clusterctl looks for
+`cluster-template.yaml`, which no release ships, and fails.
 
 The two files differ only in `distribution` and the worker token field (`workerTokenSecretRef` for k0s,
 `k3sTokenSecretRef` for k3s). Both render a `Cluster`, a `Beskar7Cluster`, a `KairosControlPlane` with its
@@ -80,7 +83,7 @@ clusterctl fills `CLUSTER_NAME`, `NAMESPACE`, `KUBERNETES_VERSION`, `CONTROL_PLA
 |---|---|---|
 | `CLUSTER_NAME` | required | Cluster name; every object is named from it. |
 | `NAMESPACE` | required | Namespace of every object. It must already exist. |
-| `KUBERNETES_VERSION` | required | `v1.34.8+k0s.0` form for the k0s template, `v1.34.3+k3s3` form for the k3s flavor. Informational: the real version is the one baked into the image. |
+| `KUBERNETES_VERSION` | required | `v1.34.8+k0s.0` form for the `kairos-k0s` flavor, `v1.34.3+k3s3` form for `kairos-k3s`. Informational: the real version is the one baked into the image. |
 | `CONTROL_PLANE_MACHINE_COUNT` | required | Control-plane replicas: 1, 3 or 5. |
 | `WORKER_MACHINE_COUNT` | required | Worker replicas. |
 | `CONTROL_PLANE_ENDPOINT_HOST` | required | Address of the Kubernetes API, see below. |
@@ -110,7 +113,7 @@ export TARGET_IMAGE_DIGEST=sha256:<hex>
 export KAIROS_SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)"
 
 kubectl create namespace demo
-clusterctl generate cluster demo --infrastructure beskar7 \
+clusterctl generate cluster demo --infrastructure beskar7 --flavor kairos-k0s \
   --target-namespace demo \
   --kubernetes-version v1.34.8+k0s.0 \
   --control-plane-machine-count 3 --worker-machine-count 2 \
@@ -118,8 +121,8 @@ clusterctl generate cluster demo --infrastructure beskar7 \
 kubectl apply -f demo.yaml
 ```
 
-For k3s add `--flavor k3s` and a k3s `--kubernetes-version`. `clusterctl generate cluster --list-variables` prints
-the variables of a template.
+For k3s use `--flavor kairos-k3s` and a k3s `--kubernetes-version`. `clusterctl generate cluster --flavor <flavor>
+--list-variables` prints the variables of a template.
 
 ## Worker join token
 

@@ -51,8 +51,8 @@ const sampleNamespace = "tmpl-test"
 // templates maps each shipped template to a Kubernetes version in the form its
 // distribution uses.
 var templates = map[string]string{
-	"cluster-template.yaml":     "v1.34.8+k0s.0",
-	"cluster-template-k3s.yaml": "v1.34.3+k3s3",
+	"cluster-template-kairos-k0s.yaml": "v1.34.8+k0s.0",
+	"cluster-template-kairos-k3s.yaml": "v1.34.3+k3s3",
 }
 
 func sampleValues(kubernetesVersion string) map[string]string {
@@ -143,17 +143,17 @@ func TestTemplateVariablesAreDocumented(t *testing.T) {
 }
 
 func TestTemplatesDifferOnlyByDistribution(t *testing.T) {
-	// The k3s flavor is the k0s template with the distribution swapped; a
+	// The kairos-k3s flavor is the kairos-k0s one with the distribution swapped; a
 	// change made to one file and not the other is a bug.
-	k0s := string(readTemplate(t, "cluster-template.yaml"))
-	k3s := string(readTemplate(t, "cluster-template-k3s.yaml"))
+	k0s := string(readTemplate(t, "cluster-template-kairos-k0s.yaml"))
+	k3s := string(readTemplate(t, "cluster-template-kairos-k3s.yaml"))
 	want := strings.NewReplacer(
 		"distribution: k0s", "distribution: k3s",
 		"workerTokenSecretRef:", "k3sTokenSecretRef:",
-		"Kairos with k0s (default clusterctl template)", "Kairos with k3s (the k3s flavor)",
+		"Kairos with k0s (the kairos-k0s flavor)", "Kairos with k3s (the kairos-k3s flavor)",
 	).Replace(k0s)
 	if want != k3s {
-		t.Error("cluster-template-k3s.yaml differs from cluster-template.yaml in more than the distribution, the token field and the title")
+		t.Error("cluster-template-kairos-k3s.yaml differs from cluster-template-kairos-k0s.yaml in more than the distribution, the token field and the title")
 	}
 }
 
