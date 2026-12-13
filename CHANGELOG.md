@@ -17,6 +17,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - `cmd/mock-inspector --mode=inspect --api-base=<url>` plays an onboarding run's inspector, and the smoke test has a
   layer `3b` for it.
 - `HardwareInventoried=False`, `ReportCleared` when a cleaning run drops an inventoried report.
+- **Ship `clusterctl` workload cluster templates (#355).** Releases attach the flavors `kairos-k0s` and `kairos-k3s`
+  (`cluster-template-kairos-k0s.yaml`, `cluster-template-kairos-k3s.yaml`) next to `infrastructure-components.yaml`,
+  so `clusterctl generate cluster --infrastructure beskar7 --flavor kairos-k0s` renders a cluster with a Kairos
+  control plane and a worker pool. There is no default `cluster-template.yaml`, so `--flavor` is required. They need
+  cluster-api-provider-kairos v0.3.1 or later; see [Cluster templates](docs/cluster-templates.md). CI renders and
+  applies both against a kind cluster, and a test keeps their variables in step with the documented table.
 
 ## [v0.15.1] - 2026-12-12
 
