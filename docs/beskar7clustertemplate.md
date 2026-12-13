@@ -59,8 +59,9 @@ and propagates them onto each generated `Beskar7Cluster`. Other `ObjectMeta` fie
 
 ## Using it from a ClusterClass
 
-See [`examples/clusterclass.yaml`](../examples/clusterclass.yaml) for a complete, applyable `ClusterClass` plus the
-topology `Cluster` that consumes it.
+Each release ships two ClusterClasses built on it, `beskar7-kairos-k0s` and `beskar7-kairos-k3s`; see
+[Cluster templates → ClusterClass](cluster-templates.md#clusterclass). [`examples/clusterclass.yaml`](../examples/clusterclass.yaml)
+shows the Beskar7 half of a class on its own, with the topology `Cluster` that consumes it.
 
 The shape is:
 

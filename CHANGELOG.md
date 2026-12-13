@@ -23,6 +23,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   control plane and a worker pool. There is no default `cluster-template.yaml`, so `--flavor` is required. They need
   cluster-api-provider-kairos v0.3.1 or later; see [Cluster templates](docs/cluster-templates.md). CI renders and
   applies both against a kind cluster, and a test keeps their variables in step with the documented table.
+- **Ship ClusterClasses (#397).** Releases attach the ClusterClasses `beskar7-kairos-k0s` and `beskar7-kairos-k3s`
+  (`clusterclass-beskar7-kairos-k0s.yaml`, `clusterclass-beskar7-kairos-k3s.yaml`) and the flavors
+  `kairos-k0s-clusterclass` and `kairos-k3s-clusterclass`, which render a `Cluster` from them; clusterctl adds the
+  class when the namespace has none. Per-cluster values are class variables: `controlPlaneEndpoint`,
+  `controlPlaneVIPInterface`, `image`, `poolRef`, `controlPlaneHostSelector` and `workerHostSelector` (overridable per
+  MachineDeployment). Changing `image`, `poolRef` or a selector rolls the workers; CAPK replaces control-plane machines
+  only on a Kubernetes version change. Needs Cluster API's `ClusterTopology` feature gate; see
+  [Cluster templates → ClusterClass](docs/cluster-templates.md#clusterclass). CI creates a cluster from each class and
+  checks the generated objects and a template rotation.
 
 ## [v0.15.1] - 2026-12-12
 

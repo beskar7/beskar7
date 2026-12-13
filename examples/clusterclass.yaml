@@ -4,8 +4,8 @@
 # Beskar7ClusterTemplate the class points at, and the Beskar7MachineTemplates its
 # control-plane and worker classes use. The control-plane and bootstrap halves are
 # whatever providers you run — Kubeadm is used below because it is the portable
-# illustration; if you run cluster-api-provider-kairos, substitute its templates
-# and check that it supports ClusterClass before relying on this.
+# illustration. For classes that boot, on cluster-api-provider-kairos, use the
+# ones each release ships (docs/cluster-templates.md#clusterclass).
 #
 # Apply order: the templates, then the ClusterClass, then the Cluster.
 #

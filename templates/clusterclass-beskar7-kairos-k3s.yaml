@@ -1,0 +1,325 @@
+# ClusterClass beskar7-kairos-k3s: Beskar7 workload clusters on Kairos with k3s.
+# Bootstrap and control plane come from cluster-api-provider-kairos; see
+# docs/cluster-templates.md for the prerequisites, the variables and what a
+# variable change rolls out.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: ClusterClass
+metadata:
+  name: beskar7-kairos-k3s
+  namespace: ${NAMESPACE}
+spec:
+  infrastructure:
+    templateRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+      kind: Beskar7ClusterTemplate
+      name: beskar7-kairos-k3s
+  controlPlane:
+    templateRef:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: KairosControlPlaneTemplate
+      name: beskar7-kairos-k3s-control-plane
+    machineInfrastructure:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        name: beskar7-kairos-k3s-control-plane
+  workers:
+    machineDeployments:
+    - class: default-worker
+      bootstrap:
+        templateRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+          kind: KairosConfigTemplate
+          name: beskar7-kairos-k3s-worker
+      infrastructure:
+        templateRef:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+          kind: Beskar7MachineTemplate
+          name: beskar7-kairos-k3s-worker
+  variables:
+  - name: controlPlaneEndpoint
+    required: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        description: Address of the Kubernetes API. With 3 or 5 control planes kube-vip announces it.
+        required: ["host"]
+        properties:
+          host:
+            type: string
+            minLength: 1
+          port:
+            type: integer
+            minimum: 1
+            maximum: 65535
+            default: 6443
+  - name: controlPlaneVIPInterface
+    required: false
+    schema:
+      openAPIV3Schema:
+        type: string
+        minLength: 1
+        description: Interface kube-vip announces the endpoint on, identical on every control-plane host. Needed with 3 or 5 control planes.
+  - name: image
+    required: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        description: The Kairos raw image written to the target disk, and its digest.
+        required: ["url", "digest"]
+        properties:
+          url:
+            type: string
+            pattern: "^https?://[^\\s]+$"
+          digest:
+            type: string
+            pattern: "^sha256:[a-f0-9]{64}$"
+  - name: poolRef
+    required: false
+    schema:
+      openAPIV3Schema:
+        type: string
+        maxLength: 63
+        pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        description: PhysicalHostPool every machine claims its host from, instead of the Cluster's namespace.
+  - name: controlPlaneHostSelector
+    required: false
+    schema:
+      openAPIV3Schema: &hostSelector
+        type: object
+        description: Label selector for the hosts the machines may claim. Replaces the node-role selector of the template.
+        properties:
+          matchLabels:
+            type: object
+            additionalProperties:
+              type: string
+          matchExpressions:
+            type: array
+            items:
+              type: object
+              required: ["key", "operator"]
+              properties:
+                key:
+                  type: string
+                operator:
+                  type: string
+                  enum: ["In", "NotIn", "Exists", "DoesNotExist"]
+                values:
+                  type: array
+                  items:
+                    type: string
+  - name: workerHostSelector
+    required: false
+    schema:
+      openAPIV3Schema: *hostSelector
+  patches:
+  - name: controlPlaneEndpoint
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7ClusterTemplate
+        matchResources:
+          infrastructureCluster: true
+      jsonPatches:
+      - op: add
+        path: /spec/template/spec/controlPlaneEndpoint
+        valueFrom:
+          variable: controlPlaneEndpoint
+  - name: controlPlaneVIP
+    description: kube-vip on 3 or 5 control planes. CAPK renders none for a single node.
+    enabledIf: '{{ if gt (int .builtin.controlPlane.replicas) 1 }}true{{ end }}'
+    definitions:
+    - selector:
+        apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+        kind: KairosControlPlaneTemplate
+        matchResources:
+          controlPlane: true
+      jsonPatches:
+      - op: add
+        path: /spec/template/spec/ha
+        valueFrom:
+          # Without controlPlaneVIPInterface the interface is left out, and CAPK
+          # rejects the control plane instead of running kube-vip on no interface.
+          template: |
+            vip:
+              address: {{ .controlPlaneEndpoint.host | quote }}
+              {{- if .controlPlaneVIPInterface }}
+              interface: {{ .controlPlaneVIPInterface | quote }}
+              {{- end }}
+              mode: ARP
+  - name: image
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          controlPlane: true
+          machineDeploymentClass:
+            names: ["default-worker"]
+      jsonPatches:
+      - op: replace
+        path: /spec/template/spec/targetImageURL
+        valueFrom:
+          variable: image.url
+      - op: replace
+        path: /spec/template/spec/targetImageDigest
+        valueFrom:
+          variable: image.digest
+  - name: poolRef
+    enabledIf: '{{ if .poolRef }}true{{ end }}'
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          controlPlane: true
+          machineDeploymentClass:
+            names: ["default-worker"]
+      jsonPatches:
+      - op: add
+        path: /spec/template/spec/poolRef
+        valueFrom:
+          variable: poolRef
+  - name: controlPlaneHostSelector
+    enabledIf: '{{ if .controlPlaneHostSelector }}true{{ end }}'
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          controlPlane: true
+      jsonPatches:
+      - op: replace
+        path: /spec/template/spec/hostSelector
+        valueFrom:
+          variable: controlPlaneHostSelector
+  - name: workerHostSelector
+    enabledIf: '{{ if .workerHostSelector }}true{{ end }}'
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          machineDeploymentClass:
+            names: ["default-worker"]
+      jsonPatches:
+      - op: replace
+        path: /spec/template/spec/hostSelector
+        valueFrom:
+          variable: workerHostSelector
+  - name: workerBootstrap
+    definitions:
+    - selector:
+        apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+        kind: KairosConfigTemplate
+        matchResources:
+          machineDeploymentClass:
+            names: ["default-worker"]
+      jsonPatches:
+      - op: replace
+        path: /spec/template/spec/kubernetesVersion
+        valueFrom:
+          variable: builtin.machineDeployment.version
+      - op: replace
+        path: /spec/template/spec/serverAddress
+        valueFrom:
+          template: https://{{ .controlPlaneEndpoint.host }}:{{ .controlPlaneEndpoint.port }}
+      # Created by hand once the control plane is up; docs/cluster-templates.md.
+      - op: replace
+        path: /spec/template/spec/k3sTokenSecretRef/name
+        valueFrom:
+          template: '{{ .builtin.cluster.name }}-worker-token'
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7ClusterTemplate
+metadata:
+  name: beskar7-kairos-k3s
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    # The controlPlaneEndpoint patch fills it per Cluster.
+    spec: {}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KairosControlPlaneTemplate
+metadata:
+  name: beskar7-kairos-k3s-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      distribution: k3s
+      # Required by the schema; every control plane gets the Cluster's
+      # spec.topology.version instead.
+      version: ${KUBERNETES_VERSION}
+      machineTemplate: {}
+      kairosConfigTemplate:
+        name: beskar7-kairos-k3s-control-plane
+---
+# Not part of the class: CAPK reads it by name, and every Cluster of the class
+# shares it, so it takes no per-Cluster values. The SSH key is the class's.
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KairosConfigTemplate
+metadata:
+  name: beskar7-kairos-k3s-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      role: control-plane
+      distribution: k3s
+      # CAPK replaces it with the control plane's version.
+      kubernetesVersion: ${KUBERNETES_VERSION}
+      userName: kairos
+      sshPublicKey: "${KAIROS_SSH_PUBLIC_KEY}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: beskar7-kairos-k3s-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      inspectionImageURL: ${INSPECTION_IMAGE_URL}
+      # The image patch replaces both from the image variable.
+      targetImageURL: http://image.invalid/set-by-the-image-variable.raw
+      targetImageDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+      # Without a selector the control plane and the workers race for the same hosts.
+      hostSelector:
+        matchLabels:
+          node-role: control-plane
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: beskar7-kairos-k3s-worker
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      inspectionImageURL: ${INSPECTION_IMAGE_URL}
+      targetImageURL: http://image.invalid/set-by-the-image-variable.raw
+      targetImageDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+      hostSelector:
+        matchLabels:
+          node-role: worker
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KairosConfigTemplate
+metadata:
+  name: beskar7-kairos-k3s-worker
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      role: worker
+      distribution: k3s
+      # The workerBootstrap patch sets these three per Cluster.
+      kubernetesVersion: ${KUBERNETES_VERSION}
+      serverAddress: https://set-by-the-controlPlaneEndpoint-variable.invalid:6443
+      k3sTokenSecretRef:
+        name: set-per-cluster
+        key: token
+      userName: kairos
+      sshPublicKey: "${KAIROS_SSH_PUBLIC_KEY}"

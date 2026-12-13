@@ -1,0 +1,32 @@
+# Beskar7 workload cluster on Kairos with k0s from the ClusterClass
+# beskar7-kairos-k0s (the kairos-k0s-clusterclass flavor). clusterctl adds the
+# class from clusterclass-beskar7-kairos-k0s.yaml when the namespace has none;
+# see docs/cluster-templates.md for the prerequisites and the variables.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+spec:
+  topology:
+    classRef:
+      name: beskar7-kairos-k0s
+    version: ${KUBERNETES_VERSION}
+    controlPlane:
+      replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+    workers:
+      machineDeployments:
+      - class: default-worker
+        name: md-0
+        replicas: ${WORKER_MACHINE_COUNT}
+    variables:
+    - name: controlPlaneEndpoint
+      value:
+        host: ${CONTROL_PLANE_ENDPOINT_HOST}
+        port: ${CONTROL_PLANE_ENDPOINT_PORT:=6443}
+    - name: controlPlaneVIPInterface
+      value: ${CONTROL_PLANE_VIP_INTERFACE}
+    - name: image
+      value:
+        url: ${TARGET_IMAGE_URL}
+        digest: ${TARGET_IMAGE_DIGEST}
