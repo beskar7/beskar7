@@ -53,6 +53,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   passed since the run started, the run ends as if it never reported (`InspectorBooted=False`, `BootTimedOut`), and
   the controller tries once to force the host off. A BMC that does not answer at all is still waited out, and that
   wait does not count: the first boot the BMC refuses once it is back starts the timeout again.
+- **Contract `v5.1`: PCI devices in the inspection report (#345).** The report gains a `pciDevices` list: every
+  PCI function, bridges and SR-IOV virtual functions included, as raw hex `vendorID`, `deviceID` and `classCode` with
+  its `numaNode`, so GPUs, DPUs and accelerators can be told apart. The inspector always sends it, as `[]` when there
+  are none or they cannot be read. The controller decodes the field; recording it in `status.inspectionReport` and
+  matching on it in `hardwareRequirements` come in a later release. Additive: older inspectors keep working. See
+  [`docs/inspector-contract.md`](docs/inspector-contract.md) §6.
 
 ### Changed
 
