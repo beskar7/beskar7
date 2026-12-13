@@ -20,8 +20,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Ship `clusterctl` workload cluster templates (#355).** Releases attach `cluster-template.yaml` (Kairos on k0s) and
   `cluster-template-k3s.yaml` (flavor `k3s`) next to `infrastructure-components.yaml`, so
   `clusterctl generate cluster --infrastructure beskar7` renders a cluster with a Kairos control plane and a worker
-  pool. They need cluster-api-provider-kairos installed; see [Cluster templates](docs/cluster-templates.md). CI renders
-  and applies both against a kind cluster, and a test keeps their variables in step with the documented table.
+  pool. They need cluster-api-provider-kairos v0.3.1 or later; see [Cluster templates](docs/cluster-templates.md).
+  CI renders and applies both against a kind cluster, and a test keeps their variables in step with the documented
+  table.
 
 ## [v0.15.1] - 2026-12-12
 

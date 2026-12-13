@@ -40,7 +40,10 @@ bootstrap data a Kairos cloud-config. [cluster-api-provider-kairos](https://gith
    clusterctl init --bootstrap kairos-io --control-plane kairos-io
    ```
 
-   The templates are written against CAPK v0.2.3.
+   The templates need CAPK v0.3.1 or later. v0.3.0 forms a multi-replica k0s control plane on hosts whose Machines
+   publish no addresses, as Beskar7's don't ([kairos-io/kairos#6291](https://github.com/kairos-io/kairos/issues/6291)),
+   and adds `machineTemplate.spec.infrastructureRef`, which the templates set. v0.3.1 points k0s worker tokens at
+   the control-plane endpoint ([kairos-io/kairos#6292](https://github.com/kairos-io/kairos/issues/6292)).
 
    Each control-plane node pushes its kubeconfig back to the management cluster, so it has to reach the management
    API server. CAPK hands nodes its own in-cluster URL (`https://10.96.0.1:443`) unless you tell it otherwise, and a
@@ -92,7 +95,9 @@ Beskar7 never discovers a control-plane endpoint, so `CONTROL_PLANE_ENDPOINT_HOS
 
 - **3 or 5 control planes:** a free address on the hosts' L2 segment. kube-vip claims it by ARP, so it must be
   unused and reachable from the management cluster and the workers.
-- **1 control plane:** the reserved address of that single host. There is no VIP to announce.
+- **1 control plane:** the reserved address of that single host. There is no VIP to announce. The template still
+  sets `spec.ha.vip`, so `kubectl apply` prints CAPK's warning that kube-vip is not rendered for a single-node
+  control plane. That is expected.
 
 ## Generate and apply
 
@@ -122,21 +127,21 @@ Workers join with a token from the live control plane, which does not exist when
 Secret `${CLUSTER_NAME}-worker-token`, key `token`, in the cluster's namespace once the control plane is up. The
 worker Machines wait on the missing Secret and continue when it appears.
 
-**k0s.** A k0s worker token carries the API server address it joins, and `k0s token create` writes in the address
-of the controller that made it, not the control-plane endpoint. Point it at the endpoint before you store it, so
-the workers do not depend on one controller. From a machine that can SSH to a control-plane node:
+**k0s.** From a machine that can SSH to a control-plane node:
 
 ```bash
-k0s_token=$(ssh kairos@<control-plane-node> 'sudo k0s token create --role=worker' | tr -d '\n')
-printf '%s' "$k0s_token" | base64 -d | gunzip \
-  | sed -E "s#^( *server: ).*#\1https://${CONTROL_PLANE_ENDPOINT_HOST}:${CONTROL_PLANE_ENDPOINT_PORT:-6443}#" \
-  | gzip | base64 -w0 > worker-token
+ssh kairos@<control-plane-node> 'sudo k0s token create --role=worker' | tr -d '\n' > worker-token
 kubectl -n demo create secret generic demo-worker-token --from-file=token=worker-token
-rm -f worker-token; unset k0s_token
+rm -f worker-token
 ```
 
 The token must not end in a newline: CAPK rejects it and the worker never gets bootstrap data. `tr -d '\n'` takes
 care of that.
+
+`k0s token create` writes the address of the controller that ran it into the token. With 3 or 5 control-plane
+replicas, CAPK replaces it with the control-plane endpoint when it renders each worker's bootstrap data, so the
+workers don't depend on that one controller. With one replica the token keeps the controller's address, which is
+the endpoint anyway.
 
 **k3s.** Use the server's node token, `/var/lib/rancher/k3s/server/node-token` on a control-plane node, the same way
 (`--from-file`, no trailing newline). k3s workers join through `serverAddress`, which the template already points at

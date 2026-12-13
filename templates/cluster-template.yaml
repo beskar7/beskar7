@@ -42,10 +42,11 @@ spec:
       interface: ${CONTROL_PLANE_VIP_INTERFACE}
       mode: ARP
   machineTemplate:
-    infrastructureRef:
-      apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
-      kind: Beskar7MachineTemplate
-      name: ${CLUSTER_NAME}-control-plane
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: Beskar7MachineTemplate
+        name: ${CLUSTER_NAME}-control-plane
   kairosConfigTemplate:
     name: ${CLUSTER_NAME}-control-plane
 ---
