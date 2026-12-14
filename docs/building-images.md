@@ -12,8 +12,9 @@ describes are the ones behind the k3s and k0s control-plane runs cited in
 ## What the image has to be
 
 - **A raw disk image** (`.raw` — not a qcow2, not an ISO) with the Kairos partition labels
-  `COS_GRUB`, `COS_OEM` and `COS_RECOVERY`. The inspector locates `COS_OEM` by label after the
-  write ([inspector contract](inspector-contract.md) §9.1).
+  `COS_GRUB`, `COS_OEM` and `COS_RECOVERY`. After the write the inspector looks for `COS_OEM`
+  among the target disk's own partitions only, never across other disks, and aborts if that disk
+  has none ([inspector contract](inspector-contract.md#91-required-steps), step 5.3).
 - **Self-installing.** A raw image from the Kairos tooling carries only the recovery system. Its
   first boot runs from `COS_RECOVERY`, lays out the state partitions and installs the active system
   (`/oem/01_reset.yaml`, written by the build), then reboots into it. Beskar7 relies on this:
