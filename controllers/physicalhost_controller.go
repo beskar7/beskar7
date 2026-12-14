@@ -201,6 +201,11 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	}
 
+	// Written on its own, since the helper's first patch (conditions) is refused while the stored value is invalid.
+	if err := r.patchLegacyContractVersion(ctx, logger, physicalHost); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// Initialize patch helper. A single deferred Patch replaces both r.Update (finalizer)
 	// and r.Status().Update calls — controller-runtime merges spec and status in one round-trip.
 	patchHelper, err := patch.NewHelper(physicalHost, r.Client)

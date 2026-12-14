@@ -41,7 +41,7 @@ rules:
   - list
   - update
   - watch
-# /bootstrap walks the host's Beskar7Machine to its owner Machine.
+# /boot and /bootstrap walk the host's Beskar7Machine to its owner Machine.
 - apiGroups:
   - cluster.x-k8s.io
   resources:

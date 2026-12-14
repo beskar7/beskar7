@@ -439,6 +439,22 @@ var _ = Describe("A failed run's callback token is cut like a Ready one (D-036)"
 			r.DeploymentTimeout = 30 * time.Second
 			provisioningHost(ns.Name, hostName, machineName, infrav1.StateDeploying, nil)
 		}, DeploymentTimedOutReason),
+		Entry("a Generic machine's inspector declared a contract below v5", func() {
+			recreateWithLayout(machineKey, infrav1.TargetImageLayoutGeneric)
+			provisioningHost(ns.Name, hostName, machineName, infrav1.StateInspecting, nil)
+			host := getPhysicalHost(hostKey)
+			host.Status.InspectionPhase = infrav1.InspectionPhaseComplete
+			host.Status.InspectionReport = &infrav1.InspectionReport{Timestamp: metav1.Now(), ContractVersion: "v4.5"}
+			Expect(k8sClient.Status().Update(ctx, host)).To(Succeed())
+		}, infrav1.InspectorContractUnsupportedReason),
+		Entry("a Generic machine's bootstrap data is not cloud-config", func() {
+			recreateWithLayout(machineKey, infrav1.TargetImageLayoutGeneric)
+			secret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: dataSecretName}, secret)).To(Succeed())
+			secret.Data[bootstrapFormatSecretKey] = []byte("ignition")
+			Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+			provisioningHost(ns.Name, hostName, machineName, infrav1.StateInspecting, nil)
+		}, infrav1.BootstrapFormatUnsupportedReason),
 	)
 
 	Context("when the inspector retries a report after the run failed", func() {

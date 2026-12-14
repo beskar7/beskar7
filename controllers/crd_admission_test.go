@@ -29,6 +29,57 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// layoutImmutableMessage is the message of the Beskar7Machine targetImageLayout transition rule.
+const layoutImmutableMessage = "targetImageLayout is immutable"
+
+var _ = Describe("targetImageLayout admission rules", func() {
+	// createMachine stores a Beskar7Machine with the given layout and removes it after the spec.
+	createMachine := func(name string, layout infrav1.TargetImageLayout) *infrav1.Beskar7Machine {
+		m := testPoolMachine(name, "default", "")
+		m.Spec.TargetImageLayout = layout
+		Expect(k8sClient.Create(ctx, m)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, m))).To(Succeed()) })
+		return m
+	}
+	// setLayout updates the stored machine to layout and returns the API server's answer.
+	setLayout := func(m *infrav1.Beskar7Machine, layout infrav1.TargetImageLayout) error {
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(m), m)).To(Succeed())
+		m.Spec.TargetImageLayout = layout
+		return k8sClient.Update(ctx, m)
+	}
+
+	It("lets an unset layout be set to Kairos and back, since both mean Kairos", func() {
+		m := createMachine("crd-layout-unset", "")
+		Expect(setLayout(m, infrav1.TargetImageLayoutKairos)).To(Succeed())
+		Expect(setLayout(m, "")).To(Succeed())
+	})
+
+	It("refuses a change between Kairos and Generic, either way", func() {
+		kairos := createMachine("crd-layout-kairos", "")
+		Expect(setLayout(kairos, infrav1.TargetImageLayoutGeneric)).To(MatchError(ContainSubstring(layoutImmutableMessage)))
+
+		generic := createMachine("crd-layout-generic", infrav1.TargetImageLayoutGeneric)
+		Expect(setLayout(generic, infrav1.TargetImageLayoutKairos)).To(MatchError(ContainSubstring(layoutImmutableMessage)))
+		Expect(setLayout(generic, "")).To(MatchError(ContainSubstring(layoutImmutableMessage)))
+	})
+
+	It("lets a template change the layout, so ClusterClass can rotate it", func() {
+		tmpl := &infrav1.Beskar7MachineTemplate{
+			ObjectMeta: metav1.ObjectMeta{Name: "crd-layout-template", Namespace: "default"},
+			Spec: infrav1.Beskar7MachineTemplateSpec{
+				Template: infrav1.Beskar7MachineTemplateResource{Spec: testPoolMachine("unused", "default", "").Spec},
+			},
+		}
+		Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tmpl))).To(Succeed()) })
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(tmpl), tmpl)).To(Succeed())
+		tmpl.Spec.Template.Spec.TargetImageLayout = infrav1.TargetImageLayoutGeneric
+		Expect(k8sClient.Update(ctx, tmpl.DeepCopy(), client.DryRunAll)).To(Succeed())
+		Expect(k8sClient.Update(ctx, tmpl)).To(Succeed())
+	})
+})
+
 var _ = Describe("PhysicalHostPool admission rules", func() {
 	It("keeps poolRef from being added, changed or removed", func() {
 		withPool := testPoolMachine("crd-pool-machine", "default", poolTestPool)

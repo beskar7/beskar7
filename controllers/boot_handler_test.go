@@ -102,6 +102,16 @@ func bootTestFixture(testNs string) (
 	string, /* bearerToken plaintext */
 	string, /* nonce plaintext */
 ) {
+	return bootTestFixtureWithLayout(testNs, "")
+}
+
+// bootTestFixtureWithLayout is bootTestFixture with a Beskar7Machine created with layout, which cannot change later.
+func bootTestFixtureWithLayout(testNs string, layout infrav1.TargetImageLayout) (
+	*infrav1.PhysicalHost,
+	*infrav1.Beskar7Machine,
+	string, /* bearerToken plaintext */
+	string, /* nonce plaintext */
+) {
 	By("creating PhysicalHost")
 	ph := &infrav1.PhysicalHost{
 		ObjectMeta: metav1.ObjectMeta{
@@ -127,6 +137,7 @@ func bootTestFixture(testNs string) (
 			InspectionImageURL: "https://boot.example.com/inspect",
 			TargetImageURL:     "https://boot.example.com/kairos.tar.gz",
 			TargetImageDigest:  bootTestDigest,
+			TargetImageLayout:  layout,
 		},
 	}
 	Expect(k8sClient.Create(ctx, b7m)).To(Succeed())

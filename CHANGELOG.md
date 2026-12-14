@@ -37,6 +37,41 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   control-plane `KairosConfigTemplate` (kairos-io/kairos#6336). See
   [Cluster templates → ClusterClass](docs/cluster-templates.md#clusterclass). CI creates a cluster from each class and
   checks the generated objects and a template rotation, then deletes a cluster and creates another from the same class.
+- **`Beskar7Machine.spec.targetImageLayout`, for cloud images that are not Kairos (#330).** `Kairos` (the default,
+  also when unset) keeps the `COS_OEM` inject and renders the same `/boot` script as before. `Generic` renders
+  `beskar7.layout=generic beskar7.hostname=<owner Machine>` (contract `v5`), and the inspector writes `user-data`,
+  `meta-data` and `network-config` to a cloud-init config drive at the end of the target disk, for Ubuntu, Debian or
+  RHEL-like images. The Node gets its providerID from the bootstrap template (`{{ ds.meta_data.provider_id }}`) or,
+  opt-in, from the controller (#297). See [`examples/generic-cloud-image.yaml`](examples/generic-cloud-image.yaml).
+- **A `Generic` machine needs a `Machine` name that is a single DNS label (#330).** Its owner `Machine` name becomes
+  `beskar7.hostname` and the host's `local-hostname`. A name with dots, uppercase letters or more than 63 bytes fails
+  the machine with `InvalidMachineHostname` before it claims a host. `Kairos` machines are not checked.
+- **A `Generic` machine needs a bootstrap Secret in `cloud-config` format (#330).** A Secret whose `format` is
+  anything else (`ignition`) fails the machine with `BootstrapFormatUnsupported`, right after the claim, instead of
+  booting a host whose image can't use it. A Secret without a `format` key passes. `Kairos` machines are not
+  checked.
+- **`/bootstrap` is gated on the inspector's contract for `Generic` machines (#330).** The controller records the
+  report's `contractVersion` on `PhysicalHost.status.inspectionReport.contractVersion`, serves `/bootstrap` for a
+  `Generic` machine only once this run's report declared `v5` or later, and fails the machine with
+  `InspectorContractUnsupported` when it declared less. An older inspector therefore never writes the disk of a
+  `Generic` machine. `Kairos` machines are not gated and keep working with a `v4.x` inspector.
+
+### Changed
+
+- **`PhysicalHost.status.inspectionReport.contractVersion` is validated (#330).** It must match
+  `^v[0-9]{1,4}(\.[0-9]{1,4}){0,2}$`, at most 16 bytes. A report declaring anything else, such as `v5.0.0-rc.1`, is
+  recorded as `""`, so a `Generic` machine fails with `InspectorContractUnsupported` (declared `""`). This also covers
+  a report stored by a manager that is not upgraded yet. A value stored before the upgrade is cleared on the host's
+  next reconcile.
+- **`Beskar7Machine.spec.targetImageLayout` is immutable (#330).** Unset and `Kairos` count as the same value. A
+  `Beskar7MachineTemplate` can still change it, so a `ClusterClass` can rotate it.
+
+### Fixed
+
+- **A terminal bootstrap data failure is kept.** `BootstrapDataUnavailable` and `BootstrapFormatUnsupported` marked
+  the machine `Failed`, and the same pass went on into the host state machine, which overwrote the phase. The machine
+  now stops at the failure. The bootstrap data Secret is checked only until the machine is provisioned
+  (`spec.providerID` set), so deleting or changing it later never fails a serving node.
 
 ## [v0.15.1] - 2026-12-12
 

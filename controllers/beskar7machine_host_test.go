@@ -605,6 +605,40 @@ var _ = Describe("Host claim honours placement: failure domain and hostSelector"
 		Expect(consumerOf(c, "a-free")).To(BeNil(), "nothing may be claimed on the way to a terminal failure")
 	})
 
+	It("Generic: a Machine name that is not a DNS label is a terminal failure and claims nothing", func() {
+		c := newClientWith(availableHost("a-free", ""))
+		r := &Beskar7MachineReconciler{Client: c, Scheme: scheme.Scheme, Log: ctrl.Log.WithName("hostname-test")}
+		b7m := newMachine()
+		b7m.Spec.TargetImageLayout = infrav1.TargetImageLayoutGeneric
+		machine := &clusterv1.Machine{
+			ObjectMeta: metav1.ObjectMeta{Name: "a.b", Namespace: "default"},
+			Spec:       clusterv1.MachineSpec{ClusterName: "fake-cluster"},
+		}
+
+		result, err := r.reconcileNormal(context.Background(), r.Log, b7m, machine)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.IsZero()).To(BeTrue(), "a terminal failure must not requeue")
+		Expect(isTerminallyFailed(b7m)).To(BeTrue())
+		Expect(conditions.GetReason(b7m, infrav1.InfrastructureReadyCondition)).To(Equal(infrav1.InvalidMachineHostnameReason))
+		Expect(consumerOf(c, "a-free")).To(BeNil(), "nothing may be claimed on the way to a terminal failure")
+	})
+
+	It("Kairos: a Machine name that is not a DNS label is not checked", func() {
+		c := newClientWith(availableHost("a-free", ""))
+		r := &Beskar7MachineReconciler{Client: c, Scheme: scheme.Scheme, Log: ctrl.Log.WithName("hostname-test")}
+		b7m := newMachine()
+		b7m.Spec.TargetImageLayout = infrav1.TargetImageLayoutKairos
+		machine := &clusterv1.Machine{
+			ObjectMeta: metav1.ObjectMeta{Name: "a.b", Namespace: "default"},
+			Spec:       clusterv1.MachineSpec{ClusterName: "fake-cluster"},
+		}
+
+		_, _ = r.reconcileNormal(context.Background(), r.Log, b7m, machine)
+		Expect(isTerminallyFailed(b7m)).To(BeFalse())
+		Expect(conditions.GetReason(b7m, infrav1.InfrastructureReadyCondition)).NotTo(Equal(infrav1.InvalidMachineHostnameReason))
+		Expect(consumerOf(c, "a-free")).NotTo(BeNil(), "a Kairos machine claims as before")
+	})
+
 	It("reports NoMatchingPhysicalHost rather than WaitingForPhysicalHost when hosts exist outside the domain", func() {
 		c := newClientWith(availableHost("a-other-zone", "rack-2"))
 		r := &Beskar7MachineReconciler{Client: c, Scheme: scheme.Scheme, Log: ctrl.Log.WithName("fd-test")}

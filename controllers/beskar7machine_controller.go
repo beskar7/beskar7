@@ -363,6 +363,11 @@ func (r *Beskar7MachineReconciler) reconcileNormal(ctx context.Context, logger l
 		return ctrl.Result{}, err
 	}
 
+	// A Generic machine whose Machine name cannot be its hostname fails before it holds any hardware.
+	if !r.ensureMachineHostname(logger, b7machine, machine) {
+		return ctrl.Result{}, nil
+	}
+
 	// A machine that names its image digest by URL has it resolved and pinned
 	// before it claims anything, so a URL that does not resolve never holds
 	// hardware (D-038).
@@ -454,6 +459,10 @@ func (r *Beskar7MachineReconciler) reconcileNormal(ctx context.Context, logger l
 			internalmetrics.RecordError("beskar7machine", b7machine.Namespace, internalmetrics.ErrorTypeTransient)
 		}
 		return result, err
+	}
+	// A terminal bootstrap failure returns a zero result, and the state machine below would overwrite its Phase.
+	if isTerminallyFailed(b7machine) {
+		return ctrl.Result{}, nil
 	}
 
 	// Handle based on PhysicalHost state and inspection status
