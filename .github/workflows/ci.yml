@@ -749,6 +749,14 @@ jobs:
           if grep -q '\${' "/tmp/$name.yaml"; then
             echo "unresolved clusterctl variable in the $name template:"; grep '\${' "/tmp/$name.yaml"; exit 1
           fi
+          # Available doesn't mean the Kairos webhooks answer yet. Retry a server-side
+          # dry run, which calls them without creating anything, while the only error
+          # is a webhook that can't be reached.
+          for i in $(seq 1 30); do
+            if out=$(kubectl apply --dry-run=server -f "/tmp/$name.yaml" 2>&1); then break; fi
+            if ! grep -q 'failed calling webhook' <<< "$out" || [ "$i" = 30 ]; then echo "$out"; exit 1; fi
+            sleep 5
+          done
           kubectl apply -f "/tmp/$name.yaml"
           kubectl -n "$name" get kairoscontrolplane "$name-control-plane"
           kubectl -n "$name" get beskar7cluster "$name"
