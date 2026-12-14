@@ -433,7 +433,6 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	setTrue(physicalHost, infrav1.RedfishConnectionReadyCondition, infrav1.RedfishConnectedReason)
 
 	r.applyRunAnnotations(ctx, logger, physicalHost)
-	r.ignoreInspectionRequest(logger, physicalHost)
 
 	// Determine state based on ConsumerRef
 	if physicalHost.Spec.ConsumerRef != nil {
@@ -452,7 +451,10 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		// edge. Re-asserting an unchanged status leaves lastTransitionTime alone.
 		setFalse(physicalHost, infrav1.HostAvailableCondition, infrav1.HostClaimedReason,
 			"Claimed by %s %s", physicalHost.Spec.ConsumerRef.Kind, physicalHost.Spec.ConsumerRef.Name)
+		// Runs after the state is set, so the event names the claimed state.
+		r.ignoreInspectionRequest(logger, physicalHost)
 	} else {
+		r.ignoreInspectionRequest(logger, physicalHost)
 		switch {
 		case physicalHost.Status.State == infrav1.StateOnboarding:
 			return r.reconcileOnboarding(ctx, hostRunPass{

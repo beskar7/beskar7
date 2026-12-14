@@ -443,7 +443,7 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 			Expect(ignored).To(HaveLen(1), "one event per request change")
 			Expect(ignored[0].EventType).To(Equal(corev1.EventTypeWarning))
 			Expect(ignored[0].Action).To(Equal(eventActionOnboard))
-			Expect(ignored[0].Note).To(Equal(`Ignored spec.inspection.request "1": the host is claimed (no state yet)`))
+			Expect(ignored[0].Note).To(Equal(`Ignored spec.inspection.request "1": the host is claimed (state InUse)`))
 		})
 
 		It("emits OnboardingRequestIgnored when a request comes during a run", func() {
