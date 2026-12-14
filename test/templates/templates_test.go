@@ -51,6 +51,7 @@ const sampleNamespace = "tmpl-test"
 // templates maps each shipped template to a Kubernetes version in the form its
 // distribution's kubelet reports (docs/cluster-templates.md, The Kubernetes version).
 var templates = map[string]string{
+	"cluster-template.yaml":                         "v1.34.3",
 	"cluster-template-kairos-k0s.yaml":              "v1.34.8+k0s",
 	"cluster-template-kairos-k3s.yaml":              "v1.34.3+k3s3",
 	"cluster-template-kairos-k0s-clusterclass.yaml": "v1.34.8+k0s",
@@ -70,7 +71,23 @@ func sampleValues(kubernetesVersion string) map[string]string {
 		"TARGET_IMAGE_URL":            "http://192.0.2.1:8090/kairos.raw",
 		"TARGET_IMAGE_DIGEST":         "sha256:" + strings.Repeat("0", 64),
 		"KAIROS_SSH_PUBLIC_KEY":       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample test",
+		"SSH_PUBLIC_KEY":              "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample test",
 	}
+}
+
+// family is the value of the Templates column of the docs/cluster-templates.md
+// variables table, besides "all", that covers a template.
+func family(name string) string {
+	if strings.Contains(name, "kairos") {
+		return "Kairos"
+	}
+	return "kubeadm"
+}
+
+// documentedVariable is one row of the docs/cluster-templates.md variables table.
+type documentedVariable struct {
+	def       string // "" when the variable is required
+	templates string // "all", "Kairos" or "kubeadm"
 }
 
 func readTemplate(t *testing.T, name string) []byte {
@@ -124,16 +141,15 @@ func sources(t *testing.T, name string) []string {
 	return []string{name}
 }
 
-// documentedVariables parses the variables table of docs/cluster-templates.md
-// into name -> default ("" when the variable is required).
-func documentedVariables(t *testing.T) map[string]string {
+// documentedVariables parses the variables table of docs/cluster-templates.md.
+func documentedVariables(t *testing.T) map[string]documentedVariable {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "docs", "cluster-templates.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := regexp.MustCompile("^\\| `([A-Z][A-Z0-9_]*)` \\| (required|`([^`]*)`) \\|")
-	vars := map[string]string{}
+	row := regexp.MustCompile("^\\| `([A-Z][A-Z0-9_]*)` \\| (required|`([^`]*)`) \\| (all|Kairos|kubeadm) \\|")
+	vars := map[string]documentedVariable{}
 	inSection := false
 	for _, line := range strings.Split(string(raw), "\n") {
 		if strings.HasPrefix(line, "## ") {
@@ -147,7 +163,7 @@ func documentedVariables(t *testing.T) map[string]string {
 			if _, dup := vars[m[1]]; dup {
 				t.Fatalf("variable %s is documented twice", m[1])
 			}
-			vars[m[1]] = m[3]
+			vars[m[1]] = documentedVariable{def: m[3], templates: m[4]}
 		}
 	}
 	if len(vars) == 0 {
@@ -170,23 +186,24 @@ func TestTemplateVariablesAreDocumented(t *testing.T) {
 				found[v] = def
 			}
 		}
+		covers := func(d documentedVariable) bool { return d.templates == "all" || d.templates == family(name) }
 		for v, def := range found {
 			want, ok := documented[v]
-			if !ok {
-				t.Errorf("%s: variable %s is not in the docs/cluster-templates.md table", name, v)
+			if !ok || !covers(want) {
+				t.Errorf("%s: variable %s is not in the docs/cluster-templates.md table for %s templates", name, v, family(name))
 				continue
 			}
 			got := ""
 			if def != nil {
 				got = *def
 			}
-			if got != want {
-				t.Errorf("%s: variable %s has default %q in the template but %q in the docs", name, v, got, want)
+			if got != want.def {
+				t.Errorf("%s: variable %s has default %q in the template but %q in the docs", name, v, got, want.def)
 			}
 		}
-		for v := range documented {
-			if _, ok := found[v]; !ok {
-				t.Errorf("%s: documented variable %s is not used by the template", name, v)
+		for v, d := range documented {
+			if _, ok := found[v]; !ok && covers(d) {
+				t.Errorf("%s: documented variable %s (%s) is not used by the template", name, v, d.templates)
 			}
 		}
 	}

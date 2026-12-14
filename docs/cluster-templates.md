@@ -1,17 +1,20 @@
 # Cluster templates for clusterctl
 
-Each release ships four workload cluster templates and two ClusterClasses next to `infrastructure-components.yaml`,
+Each release ships five workload cluster templates and two ClusterClasses next to `infrastructure-components.yaml`,
 so `clusterctl generate cluster` can render a Beskar7 cluster:
 
 | Template | Flavor | Distribution | ClusterClass |
 |---|---|---|---|
+| `cluster-template.yaml` | none (the default) | kubeadm on a cloud image | none |
 | `cluster-template-kairos-k0s.yaml` | `kairos-k0s` | k0s | none |
 | `cluster-template-kairos-k3s.yaml` | `kairos-k3s` | k3s | none |
 | `cluster-template-kairos-k0s-clusterclass.yaml` | `kairos-k0s-clusterclass` | k0s | `beskar7-kairos-k0s` (`clusterclass-beskar7-kairos-k0s.yaml`) |
 | `cluster-template-kairos-k3s-clusterclass.yaml` | `kairos-k3s-clusterclass` | k3s | `beskar7-kairos-k3s` (`clusterclass-beskar7-kairos-k3s.yaml`) |
 
-None is the default template, so `clusterctl generate cluster` needs `--flavor`. Without it clusterctl looks for
-`cluster-template.yaml`, which no release ships, and fails.
+`cluster-template.yaml` is the default: `clusterctl generate cluster` without `--flavor` renders it. It renders a
+`Cluster`, a `Beskar7Cluster`, a `KubeadmControlPlane` with its `Beskar7MachineTemplate`, and a worker
+`MachineDeployment` with its own `Beskar7MachineTemplate` and `KubeadmConfigTemplate`. The control plane runs kube-vip
+for the endpoint.
 
 The `kairos-k0s` and `kairos-k3s` files differ only in `distribution` and the worker token field
 (`workerTokenSecretRef` for k0s, `k3sTokenSecretRef` for k3s). Both render a `Cluster`, a `Beskar7Cluster`, a
@@ -20,18 +23,36 @@ with its own `Beskar7MachineTemplate` and `KairosConfigTemplate`. The `-clusterc
 `Cluster` that names a ClusterClass, and Cluster API generates the rest from the class; see
 [ClusterClass](#clusterclass).
 
-The templates use Kairos because the inspector writes the Cluster API bootstrap data verbatim into the target image's
-`COS_OEM` partition ([inspector contract](inspector-contract.md) section 9.1), so the target OS must be Kairos and the
-bootstrap data a Kairos cloud-config. [cluster-api-provider-kairos](https://github.com/kairos-io/cluster-api-provider-kairos)
-(CAPK) produces it. There is no kubeadm template.
+The two kinds of template put the bootstrap data in different places, so each needs its own kind of image:
+
+- **The default template** uses a cloud image with `targetImageLayout: Generic`. The inspector adds a cloud-init
+  NoCloud config drive at the end of the target disk and writes the bootstrap data there
+  ([inspector contract](inspector-contract.md) section 9.5). Cluster API's kubeadm bootstrap provider produces it,
+  and `clusterctl init` installs that provider by default.
+- **The Kairos templates** use Kairos, because the inspector writes the bootstrap data verbatim into the target
+  image's `COS_OEM` partition (section 9.1), so the bootstrap data must be a Kairos cloud-config.
+  [cluster-api-provider-kairos](https://github.com/kairos-io/cluster-api-provider-kairos) (CAPK) produces it.
 
 ## Prerequisites
 
 1. **Beskar7 installed with clusterctl**, as in [Installation](installation.md#install-via-clusterctl). Set
    `--bootstrap-url-base` (clusterctl: `BESKAR7_BOOTSTRAP_URL_BASE`) to an address the hosts can reach, or they
    cannot fetch their bootstrap data.
-2. **CAPK installed with clusterctl.** CAPK registers upstream as `kairos-io`, one bootstrap and one control-plane
-   provider. clusterctl v1.15 and later know it. On v1.13 and v1.14, add it to `~/.cluster-api/clusterctl.yaml`:
+2. **For the default template, a kubeadm cloud image and a contract v5 inspector.** The image, served at
+   `TARGET_IMAGE_URL`, must:
+   - have kubeadm, the kubelet and containerd installed, at `KUBERNETES_VERSION`. The control plane pulls its images
+     and kube-vip (`ghcr.io/kube-vip/kube-vip:v1.3.2`) unless the image has them;
+   - run cloud-init with `NoCloud` in its datasource list, so it reads the `CIDATA` config drive. Generic cloud
+     images do, cloud-specific builds do not;
+   - be a raw whole-disk image with a GPT partition table (an MBR one works only on disks up to 2 TiB).
+
+   Kubernetes [image-builder](https://github.com/kubernetes-sigs/image-builder) builds one, for example with
+   `make build-raw-ubuntu-2404-efi` in `images/capi`. The inspection image at `INSPECTION_IMAGE_URL` must implement
+   contract `v5` or later, or the machines fail with `InspectorContractUnsupported`; see
+   [Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic) for what the `Generic` layout needs.
+3. **For the Kairos templates, CAPK installed with clusterctl.** CAPK registers upstream as `kairos-io`, one
+   bootstrap and one control-plane provider. clusterctl v1.15 and later know it. On v1.13 and v1.14, add it to
+   `~/.cluster-api/clusterctl.yaml`:
 
    ```yaml
    providers:
@@ -64,7 +85,7 @@ bootstrap data a Kairos cloud-config. [cluster-api-provider-kairos](https://gith
      deployment/capi-kairos-bootstrap-controller-manager \
      KAIROS_MANAGEMENT_API_OVERRIDE=https://<management-api-address>:6443
    ```
-3. **A Kairos target image with Beskar7's image-side stages**, served at `TARGET_IMAGE_URL`
+4. **For the Kairos templates, a Kairos target image with Beskar7's image-side stages**, served at `TARGET_IMAGE_URL`
    ([building an image](building-images.md)):
    - the provider-ID stage, which sets `Node.spec.providerID` to `b7://<namespace>/<host>`:
      [`examples/kairos-k0s-providerid-stage.yaml`](../examples/kairos-k0s-providerid-stage.yaml) for k0s,
@@ -72,11 +93,11 @@ bootstrap data a Kairos cloud-config. [cluster-api-provider-kairos](https://gith
    - for a k0s image only, the start gate
      [`examples/kairos-k0s-start-gate.yaml`](../examples/kairos-k0s-start-gate.yaml). Without it a multi-replica
      k0s control plane does not form.
-4. **`PhysicalHost`s in the cluster's namespace, labelled `node-role: control-plane` or `node-role: worker`.** The
+5. **`PhysicalHost`s in the cluster's namespace, labelled `node-role: control-plane` or `node-role: worker`.** The
    machine templates select on those labels, so a control plane never claims a worker's host. With no matching
    host the Machines wait with `NoMatchingPhysicalHost`.
-5. **The namespace.** The templates assume `${NAMESPACE}` exists and put every object in it.
-6. **For the `-clusterclass` flavors, Cluster API's topology controller.** It is off by default: install Cluster API
+6. **The namespace.** The templates assume `${NAMESPACE}` exists and put every object in it.
+7. **For the `-clusterclass` flavors, Cluster API's topology controller.** It is off by default: install Cluster API
    with `CLUSTER_TOPOLOGY=true clusterctl init`, or set `--feature-gates=ClusterTopology=true` on
    `capi-controller-manager`. Without it a Cluster made from a class is accepted and then never reconciled.
 
@@ -85,44 +106,75 @@ bootstrap data a Kairos cloud-config. [cluster-api-provider-kairos](https://gith
 clusterctl fills `CLUSTER_NAME`, `NAMESPACE`, `KUBERNETES_VERSION`, `CONTROL_PLANE_MACHINE_COUNT` and
 `WORKER_MACHINE_COUNT` from the command line (the cluster name argument, `--target-namespace`, `--kubernetes-version`,
 `--control-plane-machine-count`, `--worker-machine-count`); set every other variable in the environment or in
-`clusterctl.yaml`.
+`clusterctl.yaml`. The Templates column says which templates use a variable: `all`, the default `kubeadm` one, or the
+`Kairos` ones.
 
-| Variable | Required / default | Meaning |
-|---|---|---|
-| `CLUSTER_NAME` | required | Cluster name; every object is named from it. |
-| `NAMESPACE` | required | Namespace of every object. It must already exist. |
-| `KUBERNETES_VERSION` | required | The version the image's kubelet reports, exactly: `v1.34.8+k0s` for k0s, `v1.34.3+k3s3` for k3s. See [The Kubernetes version](#the-kubernetes-version). |
-| `CONTROL_PLANE_MACHINE_COUNT` | required | Control-plane replicas: 1, 3 or 5. |
-| `WORKER_MACHINE_COUNT` | required | Worker replicas. |
-| `CONTROL_PLANE_ENDPOINT_HOST` | required | Address of the Kubernetes API, see below. |
-| `CONTROL_PLANE_ENDPOINT_PORT` | `6443` | Port of the Kubernetes API. |
-| `CONTROL_PLANE_VIP_INTERFACE` | required | Interface kube-vip announces the VIP on, identical on every control-plane host (check with `ip link` on the image). Ignored with one replica, but still required. |
-| `INSPECTION_IMAGE_URL` | required | Base URL of the inspection image (`vmlinuz` and `initrd.img`). |
-| `TARGET_IMAGE_URL` | required | URL of the Kairos raw image for the target disk. |
-| `TARGET_IMAGE_DIGEST` | required | `sha256:<hex>` digest of that image. |
-| `KAIROS_SSH_PUBLIC_KEY` | required | SSH public key for the `kairos` user; every Kairos config needs one credential. |
+| Variable | Required / default | Templates | Meaning |
+|---|---|---|---|
+| `CLUSTER_NAME` | required | all | Cluster name; every object is named from it. With the kubeadm template at most 43 characters and no dots, so that every Machine name is a single DNS label ([Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic)). |
+| `NAMESPACE` | required | all | Namespace of every object. It must already exist. |
+| `KUBERNETES_VERSION` | required | all | The version the image's kubelet reports, exactly: for example `v1.34.3` for kubeadm, `v1.34.8+k0s` for k0s, `v1.34.3+k3s3` for k3s. See [The Kubernetes version](#the-kubernetes-version). |
+| `CONTROL_PLANE_MACHINE_COUNT` | required | all | Control-plane replicas: 1, 3 or 5. |
+| `WORKER_MACHINE_COUNT` | required | all | Worker replicas. |
+| `CONTROL_PLANE_ENDPOINT_HOST` | required | all | Address of the Kubernetes API, see below. |
+| `CONTROL_PLANE_ENDPOINT_PORT` | `6443` | all | Port of the Kubernetes API. |
+| `CONTROL_PLANE_VIP_INTERFACE` | required | all | Interface kube-vip announces the VIP on, identical on every control-plane host (check with `ip link` on the image). The Kairos templates ignore it with one replica, but still require it. |
+| `INSPECTION_IMAGE_URL` | required | all | Base URL of the inspection image (`vmlinuz` and `initrd.img`). |
+| `TARGET_IMAGE_URL` | required | all | URL of the raw image for the target disk: a kubeadm cloud image or a Kairos image. |
+| `TARGET_IMAGE_DIGEST` | required | all | `sha256:<hex>` digest of that image. |
+| `SSH_PUBLIC_KEY` | required | kubeadm | SSH public key for the `capb7` user, which has passwordless sudo. |
+| `POD_CIDR` | `10.244.0.0/16` | kubeadm | Pod network. It must not overlap the hosts' network or `SERVICE_CIDR`. |
+| `SERVICE_CIDR` | `10.96.0.0/12` | kubeadm | Service network. |
+| `KAIROS_SSH_PUBLIC_KEY` | required | Kairos | SSH public key for the `kairos` user; every Kairos config needs one credential. |
 
 Beskar7 never discovers a control-plane endpoint, so `CONTROL_PLANE_ENDPOINT_HOST` is always yours to provide:
 
-- **3 or 5 control planes:** a free address on the hosts' L2 segment. kube-vip claims it by ARP, so it must be
-  unused and reachable from the management cluster and the workers.
-- **1 control plane:** the reserved address of that single host. There is no VIP to announce. The `kairos-k0s` and
-  `kairos-k3s` templates still set `spec.ha.vip`, so `kubectl apply` prints CAPK's warning that kube-vip is not
-  rendered for a single-node control plane. That is expected. The ClusterClasses leave `spec.ha` out with one replica.
+- **The kubeadm template:** a free address on the hosts' L2 segment, with any number of control planes. kube-vip runs
+  on every control-plane node and claims it by ARP, so it must be unused and reachable from the management cluster
+  and the workers.
+- **The Kairos templates, 3 or 5 control planes:** a free address, as for kubeadm.
+- **The Kairos templates, 1 control plane:** the reserved address of that single host. There is no VIP to announce.
+  The `kairos-k0s` and `kairos-k3s` templates still set `spec.ha.vip`, so `kubectl apply` prints CAPK's warning that
+  kube-vip is not rendered for a single-node control plane. That is expected. The ClusterClasses leave `spec.ha` out
+  with one replica.
 
 ### The Kubernetes version
 
 `KUBERNETES_VERSION` must be the version the image's kubelet reports, character for character: the `VERSION`
-column of `kubectl get nodes` for a node running that image. CAPK installs nothing from it, because the image already
-runs Kubernetes, but Cluster API v1.14 and later compare it with the kubelet's version as plain strings
+column of `kubectl get nodes` for a node running that image. The kubelet comes with the image, not from this value,
+and Cluster API v1.14 and later compare the two as plain strings
 ([kubernetes-sigs/cluster-api#14086](https://github.com/kubernetes-sigs/cluster-api/issues/14086)). On a mismatch
 the MachineDeployment never reports its workers up to date, and Cluster API refuses every later change of a
 ClusterClass cluster's `spec.topology.version`.
 
-For k0s that is not the release name: k0s `v1.34.8+k0s.0` runs a kubelet that reports `v1.34.8+k0s`, so use
-`v1.34.8+k0s`. k3s reports its release name, for example `v1.34.3+k3s3`.
+For kubeadm it is the upstream version the image was built with, for example `v1.34.3`; kubeadm also deploys the
+control-plane components at that version. For k0s it is not the release name: k0s `v1.34.8+k0s.0` runs a kubelet
+that reports `v1.34.8+k0s`, so use `v1.34.8+k0s`. k3s reports its release name, for example `v1.34.3+k3s3`.
 
 ## Generate and apply
+
+The default template, a kubeadm cluster:
+
+```bash
+export CONTROL_PLANE_ENDPOINT_HOST=192.0.2.50
+export CONTROL_PLANE_VIP_INTERFACE=enp1s0
+export INSPECTION_IMAGE_URL=http://192.0.2.1:8090
+export TARGET_IMAGE_URL=http://192.0.2.1:8090/ubuntu-2404-kube-v1.34.3.raw
+export TARGET_IMAGE_DIGEST=sha256:<hex>
+export SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)"
+
+kubectl create namespace demo
+clusterctl generate cluster demo --infrastructure beskar7 \
+  --target-namespace demo \
+  --kubernetes-version v1.34.3 \
+  --control-plane-machine-count 3 --worker-machine-count 2 \
+  > demo.yaml
+kubectl apply -f demo.yaml
+```
+
+Then install a pod network ([kubeadm: the pod network](#kubeadm-the-pod-network)).
+
+A Kairos cluster on k0s:
 
 ```bash
 export CONTROL_PLANE_ENDPOINT_HOST=192.0.2.50
@@ -144,6 +196,19 @@ kubectl apply -f demo.yaml
 For k3s use `--flavor kairos-k3s` and a k3s `--kubernetes-version`; for a cluster from a ClusterClass,
 `--flavor kairos-k0s-clusterclass` or `--flavor kairos-k3s-clusterclass`. `clusterctl generate cluster --flavor <flavor>
 --list-variables` prints the variables of a template.
+
+## kubeadm: the pod network
+
+A kubeadm cluster has no pod network until you install one: its Nodes stay `NotReady` and CoreDNS stays `Pending`.
+Install a CNI (Calico or Cilium, for example) once the first control-plane Machine is running, configured for
+`POD_CIDR`:
+
+```bash
+clusterctl get kubeconfig demo -n demo > demo.kubeconfig
+kubectl --kubeconfig demo.kubeconfig apply -f <your CNI's manifest>
+```
+
+The Kairos images bring their distribution's own pod network.
 
 ## ClusterClass
 
@@ -232,7 +297,8 @@ change it together with an `image` whose kubelet reports the new version.
 
 ## Worker join token
 
-Workers join with a token from the live control plane, which does not exist when the manifest is applied. Create the
+The kubeadm template needs none: the kubeadm bootstrap provider creates the workers' join tokens. Kairos workers
+join with a token from the live control plane, which does not exist when the manifest is applied. Create the
 Secret `${CLUSTER_NAME}-worker-token`, key `token`, in the cluster's namespace once the control plane is up; a
 cluster from a ClusterClass uses the same name. The
 worker Machines wait on the missing Secret and continue when it appears.

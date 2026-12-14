@@ -6,6 +6,19 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **A default cluster template: kubeadm on a cloud image (#418).** Releases attach `cluster-template.yaml`, so
+  `clusterctl generate cluster --infrastructure beskar7` without `--flavor` renders a cluster with a
+  `KubeadmControlPlane` and a worker `MachineDeployment` on hosts with `targetImageLayout: Generic`; until now
+  `--flavor` was required. It needs only the kubeadm providers `clusterctl init` installs by default, a raw cloud image
+  with kubeadm, the kubelet and containerd (Kubernetes image-builder's `build-raw-ubuntu-2404-efi`, for example), and an
+  inspector at contract `v5`. kube-vip holds the endpoint with any number of control planes. Nodes are named after their
+  Machine and register with the machine's provider ID, both read from the config drive's meta-data. Install a pod
+  network yourself; see [Cluster templates](docs/cluster-templates.md). New variables `SSH_PUBLIC_KEY`, `POD_CIDR`,
+  `SERVICE_CIDR` and `KUBE_VIP_IMAGE`. CI renders and applies it and checks the first control-plane Machine's bootstrap
+  data.
+
 ## [v0.16.0] - 2026-12-15
 
 Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos
