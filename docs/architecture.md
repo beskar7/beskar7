@@ -92,7 +92,11 @@ graph TD
 - `Inspecting` - Running hardware inspection
 - `Deploying` - Inspection passed; the inspector is writing the OS image to disk
 - `Ready` - OS deployment complete (the inspector's provisioned callback was received)
+- `Cleaning` - A released host is booting the inspector in clean mode to wipe its disks (`spec.cleaning.mode: Metadata`)
+- `Onboarding` - An unclaimed host is booting the inspector in inspect mode to report its hardware before any claim (`spec.inspection.request`)
 - `Error` - Problem occurred
+
+`Unknown` and `Enrolling` exist in the API but the controller never sets them. See [State Management](state-management.md).
 
 **Note:** This controller does NOT handle provisioning. It only manages power and tracks state.
 
@@ -107,7 +111,7 @@ graph TD
 - Implements the full inspection + provisioning workflow:
 
 **Phase 1: Claim**
-- Finds an `Available` `PhysicalHost` in the same namespace
+- Finds an `Available` `PhysicalHost`: in the machine's own namespace, or among the members of the `PhysicalHostPool` named by `spec.poolRef`. The claim narrows to hosts that match `spec.hostSelector` and the failure domain CAPI assigned to the `Machine`, and, with `hardwareRequirements.matchAt: Claim`, to hosts whose stored inspection report meets the requirements
 - Claims the PhysicalHost by setting `spec.consumerRef`
 
 **Phase 2: Boot Inspection**
@@ -164,24 +168,48 @@ object, is picked up immediately rather than on the next poll.
 
 **Status Management:**
 - Sets `ControlPlaneEndpointReady` condition
-- Sets overall `status.ready` field
+- Sets overall `status.ready` field and `status.initialization.provisioned` once an endpoint is in effect
 
-### `Inspection Handler`
+### `NodeProviderID` Controller
 
-**HTTP API:** Listens on port 8082
+**Manages:** the `Node.spec.providerID` of workload cluster nodes, for a `Beskar7Cluster` with `spec.setNodeProviderID: true`
 
-**Endpoint:** `POST /api/v1/inspection/{namespace}/{physicalhost-name}`
+The manager always registers this controller. It acts only when started with `--enable-node-provider-id`; with the flag off it only clears a `NodeProviderIDReady` condition left from when the flag was on. See [Beskar7Cluster → Setting Node providerIDs](beskar7cluster.md#setting-node-providerids).
 
-**Responsibilities:**
+### `PhysicalHostPool` Controller
+
+**Manages:** `PhysicalHostPool` Custom Resources
+
+Registered only with `--enable-host-pools`. It keeps a pool's status and holds the pool until no host is claimed through it. See [PhysicalHostPool](physicalhostpool.md).
+
+### Callback server
+
+**HTTP API:** Listens on port 8082 (`--inspection-port`) over HTTPS.
+
+| Route | Auth | Purpose |
+|---|---|---|
+| `POST /api/v1/inspection/{namespace}/{hostName}` | bearer | The inspector's hardware report |
+| `GET /api/v1/bootstrap/{namespace}/{hostName}` | bearer | The machine's bootstrap data |
+| `GET /api/v1/network-data/{namespace}/{hostName}` | bearer | Per-host network data |
+| `POST /api/v1/provisioned/{namespace}/{hostName}` | bearer | The image is written |
+| `POST /api/v1/provision-failed/{namespace}/{hostName}` | bearer | The deploy failed |
+| `POST /api/v1/cleaned/{namespace}/{hostName}` | cleaning run's bearer | The disks are wiped |
+| `POST /api/v1/clean-failed/{namespace}/{hostName}` | cleaning run's bearer | The wipe failed |
+| `GET /api/v1/boot/{namespace}/{hostName}/{nonce}` | boot nonce, rate-limited | The per-host iPXE script |
+| `/healthz` | none | Liveness |
+
+`{hostName}` is the `PhysicalHost` name, not the machine name.
+
+**The inspection route's responsibilities:**
 - Receives hardware inspection reports from inspection images
 - Validates report structure
 - Writes the validated report to a per-host ConfigMap and patches an
   `infrastructure.cluster.x-k8s.io/inspection-result-ref` annotation onto the PhysicalHost,
   together with a binding to the caller's bearer token and the stored report
-  (`inspection-result-ref-binding`; D-034, [Security](security/README.md#3a-callback--and-machine-written-annotations-are-bound-to-the-per-host-token))
+  (`inspection-result-ref-binding`; [Security](security/README.md#3a-callback--and-machine-written-annotations-are-bound-to-the-per-host-token))
 - Does **not** write `PhysicalHost.Status` itself. The `PhysicalHostReconciler` consumes the
   annotation and is the sole writer of `Status.InspectionReport`, `Status.InspectionPhase`
-  and the inspection timestamp (D-005)
+  and the inspection timestamp (each controller owns its own resource's status)
 - That status change is what lets the Beskar7Machine controller continue provisioning
 
 **Authentication:** Token-based (token passed via kernel parameters during iPXE boot)
@@ -196,8 +224,8 @@ Controllers interact with BMCs via an internal Redfish client (`internal/redfish
 type Client interface {
     Close(ctx context.Context)
     GetSystemInfo(ctx context.Context) (*SystemInfo, error)
-    GetPowerState(ctx context.Context) (redfish.PowerState, error)
-    SetPowerState(ctx context.Context, state redfish.PowerState) error
+    GetPowerState(ctx context.Context) (schemas.PowerState, error)
+    SetPowerState(ctx context.Context, state schemas.PowerState) error
     SetBootSourcePXE(ctx context.Context) error
     Reset(ctx context.Context) error
     GetNetworkAddresses(ctx context.Context) ([]NetworkAddress, error)
@@ -210,9 +238,10 @@ type Client interface {
 - Connect and authenticate to Redfish endpoints
 - Retrieve basic system information (manufacturer, model, serial)
 - Get current power state
-- Set power state (On, Off, ForceOff, GracefulShutdown)
-- Set one-time PXE boot flag
-- Reset system (for troubleshooting)
+- Set power state: `On`, and `Off`, which sends a `GracefulShutdown`
+- Force an immediate power-off (`ForcePowerOff`) where nothing running needs a clean shutdown
+- Set one-time PXE boot flag, and clear a boot source override
+- Reset system: a forced restart of a host that is already on, so it takes the PXE override
 - Discover network interfaces and IP addresses
 
 **What it does NOT do:**
@@ -225,7 +254,7 @@ This minimal interface ensures vendor-agnostic operation and reduces complexity.
 
 ## Inspection Workflow
 
-The inspection workflow is the core innovation in Beskar7. It provides reliable hardware discovery and OS deployment without vendor-specific code, and without a kexec handoff — see `docs/inspector-contract.md` for the full normative wire contract this section summarizes.
+The inspection workflow is the core innovation in Beskar7. It provides reliable hardware discovery and OS deployment without vendor-specific code, and without a kexec handoff — see the [inspector contract](inspector-contract.md) for the full normative wire contract this section summarizes.
 
 ### Workflow Steps
 
@@ -246,7 +275,7 @@ The inspection workflow is the core innovation in Beskar7. It provides reliable 
    same client may fetch it again, within 2 minutes) and
    renders the inspector's kernel cmdline: beskar7.api, beskar7.namespace,
    beskar7.host, beskar7.token, beskar7.target, beskar7.target-digest,
-   beskar7.provider-id, beskar7.ca (docs/inspector-contract.md §5)
+   beskar7.provider-id, beskar7.ca ([inspector contract §5](inspector-contract.md#5-kernel-cmdline-parameters))
    |
    v
 5. iPXE boots the inspector image (beskar7-inspector, a static Rust/musl
@@ -271,8 +300,8 @@ The inspection workflow is the core innovation in Beskar7. It provides reliable 
    ConfigMap (`<host>-inspection-result`), and patches an
    `infrastructure.cluster.x-k8s.io/inspection-result-ref` annotation onto
    the PhysicalHost, with a binding to the caller's token and the stored
-   report (D-034). The handler itself does NOT touch PhysicalHost
-   status (D-005: each controller owns its resource's status).
+   report. The handler itself does NOT touch PhysicalHost
+   status (each controller owns its resource's status).
    |
    v
 8a. PhysicalHost reconciler checks the binding, reads the annotation, fetches the
@@ -289,7 +318,7 @@ The inspection workflow is the core innovation in Beskar7. It provides reliable 
    v
 10. Inspector Phase 2 (polls until the bootstrap Secret is ready):
     - GET /api/v1/bootstrap/{ns}/{host}  (Bearer token, TLS-verified) ->
-      the CAPI bootstrap user-data (a Kairos #cloud-config, see D-014)
+      the CAPI bootstrap user-data (a Kairos #cloud-config)
     - Stream the digest-pinned whole-disk image (beskar7.target) to the
       selected disk, computing SHA-256 incrementally
     - Verify the computed digest against beskar7.target-digest; abort with
@@ -323,7 +352,7 @@ The inspection image (`beskar7-inspector`) is a static, single-purpose binary wr
 - A hand-rolled DHCP client and RTNETLINK layer for network bring-up — no `dhclient`/`udhcpc`
 - A whole-disk image writer with incremental SHA-256 verification and `COS_OEM` cloud-config injection — no `kexec-tools`
 
-**Kernel Parameters** (rendered per host by the controller's nonce-gated `GET /api/v1/boot/{namespace}/{hostName}/{nonce}` endpoint — see [iPXE Setup](ipxe-setup.md) and `docs/inspector-contract.md` §4.1/§5):
+**Kernel Parameters** (rendered per host by the controller's nonce-gated `GET /api/v1/boot/{namespace}/{hostName}/{nonce}` endpoint — see [iPXE Setup](ipxe-setup.md) and [inspector contract](inspector-contract.md) §4.1 and [§5](inspector-contract.md#5-kernel-cmdline-parameters)):
 
 ```
 beskar7.api=https://<externally-reachable-address>:8082
@@ -336,7 +365,7 @@ beskar7.provider-id=b7://default/server-01
 beskar7.ca=<base64-encoded-callback-CA>
 ```
 
-There is no `beskar7.bootstrap-url` parameter — the bootstrap endpoint's path is fixed (`{beskar7.api}/api/v1/bootstrap/{beskar7.namespace}/{beskar7.host}`); only the coordinates to build it are on the cmdline. The inspector POSTs the hardware report to `${beskar7.api}/api/v1/inspection/${beskar7.namespace}/${beskar7.host}` with `Authorization: Bearer ${beskar7.token}`. Once bootstrap data is ready, the **inspector itself** — not the target OS — fetches it from `${beskar7.api}/api/v1/bootstrap/${beskar7.namespace}/${beskar7.host}` with the same header, injects it into the target image's `COS_OEM` partition, and reboots the host via host firmware (no `kexec`). See the full parameter list in `docs/inspector-contract.md` §5.
+There is no `beskar7.bootstrap-url` parameter — the bootstrap endpoint's path is fixed (`{beskar7.api}/api/v1/bootstrap/{beskar7.namespace}/{beskar7.host}`); only the coordinates to build it are on the cmdline. The inspector POSTs the hardware report to `${beskar7.api}/api/v1/inspection/${beskar7.namespace}/${beskar7.host}` with `Authorization: Bearer ${beskar7.token}`. Once bootstrap data is ready, the **inspector itself** — not the target OS — fetches it from `${beskar7.api}/api/v1/bootstrap/${beskar7.namespace}/${beskar7.host}` with the same header, injects it into the target image's `COS_OEM` partition, and reboots the host via host firmware (no `kexec`). The controller also renders optional parameters when they apply: `beskar7.disk` (from the machine's `targetDisk`), `beskar7.ip` (from `staticIP`), `BOOTIF` (from the `mac` query the first-stage iPXE appends), one `console=` per entry of `PhysicalHost.spec.inspector.console`, and always `loglevel=5`. A cleaning boot carries `beskar7.mode=clean` and an onboarding boot `beskar7.mode=inspect`, each without the target-image parameters. See the full parameter list in [inspector contract §5](inspector-contract.md#5-kernel-cmdline-parameters).
 
 ## API Types
 
@@ -357,7 +386,7 @@ spec:
     namespace: default
 
 status:
-  state: Available  # Available, InUse, Inspecting, Deploying, Ready, Error ("" before the first BMC contact)
+  state: Available  # Available, InUse, Inspecting, Deploying, Ready, Cleaning, Onboarding, Error ("" before the first BMC contact)
   ready: true
   inspectionPhase: Complete  # Pending, Booting, InProgress, Complete, Failed, Timeout
   inspectionReport:
@@ -426,7 +455,7 @@ status:
   conditions:
     - type: Ready               # the summary condition; mirrored by CAPI into
       status: "True"            # the owning Machine's own InfrastructureReady
-      reason: Provisioned        # condition — see docs/api-reference.md
+      reason: Provisioned        # condition — see api-reference.md
       lastTransitionTime: "2026-09-10T12:00:00Z"
     - type: InfrastructureReady
       status: "True"
@@ -434,7 +463,7 @@ status:
       lastTransitionTime: "2026-09-10T12:00:00Z"
 ```
 
-Conditions are native `metav1.Condition` — no `severity` field, and every condition (including `True`) carries a `reason`. There is no `MachineProvisioned` condition — it was declared but never set by any reconciler and has been removed. `Ready` (backed by `Status.Ready` and `Status.Initialization.Provisioned`, and itself a summary of `InfrastructureReady` + `PhysicalHostAssociated` + `BootstrapDataReady`) is the provisioned signal CAPI reads; see [API Reference → Conditions and the CAPI mirror](api-reference.md#conditions-and-the-capi-mirror). There is no `status.failureReason` / `status.failureMessage` — a terminal failure is `phase: Failed` plus `InfrastructureReady: False` with a reason.
+Conditions are native `metav1.Condition` — no `severity` field, and every condition (including `True`) carries a `reason`. `Ready` (backed by `Status.Ready` and `Status.Initialization.Provisioned`, and itself a summary of `InfrastructureReady` + `PhysicalHostAssociated` + `BootstrapDataReady`) is the provisioned signal CAPI reads; see [API Reference → Conditions and the CAPI mirror](api-reference.md#conditions-and-the-capi-mirror). There is no `status.failureReason` / `status.failureMessage` — a terminal failure is `phase: Failed` plus `InfrastructureReady: False` with a reason.
 
 ### Beskar7Cluster
 
@@ -519,7 +548,7 @@ The controller does not power the host off on this path — it is left in whatev
 
 If the inspection report doesn't meet `hardwareRequirements`:
 1. `Beskar7Machine` is marked terminally failed: `status.phase=Failed`, `InfrastructureReady=False` with reason `HardwareRequirementsNotMet` and a message naming the shortfall (CPU/memory/disk).
-2. The controller does not signal the `PhysicalHost` on this path — it stays `Inspecting` rather than advancing to `Deploying`, since only the `Beskar7Machine` fails.
+2. The controller does not advance the `PhysicalHost` to `Deploying`. A host in the machine's own namespace stays claimed, and `Inspecting`, until the machine is deleted. A host claimed through a pool is released, forced off and wiped, so a wrong guess does not hold shared capacity.
 3. User must adjust `hardwareRequirements` or use different hardware, then delete-and-recreate the `Beskar7Machine`.
 
 ### Redfish Connection Failure
@@ -535,7 +564,7 @@ Any other Redfish failure (refused credentials, a rejected certificate, a malfor
 3. Retry with exponential backoff
 4. If the host was `InUse` or unclaimed, the `Beskar7Machine` holding it fails terminally (`PhysicalHostError`); fix the cause and replace the machine. A host already `Inspecting`, `Deploying` or `Ready` keeps running instead — its machine is not failed
 
-If the credentials Secret does not authorise the host's address (no matching `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` entry, or an `http://`/`insecureSkipVerify` connection without `bmc-insecure-transport: "true"`; decision D-030):
+If the credentials Secret does not authorise the host's address (no matching `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` entry, or an `http://`/`insecureSkipVerify` connection without `bmc-insecure-transport: "true"`):
 1. No Redfish request is made; `RedfishConnectionReady` is `False` with reason `CredentialsNotAuthorized`, and the host's state changes as for the failures above
 2. Re-checked every 5 minutes, and at once when the Secret or the host changes
 3. The `Beskar7Machine` holding the host waits (`WaitingForBMC`) instead of failing, and carries on once the Secret is annotated. See [PhysicalHost → Binding the credentials to their BMC](physicalhost.md#binding-the-credentials-to-their-bmc)
@@ -547,9 +576,9 @@ If the credentials Secret does not authorise the host's address (no matching `be
 The same per-host bearer token authenticates the inspection POST and the bootstrap GET on `:8082`:
 
 - 32 bytes from `crypto/rand`, encoded as base64-raw-url (43 chars).
-- Plaintext stored in a per-host Secret named `<host>-bootstrap-token` (data key `plaintext-token`) with its expiry and the name of the claiming `Beskar7Machine`; GC'd on host delete via owner-ref. That Secret is the only credential the manager checks, only while the host's `ConsumerRef` names that machine (D-029), and only if its controller owner reference names the host by UID (D-031).
+- Plaintext stored in a per-host Secret named `<host>-bootstrap-token` (data key `plaintext-token`) with its expiry and the name of the claiming `Beskar7Machine`; GC'd on host delete via owner-ref. That Secret is the only credential the manager checks, only while the host's `ConsumerRef` names that machine, and only if its controller owner reference names the host by UID.
 - SHA-256 hash mirrored on `PhysicalHost.Status.Bootstrap.TokenHash` (64 hex chars) for operators; not an authentication input.
-- Lifetime: 60 minutes (`auth.TokenLifetime` in `internal/auth/token.go`), plus however much `--inspection-timeout` exceeds its 10-minute default. Cut to 5 minutes (`auth.TokenReadyGrace`) once the claiming `Beskar7Machine` sees the host `Ready` (D-031) or has failed terminally (D-036), enough for the inspector's `/provisioned` or `/provision-failed` retries. The failure cut waits while the host is in an `Error` about its BMC, since a `/provisioned` report can still land there (PROV-1). Never handed out again with less than the nonce lifetime plus the inspection timeout left (D-031).
+- Lifetime: 60 minutes (`auth.TokenLifetime` in `internal/auth/token.go`), plus however much `--inspection-timeout` exceeds its 10-minute default. Cut to 5 minutes (`auth.TokenReadyGrace`) once the claiming `Beskar7Machine` sees the host `Ready` or has failed terminally, enough for the inspector's `/provisioned` or `/provision-failed` retries. The failure cut waits while the host is in an `Error` about its BMC, since a `/provisioned` report can still land there. Never handed out again with less than the boot nonce lifetime (10 minutes, `auth.BootNonceLifetime`) plus the inspection timeout left. A consumed boot nonce is served again only to the client that fetched it, for 2 minutes (`auth.BootNonceRetryWindow`).
 - Constant-time SHA-256 compare (`crypto/subtle`) on every request.
 - The plaintext travels on the iPXE kernel cmdline as `beskar7.token=<plaintext>`. See [iPXE Setup](ipxe-setup.md).
 
@@ -557,7 +586,7 @@ The same per-host bearer token authenticates the inspection POST and the bootstr
 
 BMC credentials are stored in Kubernetes Secrets:
 - Referenced by PhysicalHost.spec.redfishConnection.credentialsSecretRef
-- Sent only to the BMC addresses the Secret's `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` annotation lists (decision D-030; see [Security Configuration → Where the credentials may go](security/configuration.md#where-the-credentials-may-go))
+- Sent only to the BMC addresses the Secret's `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` annotation lists (see [Security Configuration → Where the credentials may go](security/configuration.md#where-the-credentials-may-go))
 - Never logged or exposed in status
 - Encrypted at rest (if etcd encryption enabled)
 
@@ -584,18 +613,10 @@ Structured logging with contextual fields:
 
 ### Events
 
-The controllers emit two events, both on the `PhysicalHost`:
+The controllers emit these events, all on the `PhysicalHost`:
 
 - `AdoptedProvisionedClaim` (Normal): a host whose machine already holds it by `providerID` rebuilds its `Ready` state instead of being inspected again, as after `clusterctl move`.
 - `DeletingClaimedHost` (Warning): a host is deleted while a machine still claims it.
+- `CleaningStarted`, `CleaningBooted` and `CleaningFinished` (Normal), and `CleaningFailed` and `CleaningSkipped` (Warning): the stages of a disk wipe on release.
 
 Every other transition is visible in the resources' conditions and the controller log.
-
-## Future Enhancements
-
-Potential future improvements:
-- Hardware capability-based host selection (GPUs, RAID controllers)
-- Inspection caching (skip re-inspection if hardware unchanged)
-- Multi-stage provisioning (RAID setup, firmware updates)
-- Inspection report versioning
-- Web UI for inspection report visualization

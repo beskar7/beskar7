@@ -9,7 +9,7 @@ This page takes one host from enrolment to a provisioned node. It assumes Beskar
 
 ## 1. Enrol a host
 
-`examples/minimal-test.yaml` holds a BMC credentials Secret, one `PhysicalHost` and one `Beskar7Machine`. Edit it first: the BMC address, the credentials, and the Secret's `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` annotation, which must list that address (see [Physical Hosts](physicalhost.md#binding-the-credentials-to-their-bmc)).
+`examples/minimal-test.yaml` holds a BMC credentials Secret, one `PhysicalHost` and one `Beskar7Machine`. Edit it first: the BMC address, the credentials, and the Secret's `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` annotation, which must list that address (see [Physical Hosts](physicalhost.md#binding-the-credentials-to-their-bmc)). The example host sets `insecureSkipVerify: true`, so its Secret also carries `beskar7.infrastructure.cluster.x-k8s.io/bmc-insecure-transport: "true"`. Keep that annotation while the host skips TLS verification; without it the host reports `CredentialsNotAuthorized` and the BMC is never contacted. For a BMC with a certificate you can verify, drop `insecureSkipVerify` and the annotation, or use `caBundleSecretRef`.
 
 ```bash
 kubectl apply -f examples/minimal-test.yaml
