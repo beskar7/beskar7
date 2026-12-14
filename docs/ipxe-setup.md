@@ -106,8 +106,12 @@ Your boot infrastructure runs a **dynamic boot service** (Tinkerbell/Smee, a CGI
 endpoint, an internal HTTP microservice, or equivalent) that, for each PXE-booting
 host:
 
-1. Receives the host's NIC MAC address (from DHCP or the iPXE `${net0/mac}`
-   variable).
+1. Receives the host's NIC MAC address from the iPXE `${net0/mac}` variable,
+   passed as a `?mac=` query parameter. iPXE expands `${net0/mac}` inside a
+   script it runs, not in the filename a DHCP server hands out, so the first
+   request, straight from DHCP, carries no `?mac=`. Answer it with a script that
+   chains back to the boot service with `?mac=${net0/mac}`; the second request
+   carries the MAC.
 2. Maps that MAC to the corresponding `PhysicalHost` namespace and name using a
    mapping you maintain (e.g. a YAML/database keyed by MAC that you update when
    hosts are enrolled).
@@ -156,15 +160,23 @@ renders them all. The script the controller returns looks like:
 
 ```ipxe
 #!ipxe
-kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.disk={disk}] [BOOTIF={01-mac}]
+kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.disk={disk}] [beskar7.ip={ip}] [BOOTIF={01-mac}] loglevel=5 [console={c} ...]
 initrd {InspectionImageURL}/initrd.img
 boot
 ```
 
-The `{InspectionImageURL}` is `Beskar7Machine.Spec.InspectionImageURL` — the HTTPS
-base URL of your boot server's `vmlinuz` and `initrd.img`. The kernel and initrd
-URLs MUST be HTTPS: a plain-HTTP kernel or initrd fetch is an OS-image MITM
-vector.
+`beskar7.disk` renders when `Beskar7Machine.Spec.TargetDisk` is set,
+`beskar7.ip` when `Spec.StaticIP` is set, `BOOTIF` when the request carries a
+valid `?mac=`, and `loglevel=5` always. Each `console=` comes from an entry of
+`PhysicalHost.Spec.Inspector.Console`; set it to see the boot on a serial
+console, for example `ttyS0,115200n8`. An invalid `staticIP`, `targetDisk` or
+console value fails the render (see
+[`/boot` returns 404](#boot-returns-404)); only a malformed `?mac=` is dropped.
+
+The `{InspectionImageURL}` is `Beskar7Machine.Spec.InspectionImageURL` — the base
+URL of your boot server's `vmlinuz` and `initrd.img`. Serve them over HTTPS: a
+plain-HTTP kernel or initrd fetch is an OS-image MITM vector. The controller does
+not enforce this; it accepts any `http://` or `https://` URL with a host.
 
 ### Step 4: inspector boots as PID 1
 
@@ -191,10 +203,12 @@ because its integrity and authenticity come entirely from `beskar7.target-digest
 
 `beskar7.api` is the base URL of the controller's callback server. It MUST be
 reachable from bare-metal hosts on the provisioning network — it cannot be a
-cluster-internal name. The inspector has no public DNS resolver; an
-**IP-literal** is strongly recommended (e.g. `https://192.0.2.10:8082`). If you
-use a hostname, your DHCP server must supply a working DNS server that resolves it
-at the time the inspector runs (§8.2 of `docs/inspector-contract.md`).
+cluster-internal name. The controller renders `--bootstrap-url-base` into
+`beskar7.api` verbatim, and an **IP-literal** is strongly recommended (e.g.
+`https://192.0.2.10:8082`). The inspector takes its resolver from the DHCP
+option-6 servers, so a hostname works only when your DHCP server supplies a DNS
+server that resolves it at the time the inspector runs; with none offered, the
+report POST fails (§8.2 of `docs/inspector-contract.md`).
 
 Set `--bootstrap-url-base` on the controller to the externally-routable address
 and ensure the serving certificate has a SAN covering it. The default
@@ -204,7 +218,7 @@ detects a `.svc` name.
 
 Common exposure options:
 
-- **LoadBalancer service**: set `service.type: LoadBalancer` in the chart; the
+- **LoadBalancer service**: set `callback.service.type: LoadBalancer` in the chart; the
   controller pod's Service on port 8082 gets a cloud-provider IP.
 - **NodePort**: expose 8082 as a NodePort and use a worker-node IP or a keepalived
   VIP in `--bootstrap-url-base`.
@@ -222,8 +236,11 @@ natural place), started with `--controllers=none`. It serves the callback
 endpoints and the health probes and registers **no reconciler and no webhook**;
 the in-cluster manager keeps doing all the reconciling.
 
+The binary is `manager` (`make build` writes `bin/manager`; the container image's
+entrypoint is `/manager`).
+
 ```bash
-beskar7 \
+manager \
   --controllers=none \
   --kubeconfig=/etc/beskar7/kubeconfig \
   --watch-namespaces=b7e2e \
@@ -248,7 +265,8 @@ What the instance needs:
   `/boot` nonce consume); and update `physicalhosts/finalizers`, which only
   clusters running the `OwnerReferencesPermissionEnforcement` admission plugin
   check. Apply the ServiceAccount once and the Role in every namespace
-  `--watch-namespaces` lists:
+  `--watch-namespaces` lists, from a checkout of this repository at the release
+  tag you run:
 
   ```bash
   kubectl apply -k config/rbac/callback-only
@@ -350,9 +368,9 @@ control — anything you trust can attribute a request to any address it likes.
 | Hop | Required | Reason |
 |---|---|---|
 | Chainload URL (`https://<api>/api/v1/boot/.../{nonce}`) | HTTPS mandatory | The nonce is in the URL; plain HTTP leaks it to an attacker before it is consumed |
-| Kernel (`vmlinuz`) and initrd (`initrd.img`) fetches | HTTPS mandatory | Plain HTTP allows OS-image MITM |
+| Kernel (`vmlinuz`) and initrd (`initrd.img`) fetches | HTTPS strongly recommended | Plain HTTP allows OS-image MITM; the controller accepts an `http://` `InspectionImageURL` but does not enforce HTTPS |
 | Target OS image (`beskar7.target`) | HTTP or HTTPS | Integrity comes from `beskar7.target-digest`; TLS is not the trust anchor here |
-| Callback (`/inspection`, `/bootstrap`, `/provisioned`) | HTTPS mandatory | The bootstrap endpoint returns the cluster join secret; the provisioned callback is bearer-gated by the same token |
+| Callback (`/inspection`, `/bootstrap`, `/network-data`, `/provisioned`, `/provision-failed`, `/cleaned`, `/clean-failed`) | HTTPS mandatory | The bootstrap endpoint returns the cluster join secret; the other callbacks are bearer-gated (`/cleaned` and `/clean-failed` by the cleaning run's token). The manager serves only HTTPS here |
 
 ---
 
@@ -374,23 +392,25 @@ dhcp-range=192.168.1.100,192.168.1.200,12h
 dhcp-option=3,192.168.1.1  # Gateway
 dhcp-option=6,8.8.8.8      # DNS
 
-# iPXE chainloading — match client architecture
+# Stage 1: UEFI firmware PXE cannot fetch HTTPS, so it loads iPXE over TFTP.
 dhcp-match=set:efi-x86_64,option:client-arch,7
-dhcp-match=set:efi-x86,option:client-arch,6
-dhcp-match=set:bios,option:client-arch,0
+dhcp-userclass=set:ipxe,iPXE
+dhcp-boot=tag:efi-x86_64,tag:!ipxe,ipxe.efi
 
-# First-stage chainload: points at your dynamic boot service (see "Dynamic Boot Service" below)
+# Stage 2: iPXE asks your dynamic boot service (see "Dynamic Boot Service" below).
 # The boot service resolves MAC -> nonce URL and emits the per-host first-stage script.
 # This hop MUST be HTTPS: the script the boot service returns embeds the nonce-bearing
 # /boot URL in its body, so a plain-HTTP response would leak the nonce to a network attacker.
-dhcp-boot=tag:efi-x86_64,https://boot-server.example.com/ipxe/chain
-dhcp-boot=tag:efi-x86,https://boot-server.example.com/ipxe/chain
-dhcp-boot=tag:bios,https://boot-server.example.com/ipxe/chain
+dhcp-boot=tag:ipxe,https://boot-server.example.com/ipxe/chain
 
-# Enable TFTP for fallback
+# TFTP serves ipxe.efi to firmware PXE clients
 enable-tftp
 tftp-root=/var/lib/tftpboot
 EOF
+
+# Fetch iPXE for stage 1 (UEFI x86_64)
+sudo mkdir -p /var/lib/tftpboot
+sudo curl -fsSLo /var/lib/tftpboot/ipxe.efi https://boot.ipxe.org/x86_64-efi/ipxe.efi
 
 # Configure nginx (HTTPS — required for the chainload/kernel/initrd path)
 # Replace the certificate paths with your actual certificate.
@@ -462,19 +482,41 @@ dhcp-range=192.168.1.100,192.168.1.200,12h
 dhcp-option=option:router,192.168.1.1
 dhcp-option=option:dns-server,8.8.8.8
 
-# Match client architecture
+# Match client architecture and whether the client already runs iPXE
 dhcp-match=set:efi-x86_64,option:client-arch,7
+dhcp-userclass=set:ipxe,iPXE
 
-# Point iPXE at the dynamic boot service (HTTPS required for nonce-bearing next hop)
-dhcp-boot=tag:efi-x86_64,https://boot-server.example.com/ipxe/chain
+# Stage 1: firmware PXE loads iPXE over TFTP (it cannot fetch HTTPS)
+enable-tftp
+tftp-root=/var/lib/tftpboot
+dhcp-boot=tag:efi-x86_64,tag:!ipxe,ipxe.efi
+
+# Stage 2: iPXE asks the dynamic boot service (HTTPS required for nonce-bearing next hop)
+dhcp-boot=tag:ipxe,https://boot-server.example.com/ipxe/chain
 
 # Logging
 log-dhcp
 EOF
 
+sudo mkdir -p /var/lib/tftpboot
+sudo curl -fsSLo /var/lib/tftpboot/ipxe.efi https://boot.ipxe.org/x86_64-efi/ipxe.efi
 sudo systemctl enable dnsmasq
 sudo systemctl restart dnsmasq
 ```
+
+Why two stages. Firmware PXE can fetch only over TFTP, so it cannot load an
+HTTPS URL from a DHCP filename; and iPXE does not expand `${net0/mac}` in a DHCP
+filename, so the first request to the boot service arrives without a MAC (see
+[Dynamic Boot Service](#3-dynamic-boot-service)). The host therefore first loads
+`ipxe.efi`, and iPXE, which identifies itself with user class `iPXE`, then gets
+the HTTPS boot-service URL.
+
+- iPXE trusts only publicly trusted CAs unless it is built with `TRUST=`. Give
+  the boot server a publicly trusted certificate, or
+  [build iPXE](https://ipxe.org/crypto) with your CA.
+- If your hosts' NICs already run iPXE, skip stage 1: drop the `ipxe.efi` line
+  and serve the HTTPS URL to every client.
+- BIOS clients need a BIOS iPXE build (`undionly.kpxe`) in place of `ipxe.efi`.
 
 #### Option B: ISC DHCP Server (Enterprise)
 
@@ -530,12 +572,17 @@ subnet 192.168.1.0 netmask 255.255.255.0 {
     range 192.168.1.100 192.168.1.200;
     option routers 192.168.1.1;
     option domain-name-servers 8.8.8.8;
+    next-server 192.168.1.10;   # the TFTP server that holds ipxe.efi
 
-    # UEFI (Architecture 7 = x86_64 UEFI)
     class "pxeclients" {
         match if substring (option vendor-class-identifier, 0, 9) = "PXEClient";
-        if option architecture-type = 00:07 {
+        if exists user-class and option user-class = "iPXE" {
+            # Stage 2: iPXE asks the dynamic boot service (HTTPS).
             filename "https://boot-server.example.com/ipxe/chain";
+        } elsif option architecture-type = 00:07 {
+            # Stage 1: UEFI firmware PXE (Architecture 7 = x86_64 UEFI) loads
+            # iPXE over TFTP; it cannot fetch HTTPS.
+            filename "ipxe.efi";
         }
     }
 }
@@ -544,6 +591,10 @@ EOF
 sudo systemctl enable isc-dhcp-server
 sudo systemctl restart isc-dhcp-server
 ```
+
+ISC DHCP does not serve TFTP. Run a TFTP server on `next-server` with `ipxe.efi`
+in its root, and see the notes under Option A on iPXE trusting only public CAs
+and on skipping stage 1 when your NICs already run iPXE.
 
 ### 2. HTTP Server Configuration
 
@@ -649,7 +700,10 @@ MAC→URL rendering; Beskar7 owns nonce mint/verify).
 #### What the boot service must do for each request
 
 1. Extract the requesting NIC's MAC address from the iPXE `${net0/mac}` variable
-   (passed as a query parameter, e.g. `?mac=52:54:00:12:34:56`).
+   (passed as a query parameter, e.g. `?mac=52:54:00:12:34:56`). The first
+   request, straight from DHCP, has no `?mac=`: iPXE does not expand
+   `${net0/mac}` in a DHCP filename. Answer it with a script that chains back to
+   the boot service with `?mac=${net0/mac}`, and handle the second request below.
 2. Look up the corresponding `PhysicalHost` (namespace and name) from your MAC →
    host mapping.
 3. Read the current nonce plaintext from the Kubernetes Secret:
@@ -694,9 +748,12 @@ MAC_TO_HOST = {
 }
 
 # External address of the Beskar7 callback server.
-# Must be reachable from bare metal; use an IP-literal (the inspector has no
-# DNS resolver; see docs/inspector-contract.md §8.2).
+# Must be reachable from bare metal; use an IP-literal (a hostname works only
+# when DHCP offers a DNS server; see docs/inspector-contract.md §8.2).
 BESKAR7_API = "https://192.0.2.10:8082"
+
+# Address of this boot service as iPXE reaches it (the dhcp-boot URL).
+BOOT_SERVICE = "https://boot-server.example.com/ipxe/chain"
 
 def get_nonce(namespace, host_name):
     """Read the current boot nonce from the per-host Secret."""
@@ -715,6 +772,13 @@ def main():
     qs = os.environ.get("QUERY_STRING", "")
     params = dict(p.split("=", 1) for p in qs.split("&") if "=" in p)
     mac = params.get("mac", "").lower()
+
+    if not mac:
+        # First request, straight from DHCP: send iPXE back with its MAC.
+        print("Content-Type: text/plain\r\n\r\n", end="")
+        print("#!ipxe")
+        print(f"chain {BOOT_SERVICE}?mac=${{net0/mac}}")
+        return
 
     if mac not in MAC_TO_HOST:
         print("Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\n")
@@ -750,32 +814,36 @@ parameters.
 ### 4. Inspector Image
 
 The `beskar7-inspector` is a static Rust `x86_64-unknown-linux-musl` binary used
-directly as the initramfs `/init`. Build it from source with `make image`; no
-prebuilt release artifacts exist at a public URL.
+directly as the initramfs `/init`. Each
+[beskar7-inspector release](https://github.com/beskar7/beskar7-inspector/releases)
+publishes `vmlinuz`, `initrd.img`, `sha256sums.txt` and a cosign bundle for the
+checksums, so you do not need to build it. Pick a release that speaks the
+contract version your controller serves (the inspector README lists it), then
+download and verify the files on the boot server. Look up the current release on
+the releases page; the tag below is an example:
 
 ```bash
-# Clone and build
-git clone https://github.com/beskar7/beskar7-inspector.git
-cd beskar7-inspector
-
-# Build vmlinuz + initrd.img (requires Docker with buildx)
-make image
-# Produces:
-#   build/vmlinuz
-#   build/initrd.img
-
-# Deploy to your boot server
-sudo mkdir -p /var/www/boot/inspector
-sudo cp build/vmlinuz  /var/www/boot/inspector/
-sudo cp build/initrd.img /var/www/boot/inspector/
+REL=https://github.com/beskar7/beskar7-inspector/releases/download/v0.7.0
+sudo mkdir -p /var/www/boot/inspector && cd /var/www/boot/inspector
+sudo curl -fsSLO $REL/vmlinuz
+sudo curl -fsSLO $REL/initrd.img
+sudo curl -fsSLO $REL/sha256sums.txt
+sha256sum -c sha256sums.txt --ignore-missing
 ```
 
-`make image` runs the multi-stage `Dockerfile`: it compiles the static musl binary,
-assembles a minimal initramfs (the binary as `/init` plus the kernel modules it
-needs), and packages them as `build/vmlinuz` + `build/initrd.img`.
+Verify the cosign bundle before you serve the files; the inspector README gives
+the signing identity. The release image `ghcr.io/beskar7/beskar7-inspector` also
+carries both files at `/vmlinuz` and `/initrd.img`.
 
-Set `Beskar7Machine.Spec.InspectionImageURL` to the HTTPS base URL where you serve
-these files:
+To build from source instead, clone `https://github.com/beskar7/beskar7-inspector.git`
+and run `make image` (requires Docker with buildx). It runs the multi-stage
+`Dockerfile`: it compiles the static musl binary, assembles a minimal initramfs
+(the binary as `/init` plus the kernel modules it needs), and writes
+`build/vmlinuz` and `build/initrd.img`, which you copy to
+`/var/www/boot/inspector/`.
+
+Set `Beskar7Machine.Spec.InspectionImageURL` to the base URL where you serve
+these files (HTTPS recommended):
 
 ```yaml
 spec:
@@ -825,6 +893,11 @@ server {
 ```
 
 #### Computing the target image digest
+
+Set exactly one of `Beskar7Machine.Spec.TargetImageDigest` and
+`Beskar7Machine.Spec.TargetImageDigestURL`. The URL form points at an HTTPS
+checksum file (`sha256sum` format) that the controller reads and pins before it
+claims a host. This section covers the first form.
 
 `Beskar7Machine.Spec.TargetImageDigest` must be the SHA-256 of the **exact bytes**
 served at `Beskar7Machine.Spec.TargetImageURL`. The inspector verifies the written
@@ -915,7 +988,7 @@ routable address.
 sudo ufw allow 67/udp
 sudo ufw allow 68/udp
 
-# TFTP (if used)
+# TFTP (serves ipxe.efi to firmware PXE clients)
 sudo ufw allow 69/udp
 
 # HTTPS for boot artifacts and dynamic chainload service
@@ -930,18 +1003,23 @@ sudo ufw allow 8080/tcp
 The manager listens on:
 
 - `:8443` — Prometheus metrics (HTTPS, authenticated; see [Security](security/README.md)).
-- `:8082` — host callback endpoint (HTTPS); five routes:
+- `:8082` — host callback endpoint (HTTPS, set by `--inspection-port`); eight
+  routes plus an open `/healthz`:
   - `GET /api/v1/boot/{ns}/{host}/{nonce}` — nonce-gated, not bearer-gated
   - `POST /api/v1/inspection/{ns}/{host}` — bearer-gated
   - `GET /api/v1/bootstrap/{ns}/{host}` — bearer-gated
+  - `GET /api/v1/network-data/{ns}/{host}` — bearer-gated
   - `POST /api/v1/provisioned/{ns}/{host}` — bearer-gated
   - `POST /api/v1/provision-failed/{ns}/{host}` — bearer-gated
+  - `POST /api/v1/cleaned/{ns}/{host}` — bearer-gated (cleaning run's token)
+  - `POST /api/v1/clean-failed/{ns}/{host}` — bearer-gated (cleaning run's token)
 - `:9443` — Beskar7Cluster webhook (when `--enable-webhook=true`).
 
 If the boot network is segregated from the cluster network, ensure the provisioning
-subnet can reach the manager on `:8082`. The chart's NetworkPolicy already allows
-ingress on `:8082` cluster-wide; bare-metal IPs are not allow-listed there because
-the per-host token/nonce is the access control.
+subnet can reach the manager on `:8082`. The chart's NetworkPolicy is off by
+default (`networkPolicy.enabled: false`); when you enable it, it allows ingress
+on `:8082` from any source, because bare-metal IPs cannot be listed and the
+per-host token/nonce is the access control.
 
 ```bash
 # On any iptables-based firewall between the provisioning subnet and the cluster:
@@ -954,7 +1032,8 @@ sudo ufw allow 6443/tcp     # Kubernetes API (if the boot service reads Secrets 
 ## DNS Configuration
 
 Optional but useful for the boot server hostname. Not required for `beskar7.api`
-when using an IP-literal (recommended for v2 — the inspector has no DNS resolver).
+when using an IP-literal (recommended). A hostname works only if your DHCP server
+offers DNS servers that resolve it.
 
 ```bash
 # Add to /etc/hosts or your DNS server
@@ -990,6 +1069,10 @@ curl -fI https://boot-server.example.com/inspector/initrd.img
 # Replace MAC and address with real values
 curl -sf "https://boot-server.example.com/ipxe/chain?mac=52:54:00:aa:bb:cc"
 # Expected: a valid #!ipxe script containing a chain https://... line
+
+# The first request from DHCP carries no MAC and must chain back with one
+curl -sf "https://boot-server.example.com/ipxe/chain"
+# Expected: a #!ipxe script whose chain line ends in ?mac=${net0/mac}
 ```
 
 ### Test the Controller /boot Endpoint
@@ -1065,6 +1148,27 @@ kubectl delete beskar7machine <name> -n <namespace>
 # Recreate or let CAPI recreate it; the controller mints a fresh nonce at triggerInspection.
 ```
 
+### `/boot` Returns 404
+
+Every `/boot` failure returns the same `404` with the body `not found`, so the
+response does not say why; the manager's logs do (most at `V(1)`). Check, in order:
+
+1. The nonce is current: read it fresh from the Secret, and see "Nonce Expired
+   or Already Consumed" above.
+2. The `PhysicalHost` is claimed, and its `ConsumerRef` names the
+   `Beskar7Machine` the Secret was minted for.
+3. `Beskar7Machine.Spec.InspectionImageURL` and `TargetImageURL` are `http://` or
+   `https://` URLs with a host and no whitespace.
+4. The digest is set and well formed. With `targetImageDigestURL` the controller
+   must have resolved it, so wait for the machine to report the digest.
+5. `spec.staticIP`, `spec.targetDisk` and `PhysicalHost.Spec.Inspector.Console`
+   hold valid values; an invalid one fails the render instead of being dropped.
+6. The rendered script is at most 4096 bytes. An over-large CA chain exceeds it.
+7. The callback CA is readable from `--inspection-cert-dir` (`ca.crt`).
+
+A `429` is the per-address rate limit (1 request per second, burst of 5), not a
+nonce problem; see the section on preserving the client address.
+
 ### Server Won't PXE Boot
 
 1. Is PXE boot enabled in BIOS/UEFI firmware settings?
@@ -1116,7 +1220,9 @@ For a self-signed CA (common in closed provisioning networks), distribute the CA
 the controller's cert-manager issuer so the `/boot` endpoint's `beskar7.ca` inline
 bundle is correct. The boot server's cert is separate from the callback server's
 cert — the inspector verifies the callback CA from the cmdline, not from the OS
-trust store.
+trust store. iPXE, which fetches the boot service over HTTPS, trusts only public
+CAs unless it is built with `TRUST=` ([ipxe.org/crypto](https://ipxe.org/crypto)),
+so a boot server with a private CA needs a custom iPXE build.
 
 ### Multi-NIC Hosts (BOOTIF)
 
@@ -1131,14 +1237,15 @@ https://<api>/api/v1/boot/<ns>/<host>/<nonce>?mac=${net0/mac}
 
 The controller validates the MAC (must be a colon-separated 6-octet hex string);
 a malformed value is silently omitted rather than rendered onto the cmdline. When
-`BOOTIF` is absent the inspector configures the single physical NIC, which is
-correct for single-NIC hosts.
+`BOOTIF` is absent, a single-NIC host uses its one NIC; on a multi-NIC host the
+inspector runs DHCP on every link and uses the one that wins, preferring a lease
+with a default gateway (§8.2 of `docs/inspector-contract.md`).
 
 ---
 
 ## Production Checklist
 
-- [ ] DHCP server configured, tested, and set to HTTPS chainload URL
+- [ ] DHCP server configured and tested: firmware PXE gets `ipxe.efi` over TFTP, iPXE gets the HTTPS boot-service URL
 - [ ] Boot server running HTTPS with a valid certificate
 - [ ] `vmlinuz` and `initrd.img` deployed and reachable over HTTPS
 - [ ] Dynamic boot service implemented and tested (MAC → nonce URL resolution)
