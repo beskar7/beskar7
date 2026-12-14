@@ -12,16 +12,17 @@ Look at the host's power state and its boot override:
 kubectl get physicalhost <host> -n <ns> -o jsonpath='{.status.state}/{.status.inspectionPhase}/{.status.observedPowerState}{"\n"}'
 ```
 
-`InUse/Timeout/Off` with the BMC showing `boot: Pxe` means the host was told to PXE boot but never
-powered on, so the inspector never ran. This used to happen when a host was re-claimed immediately
-after being released: the power-on decision was made from a reading taken while the previous
-consumer's shutdown was still in flight, so it returned `On` and the power-on was skipped.
+`Error/Timeout/Off` with the BMC showing `boot: Pxe` means the host was told to PXE boot but never
+powered on, so the inspector never ran. This happens when a host is re-claimed immediately after
+being released: the power-on decision is made from a reading taken while the previous consumer's
+shutdown is still in flight, so it returns `On` and the power-on is skipped.
 
-The controller now notices this: once an inspection is more than two minutes old and the host reads
-`Off`, it confirms over Redfish and powers the host back on. If you are on an older version, or the
-BMC is genuinely unreachable, delete the `Machine` and let its `MachineSet` or control-plane
-provider create a replacement — by then the host has settled and the fresh claim powers it on
-correctly.
+The controller catches this: once an inspection is more than two minutes old and the host reads
+`Off`, it confirms over Redfish and powers the host back on (log: `Host was powered off while its
+inspection was pending; powered it back on`). If the BMC cannot be reached for that, the inspection
+times out. A failed `Beskar7Machine` is not retried: delete the `Machine` and let its `MachineSet`
+or control-plane provider create a replacement. By then the host has settled and the fresh claim
+powers it on correctly.
 
 ## Quick Diagnosis
 
@@ -45,27 +46,19 @@ kubectl describe beskar7machine <name>
 
 ## Common Issues
 
-### 1. Controller Crashes: "no kind is registered for the type v1beta1.Machine"
+### 1. Controller Crashes: `no matches for kind "Machine" in version "cluster.x-k8s.io/v1beta2"`
 
 **Symptom:**
 ```
-ERROR controller-runtime.source.EventHandler kind must be registered
-no kind is registered for the type v1beta1.Machine
+no matches for kind "Machine" in version "cluster.x-k8s.io/v1beta2"
 ```
 
-**Cause:** Cluster API is not installed
+**Cause:** The Cluster API CRDs are missing, or older than v1.11. Beskar7 uses `cluster.x-k8s.io/v1beta2`.
 
-**Solution:**
+**Solution:** Install or upgrade Cluster API, then restart Beskar7 (see [Installation](installation.md)):
 ```bash
-# Install Cluster API
 clusterctl init
 
-# Or manually:
-kubectl apply -f https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.11.0/cluster-api-components.yaml
-kubectl apply -f https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.11.0/bootstrap-components.yaml
-kubectl apply -f https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.11.0/control-plane-components.yaml
-
-# Restart Beskar7
 kubectl rollout restart deployment/capb7-controller-manager -n capb7-system
 ```
 
@@ -77,33 +70,33 @@ failed calling webhook "validation.beskar7cluster.infrastructure.cluster.x-k8s.i
 x509: certificate signed by unknown authority
 ```
 
-There is exactly one webhook in v0.4: the Beskar7Cluster validating webhook (`api/v1beta2/webhooks/beskar7cluster_webhook.go`). If your error mentions `physicalhost`, `beskar7machine`, or `beskar7machinetemplate` webhooks, those are stale `ValidatingWebhookConfiguration`/`MutatingWebhookConfiguration` objects left over from a v0.3 install — see step 3 below.
+Beskar7 has two webhooks, a mutating and a validating one, both for `Beskar7Cluster` only (`api/v1beta2/webhooks/beskar7cluster_webhook.go`). If your error mentions `physicalhost`, `beskar7machine`, or `beskar7machinetemplate` webhooks, those are stale `ValidatingWebhookConfiguration`/`MutatingWebhookConfiguration` objects left over from an older install — see step 3 below.
 
-**Cause:** cert-manager not installed or not ready, or webhook serving cert not issued.
+**Cause:** The webhook serving cert has not been issued, or cert-manager is not installed or not ready. With the Helm chart and `certManager.enabled: false`, the chart generates its own certificate and cert-manager is not needed.
 
 **Solution:**
 ```bash
-# Install cert-manager
-kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
-
-# Wait for it to be ready
-kubectl wait --for=condition=Available --timeout=300s deployment/cert-manager -n cert-manager
-
-# Verify the chart's Certificate is Ready
+# Is cert-manager running, and is the serving certificate Ready?
+kubectl get pods -n cert-manager
 kubectl get certificate -n capb7-system
+
+# Is the serving Secret there?
+kubectl get secret capb7-webhook-server-cert -n capb7-system
 
 # Restart Beskar7
 kubectl rollout restart deployment/capb7-controller-manager -n capb7-system
 
-# Verify the only expected webhook is registered
-kubectl get validatingwebhookconfigurations -l app.kubernetes.io/name=beskar7
+# List the registered Beskar7 webhooks (both are for beskar7clusters)
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations | grep -i beskar7
 ```
 
-### 3. Stale v0.3 webhooks blocking admission
+If cert-manager is not installed and you use the Helm chart, either install it or set `certManager.enabled: false`.
+
+### 3. Stale webhooks blocking admission
 
 **Symptom:** `kubectl apply` of any resource returns `failed calling webhook "mutation.physicalhost..."` or similar.
 
-**Cause:** v0.4 removed the PhysicalHost defaulting/validating webhooks. If you upgraded from v0.3.x, the `ValidatingWebhookConfiguration` and `MutatingWebhookConfiguration` objects can survive. With `failurePolicy: Fail`, the apiserver tries to call a path that no longer exists and rejects the request.
+**Cause:** Only `Beskar7Cluster` has webhooks. An older install can leave `ValidatingWebhookConfiguration` and `MutatingWebhookConfiguration` objects for kinds that no longer have a webhook. With `failurePolicy: Fail`, the apiserver tries to call a path that no longer exists and rejects the request.
 
 **Diagnosis:**
 ```bash
@@ -122,47 +115,56 @@ kubectl delete mutatingwebhookconfigurations <name>
 
 **Symptom:** The host's `state` stays empty or goes to `Error`, with `RedfishConnectionReady=False`
 
+**Diagnosis:** Read the reason on the `RedfishConnectionReady` condition:
+
+```bash
+kubectl get physicalhost <name> -n <ns> -o jsonpath='{.status.conditions[?(@.type=="RedfishConnectionReady")]}{"\n"}'
+```
+
+| Reason | What it means and what to do |
+|---|---|
+| `BMCUnreachable` | The controller cannot reach the BMC. It retries every 15 seconds. See [A. BMC Not Reachable](#a-bmc-not-reachable) and [15](#15-beskar7machine-reports-waitingforbmc). |
+| `CredentialsNotAuthorized` | The credentials Secret does not authorise this address. See [17](#17-physicalhost-reports-credentialsnotauthorized). |
+| `MissingCredentials` | `credentialsSecretRef` is empty, the Secret does not exist, or it lacks the `username` or `password` key. The Secret must be in the host's namespace. Fix it; the controller watches it and reconnects. |
+| `InsecureCABundleConflict`, `CABundleFetchFailed` | See [11](#11-physicalhost-in-error-insecurecabundleconflict-or-cabundlefetchfailed). |
+| `RedfishConnectionFailed`, `RedfishQueryFailed` | The BMC answered, but the connection or the first query failed: for example a rejected certificate or credentials, a malformed address, or no `ComputerSystem`. The message has the error. Retries back off up to 30 minutes. |
+
 **Common Causes:**
 
 #### A. BMC Not Reachable
 
-```bash
-# Test from your machine
-curl -k -u admin:password https://BMC_IP/redfish/v1/
+Test from a pod in the cluster. The command prompts for the password; use `-k` only for a self-signed certificate:
 
-# Test from controller pod
+```bash
 kubectl run -it --rm debug --image=curlimages/curl --restart=Never -- \
-  curl -k -u admin:password https://BMC_IP/redfish/v1/
+  curl -k -u <user> https://<bmc-address>/redfish/v1/
 ```
 
 **Solution:**
-- Verify BMC IP address is correct
+- Verify the BMC address in `spec.redfishConnection.address` is correct
 - Check network connectivity
-- Ensure firewall allows port 443 from Kubernetes nodes
+- Ensure the firewall allows the port in `spec.redfishConnection.address` (443 unless the address names another) from the manager pod to the BMC
 
 #### B. Invalid Credentials
 
 ```bash
-# Check secret exists
-kubectl get secret <secret-name> -o yaml
+# Check the Secret exists
+kubectl get secret <secret-name> -n <ns>
 
-# Verify username/password are correct
-kubectl get secret <secret-name> -o jsonpath='{.data.username}' | base64 -d
-kubectl get secret <secret-name> -o jsonpath='{.data.password}' | base64 -d
+# Verify the username (do not print the password into shared logs)
+kubectl get secret <secret-name> -n <ns> -o jsonpath='{.data.username}' | base64 -d
 ```
 
 **Solution:**
-- Update secret with correct credentials
-- Verify BMC user has necessary permissions
+- Update the Secret with the correct credentials
+- Verify the BMC user has the permissions it needs
 
 #### C. Redfish API Disabled
 
 **Solution:**
-- Log into BMC web interface
-- Enable Redfish API in settings
-- Dell iDRAC: Network -> Redfish -> Enable
-- HPE iLO: Network -> iLO RESTful API -> Enable
-- Supermicro: Configuration -> Redfish API -> Enable
+- Log into the BMC's web interface and enable the Redfish service in its network or API settings
+
+A host that stays in `Error` after you fixed the cause is waiting out the backoff. Edit the `PhysicalHost` or its credentials Secret to retry at once.
 
 ### 5. Inspection Phase Stuck in "Pending" or "Booting"
 
@@ -185,10 +187,7 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 - See [iPXE Setup Guide](ipxe-setup.md)
 - Verify DHCP server is running
 - Verify HTTP server is accessible
-- Test boot script URL manually:
-  ```bash
-  curl http://boot-server/ipxe/boot.ipxe
-  ```
+- A `/boot` request that reached the manager logs `boot GET: served iPXE script`. If you never see it, the host is not reaching your DHCP/boot service or the boot URL
 
 #### B. PXE Boot Not Enabled
 
@@ -201,13 +200,13 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 #### C. Inspection Image Not Accessible
 
 **Solution:**
-- Verify inspection image exists:
+- The iPXE script boots `<spec.inspectionImageURL>/vmlinuz` with `<spec.inspectionImageURL>/initrd.img`. Verify both are reachable from the provisioning network:
   ```bash
-  curl -I http://boot-server/inspector/vmlinuz
-  curl -I http://boot-server/inspector/initrd.img
+  curl -I "<inspectionImageURL>/vmlinuz"
+  curl -I "<inspectionImageURL>/initrd.img"
   ```
-- Check HTTP server logs
-- Ensure server can reach boot server from provisioning network
+- Check the HTTP server logs
+- Ensure the server can reach the image server from the provisioning network
 
 #### D. Network Configuration Issues
 
@@ -219,7 +218,7 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 
 ### 6. Inspection Times Out
 
-**Symptom:** InspectionPhase changes to "Timeout" after 10 minutes
+**Symptom:** The `Beskar7Machine` has `InfrastructureReady=False`, reason `InspectionTimedOut`, message `Inspection did not complete within 10m0s` (`--inspection-timeout`, default `10m`). The `PhysicalHost` is in `Error` with `status.inspectionPhase: Timeout` and `status.errorMessage: Inspection timed out`.
 
 **Causes:**
 - Inspection image not booting
@@ -240,19 +239,20 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 # Check controller logs for inspection reports
 kubectl logs -n capb7-system deployment/capb7-controller-manager | grep inspection
 
-# Check HTTP server logs
-sudo tail -f /var/log/nginx/boot-access.log
+# Check your HTTP server's access log for the inspector's vmlinuz and initrd.img requests
 ```
 
 **Solution:**
 - Review serial console output
 - Fix network connectivity issues
 - Verify inspection image is working
-- Increase timeout if hardware is slow
+- Raise `--inspection-timeout` if the hardware is slow (see the [FAQ](#faq))
+
+A failed `Beskar7Machine` is never re-driven. Delete its `Machine` and let the `MachineSet` or control-plane provider create a replacement.
 
 ### 7. Hardware Validation Failed
 
-**Symptom:** Machine stuck with validation error
+**Symptom:** The `Beskar7Machine` is in `Failed` with `InfrastructureReady=False`, reason `HardwareRequirementsNotMet`, and a message like `insufficient CPU cores: found 4, required 8`. The message names `CPU cores`, `memory` or `disk space`, checked in that order. `minDiskGB` is compared with the total of all inspected disks.
 
 **Check:**
 ```bash
@@ -263,9 +263,9 @@ kubectl get physicalhost <name> -o jsonpath='{.status.inspectionReport}' | jq
 kubectl get beskar7machine <name> -o jsonpath='{.spec.hardwareRequirements}' | jq
 ```
 
-**Solution:**
+**Solution:** The failure is terminal: the machine is not re-evaluated. Change what the requirements come from, then delete the failed `Beskar7Machine` and its `Machine`.
 
-Option 1: Adjust requirements
+Option 1: Adjust requirements (on the `Beskar7Machine`, or in the `Beskar7MachineTemplate` it was created from)
 ```yaml
 spec:
   hardwareRequirements:
@@ -294,17 +294,14 @@ kubectl logs -n capb7-system deployment/capb7-controller-manager | grep -i power
 #### A. Insufficient Permissions
 
 **Solution:**
-- Verify BMC user has power management privileges
-- Dell iDRAC: User needs "Configure Manager" role
-- HPE iLO: User needs "Virtual Power and Reset" privilege
-- Lenovo XCC: User needs "Supervisor" role
+- Verify the BMC user may change power state and the boot override. Beskar7 sends `On`, `GracefulShutdown`, `ForceOff` and `ForceRestart` through `ComputerSystem.Reset`
+- The log line for a rejected operation is `Failed to set power state`, with the BMC's error
 
 #### B. BMC Licensing
 
 **Solution:**
-- Some vendors require license for remote power control
-- Check BMC license status
-- Upgrade license if necessary
+- Some BMCs require a license for remote power control
+- Check the BMC's license status
 
 #### C. Hardware Interlocks
 
@@ -315,7 +312,7 @@ kubectl logs -n capb7-system deployment/capb7-controller-manager | grep -i power
 
 ### 9. Machine Never Becomes Ready
 
-**Symptom:** Beskar7Machine stays in `Pending` or `Inspecting` phase. (The controller only writes one of four phase strings: `Pending`, `Inspecting`, `Provisioned`, `Failed` — no `Provisioning` phase exists; if you see that in a script, the script is filtering for a value that will never match.)
+**Symptom:** Beskar7Machine stays in `Pending`, `Inspecting` or `Provisioning` phase. (The controller writes five phase strings: `Pending`, `Inspecting`, `Provisioning`, `Provisioned`, `Failed`. `Provisioning` means the host is `Deploying` and the inspector is writing the image; it ends in `DeploymentTimedOut` after `--deployment-timeout`, default `20m`.)
 
 **Check Workflow:**
 ```bash
@@ -343,7 +340,7 @@ kubectl describe physicalhost <name>
 
 **Symptom:** The inspector logs `401` from `https://<manager>:8082/api/v1/inspection/<ns>/<host>`, or the host fails to fetch bootstrap data.
 
-The callback endpoint authenticates every request via per-host bearer tokens. Failures collapse to an opaque `401` body — the verifier logs every rejection on the manager at default verbosity as `auth: rejected bearer token`, with `host`, `remote` and a `reason` field (never the token itself).
+The inspection, bootstrap, network-data, provisioned and provision-failed routes check a per-host bearer token. (`/boot` uses its boot nonce instead, and `/healthz` is open.) Failures collapse to an opaque `401` body — the verifier logs every rejection on the manager at default verbosity as `auth: rejected bearer token`, with `namespace`, `host`, `remote` and a `reason` field (never the token itself).
 
 **Diagnosis:**
 ```bash
@@ -356,14 +353,14 @@ kubectl logs -n capb7-system deployment/capb7-controller-manager -f | grep "reje
 | `reason` | Cause | Fix |
 |---|---|---|
 | `no bootstrap token issued for host ...` | The Beskar7Machine reconciler has not minted a token yet. | Wait, or check `kubectl describe beskar7machine <name>` for the current phase. |
-| `bootstrap token expired for host ...` | More than 60 minutes elapsed since the token was minted (`auth.TokenLifetime`), or more than 5 minutes since the host became `Ready` (`auth.TokenReadyGrace`, D-031), or more than 5 minutes since its `Beskar7Machine` failed terminally (the same grace, D-036): nothing should call back after that. | Delete the per-host Secret `<host>-bootstrap-token`; the controller mints a fresh one and re-renders the cmdline on next reconcile. The booted host must re-PXE to pick up the new plaintext. A machine that has failed (`kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'` prints `Failed`) is never re-driven, so deleting the Secret does not revive it: read its `InfrastructureReady` reason for why the run ended, then delete the machine or let its `MachineHealthCheck` replace it; the next claim of the host mints fresh credentials. |
-| `bootstrap token mismatch for host ...` | Plaintext on the wire does not hash to the token in the `<host>-bootstrap-token` Secret. | Stale iPXE cmdline. Compare the token in the kernel cmdline against `kubectl get secret <host>-bootstrap-token -o jsonpath='{.data.plaintext-token}' \| base64 -d`; re-PXE if they diverge. The Secret is the only credential checked (D-029); `status.bootstrap.tokenHash` only mirrors it. |
-| `bootstrap-token Secret is not owned by its PhysicalHost: ...` | A Secret under the host's `<host>-bootstrap-token` name was not created by the controller for this host object: someone created it by hand, or a deleted host of the same name left it. The machine shows `InfrastructureReady=False (BootstrapCredentialsConflict)`. | Delete that Secret; the next reconcile creates the host's own and mints fresh credentials (D-031). |
-| `bootstrap-token Secret ... is not bound to the host's current consumer` | The token was minted for a different `Beskar7Machine` than the one the host is claimed by now, or by a release before D-029 (`v0.8.x` and earlier) that was never bound to a machine: a host that was already `Ready` at the upgrade, or one that was `Inspecting` or `Deploying` when you upgraded straight from `v0.8.x` to `v0.10.0` (`v0.9.x` carried such a run over; `v0.10.0` does not, see [Upgrading](upgrading.md#1-start-from-v09x-not-straight-from-v08x)). | A new claim mints fresh credentials; re-PXE the host to pick them up. A `Ready` host needs nothing: no callback follows `Ready`. A run caught mid-flight ends in `InspectionTimedOut` or `DeploymentTimedOut`; let its `MachineHealthCheck` replace the machine, or delete it. See [Security troubleshooting](security/troubleshooting.md). |
+| `bootstrap token expired for host ...` | More than 60 minutes elapsed since the token was minted (`auth.TokenLifetime`), or more than 5 minutes since the host became `Ready` (`auth.TokenReadyGrace`), or more than 5 minutes since its `Beskar7Machine` failed terminally (the same grace): nothing should call back after that. | Delete the per-host Secret `<host>-bootstrap-token`; the controller mints a fresh one and re-renders the cmdline on next reconcile. The booted host must re-PXE to pick up the new plaintext. A machine that has failed (`kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'` prints `Failed`) is never re-driven, so deleting the Secret does not revive it: read its `InfrastructureReady` reason for why the run ended, then delete the machine or let its `MachineHealthCheck` replace it; the next claim of the host mints fresh credentials. |
+| `bootstrap token mismatch for host ...` | Plaintext on the wire does not hash to the token in the `<host>-bootstrap-token` Secret. | Stale iPXE cmdline. Compare the token in the kernel cmdline against `kubectl get secret <host>-bootstrap-token -o jsonpath='{.data.plaintext-token}' \| base64 -d`; re-PXE if they diverge. The Secret is the only credential checked; `status.bootstrap.tokenHash` only mirrors it. |
+| `bootstrap-token Secret is not owned by its PhysicalHost: ...` | A Secret under the host's `<host>-bootstrap-token` name was not created by the controller for this host object: someone created it by hand, or a deleted host of the same name left it. The machine shows `InfrastructureReady=False (BootstrapCredentialsConflict)`. | Delete that Secret; the next reconcile creates the host's own and mints fresh credentials. |
+| `bootstrap-token Secret ... is not bound to the host's current consumer` | The token was minted for a different `Beskar7Machine` than the one the host is claimed by now, or by a release before tokens were bound to a machine (`v0.8.x` and earlier) to a machine: a host that was already `Ready` at the upgrade, or one that was `Inspecting` or `Deploying` when you upgraded straight from `v0.8.x` to `v0.10.0` (`v0.9.x` carried such a run over; `v0.10.0` does not, see [Upgrading](upgrading.md#1-start-from-v09x-not-straight-from-v08x)). | A new claim mints fresh credentials; re-PXE the host to pick them up. A `Ready` host needs nothing: no callback follows `Ready`. A run caught mid-flight ends in `InspectionTimedOut` or `DeploymentTimedOut`; let its `MachineHealthCheck` replace the machine, or delete it. See [Security troubleshooting](security/troubleshooting.md). |
 
-Clock skew (> 60 min) between the manager pod and the BMC-managed host can also cause `expired` results — verify NTP on both sides.
+The manager checks expiry against its own clock only; the clock of the booting host does not matter. If rejections look random, check NTP on the management cluster nodes.
 
-A callback the manager answered with `202` but the host never acted on, or a request the `Beskar7Machine` wrote that the host did not apply, is logged by the PhysicalHost controller, at Info, as `Ignoring an annotation that is not bound to the host's credentials; removing it`, with the host and the annotation key (`inspection-result-ref`, `provisioned-request`, `provision-failed-request` or `inspection-request`; decisions D-034 and D-037). Nothing else is logged: never the token, the binding or the value. The annotation had no binding, or a binding that does not match the host's `<host>-bootstrap-token` Secret: someone wrote it by hand; the boot nonce or the claiming machine changed between the callback and the reconcile (a callback from an earlier boot cycle or claim); the inspection report's ConfigMap was edited after the handler stored it; or the controller and a callback-only instance run different versions, so the callback wrote an annotation with no binding. Run the controller and every callback-only instance at the same version and, when upgrading, wait until no host is `Inspecting` or `Deploying`. The inspector got its `202` and does not send the report again, so the machine times out (`InspectionTimedOut`, `DeploymentTimedOut`) as it would for a callback that never arrived. An `inspection-request` the host removed is not lost the same way: the `Beskar7Machine` writes `inspect` and `inspect-complete` again, signed, in its next pass, for as long as the host has not moved on.
+A callback the manager answered with `202` but the host never acted on, or a request the `Beskar7Machine` wrote that the host did not apply, is logged by the PhysicalHost controller, at Info, as `Ignoring an annotation that is not bound to the host's credentials; removing it`, with the host and the annotation key (`inspection-result-ref`, `provisioned-request`, `provision-failed-request` or `inspection-request`). Nothing else is logged: never the token, the binding or the value. The annotation had no binding, or a binding that does not match the host's `<host>-bootstrap-token` Secret: someone wrote it by hand; the boot nonce or the claiming machine changed between the callback and the reconcile (a callback from an earlier boot cycle or claim); the inspection report's ConfigMap was edited after the handler stored it; or the controller and a callback-only instance run different versions, so the callback wrote an annotation with no binding. Run the controller and every callback-only instance at the same version and, when upgrading, wait until no host is `Inspecting` or `Deploying`. The inspector got its `202` and does not send the report again, so the machine times out (`InspectionTimedOut`, `DeploymentTimedOut`) as it would for a callback that never arrived. An `inspection-request` the host removed is not lost the same way: the `Beskar7Machine` writes `inspect` and `inspect-complete` again, signed, in its next pass, for as long as the host has not moved on.
 
 ### 11. PhysicalHost in Error: `InsecureCABundleConflict` or `CABundleFetchFailed`
 
@@ -371,7 +368,7 @@ A callback the manager answered with `202` but the host never acted on, or a req
 ```bash
 kubectl get physicalhost <name> -o jsonpath='{.status.errorMessage}'
 ```
-returns either `redfishConnection.insecureSkipVerify=true is mutually exclusive with caBundleSecretRef` or `CA bundle secret ... not found / has no usable ca.crt or tls.crt data key`.
+returns either `redfishConnection.insecureSkipVerify=true is mutually exclusive with caBundleSecretRef; choose one`, `CA bundle secret "<name>" not found in namespace "<ns>"` or `CA bundle secret "<name>" has no usable "ca.crt" or "tls.crt" data key`. The reason (`InsecureCABundleConflict` or `CABundleFetchFailed`) is on the `RedfishConnectionReady` condition.
 
 **`InsecureCABundleConflict`:** the spec has both `insecureSkipVerify: true` and `caBundleSecretRef` set. Pick one. See [Security Configuration](security/configuration.md#bmc-tls).
 
@@ -410,11 +407,7 @@ kubectl get events --field-selector involvedObject.name=<resource-name> -w
 
 ### Serial Console
 
-Access server serial console through BMC:
-- Dell iDRAC: Launch Virtual Console
-- HPE iLO: Launch Remote Console
-- Lenovo XCC: Launch Remote Console
-- Supermicro: Launch SOL
+Open the server's serial console or remote console through its BMC (the menu name depends on the vendor).
 
 Watch boot process to debug:
 - PXE boot failures
@@ -444,7 +437,7 @@ callback-only instance on the provisioning network).
 ```
 starting manager
 Starting EventSource            (one per watched kind and controller)
-Starting Controller             (beskar7machine, physicalhost, beskar7cluster)
+Starting Controller             (beskar7machine, physicalhost, beskar7cluster, beskar7machine-nodeproviderid)
 Starting workers
 ```
 
@@ -467,7 +460,7 @@ Inspection report accepted; signalled reconciler via annotation
 Hardware validation passed
 Applying inspection-request annotation: transitioning to Deploying
 Provisioned callback accepted; signalled reconciler via annotation   (callback server)
-Applying provisioned annotation: transitioning Deploying→Ready
+Applying provisioned annotation: transitioning to Ready
 ```
 
 ### Failures
@@ -567,18 +560,9 @@ above the number of hosts you expect to reconcile in parallel.
 # Check resource usage
 kubectl top pod -n capb7-system
 
-# Set resource limits
-kubectl edit deployment -n capb7-system capb7-controller-manager
-
-# Add resources:
-resources:
-  limits:
-    cpu: 500m
-    memory: 512Mi
-  requests:
-    cpu: 100m
-    memory: 128Mi
 ```
+
+Beskar7 has no published sizing data. Set the manager's `resources` from what `kubectl top` shows on your cluster: Helm `controllerManager.resources`, or the kustomize overlays. See [Resource Planning](resource-planning.md).
 
 ### 12. CAPI Machine stuck at `Provisioned`, never reaches `Running` (Node not associated)
 
@@ -770,11 +754,11 @@ instance renders it into the iPXE cmdline.
 **Cause:** the controller cannot reach the host's BMC at the network level — a refused or reset
 connection, no route, a DNS failure, a timeout, or a 502/503/504 from a BMC that is still starting.
 A DNS failure that persists can be a short in-cluster name: a BMC hostname is resolved as an
-absolute name, without the cluster search path (decision D-032), so `mock-redfish.my-ns.svc` must be
+absolute name, without the cluster search path, so `mock-redfish.my-ns.svc` must be
 written `mock-redfish.my-ns.svc.cluster.local`, in the host's address and in the credentials Secret's
 `bmc-addresses`. Another cause after an upgrade to `v0.10.0`: BMCs that were reachable only through a
 proxy in the manager's environment (`HTTP_PROXY`/`HTTPS_PROXY`) are now contacted directly, because the
-environment's proxy is no longer used for BMC connections (decision D-035). Set `--bmc-proxy` (Helm:
+environment's proxy is no longer used for BMC connections. Set `--bmc-proxy` (Helm:
 `bmcProxy`); see [Reaching BMCs through a proxy](security/configuration.md#reaching-bmcs-through-a-proxy).
 This is not a terminal failure: `status.phase` is not `Failed`, the host retries every 15 seconds, and
 the machine carries on by itself on the first attempt that connects. A host that was already
@@ -834,7 +818,7 @@ contacted. Typical right after upgrading to v0.9.0 (or to v0.10.0, for a host th
 after hand-creating the credentials Secret on the target of a `clusterctl move`.
 
 **Cause:** the Secret `spec.redfishConnection.credentialsSecretRef` names does not authorise sending
-its credentials to this host's `spec.redfishConnection.address` (decision D-030). The message says
+its credentials to this host's `spec.redfishConnection.address`. The message says
 which of these it is:
 
 - The Secret has no `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` annotation (every Secret
@@ -845,7 +829,7 @@ which of these it is:
   `beskar7.infrastructure.cluster.x-k8s.io/bmc-insecure-transport: "true"`.
 - The host sets `caBundleSecretRef`, and the Secret's
   `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret` annotation is missing or names a different
-  CA Secret (decision D-033). The message names the host's `caBundleSecretRef`, never what the
+  CA Secret. The message names the host's `caBundleSecretRef`, never what the
   annotation holds.
 - The address is not an `http://`/`https://` URL with a host, or it carries `user:password@`, a
   query (`?`) or a fragment (`#`).
@@ -903,7 +887,7 @@ host is claimed until the digest resolves. The reason says which:
 | `TLS certificate not trusted` / `is for a different host` / `is expired or not valid` | The server's certificate does not verify against the manager's system roots, for that host name. There is no way to add a CA for this fetch: put the checksum file on a server whose certificate chains to a root the manager image trusts. |
 | `not an HTTPS server` | The URL says `https://` and the server answers in clear text. |
 | `redirect to another host refused` / `more than 3 redirects` | The server sends the controller somewhere else. Redirects are followed only within the same scheme, host and port; use the final URL. |
-| `timed out after 10s`, `cannot connect`, `cannot resolve the host name` | The path from the manager pod to the server. The chart's NetworkPolicy allows TCP 443 and 8443; another port needs a rule ([Security Configuration → NetworkPolicy](security/configuration.md#networkpolicy)). The manager's `HTTPS_PROXY` and `NO_PROXY` apply. |
+| `timed out after 10s`, `cannot connect`, `cannot resolve the host name` | The path from the manager pod to the server. With `networkPolicy.enabled` (off by default) the chart's NetworkPolicy opens egress only on TCP 443, 6443, 8443, 80 and 8000; another port needs a rule ([Security Configuration → NetworkPolicy](security/configuration.md#networkpolicy)). The manager's `HTTPS_PROXY` and `NO_PROXY` apply. |
 | `targetImageDigestURL must not contain credentials`, `is not an https URL` | The URL carries `user:password@` or is not `https://`. |
 
 Each failed attempt is also counted by kind in `beskar7_controller_target_image_digest_resolutions_total`, so an
@@ -919,7 +903,7 @@ curl -sS "<targetImageDigestURL>"
 **Solution:** fix the file or the URL. Changing `spec.targetImageDigestURL` retries at once. Fixing the file is
 picked up at the next attempt, up to 5 minutes later; restarting the manager retries at once. Nothing needs to be
 deleted. A `MachineHealthCheck` sees this like any other time before the machine is `Ready`, so its
-`nodeStartupTimeout` decides how long it waits. See
+`nodeStartupTimeoutSeconds` decides how long it waits. See
 [Beskar7Machine → Naming the digest by URL](beskar7machine.md#naming-the-digest-by-url-targetimagedigesturl).
 
 A machine that already holds a host keeps the digest it pinned when you change the URL, and logs
@@ -956,8 +940,8 @@ kubectl get beskar7machine -o yaml > beskar7machines.yaml
 # Events
 kubectl get events -A > events.txt
 
-# Redfish test
-curl -k -u admin:password https://BMC_IP/redfish/v1/ > redfish-test.json
+# Redfish test (prompts for the BMC password)
+curl -k -u <user> https://<bmc-address>/redfish/v1/ > redfish-test.json
 ```
 
 ### 2. Open an Issue
@@ -977,14 +961,13 @@ Include:
 
 - GitHub Discussions: https://github.com/beskar7/beskar7/discussions
 - Check existing issues for similar problems
-- Join community chat (if available)
 
 ## Best Practices
 
 ### Avoid Common Mistakes
 
 1. **Don't skip Cluster API installation** - Required prerequisite
-2. **Don't skip cert-manager installation** - Required for webhooks
+2. **Don't leave the webhook serving certificate unissued** - Install cert-manager, or set `certManager.enabled: false` in the Helm chart
 3. **Don't use production hardware for testing** - Test with dedicated hardware first
 4. **Don't ignore inspection reports** - They show real hardware capabilities
 5. **Don't set unrealistic hardware requirements** - Match to your actual hardware
@@ -1015,7 +998,7 @@ kubectl logs -n capb7-system deployment/capb7-controller-manager -f
 A: A Redfish failure that needs something to change — a wrong address, wrong credentials, a rejected certificate — backs off exponentially, up to 30 minutes between attempts, so the host keeps the error for a while after you fix it. Edit the `PhysicalHost` or its credentials Secret to wake the controller at once. A BMC that is merely unreachable is different: it is retried every 15 seconds and enrols on the first attempt that connects.
 
 **Q: Inspection keeps timing out, can I increase the timeout?**
-A: Yes — the manager's `--inspection-timeout` flag (default `10m`). Raise it for hardware with a slow POST. `--deployment-timeout` covers the image-write phase separately.
+A: Yes — the manager's `--inspection-timeout` flag (default `10m`). Raise it for hardware with a slow POST. `--deployment-timeout` (default `20m`) covers the image-write phase separately. The Helm chart has no value for either flag, so add the flag to the manager container's `args` (`kubectl edit deployment capb7-controller-manager -n capb7-system`) and check the `args` again after each `helm upgrade`. The same applies to `--max-concurrent-reconciles`.
 
 **Q: Can I manually trigger inspection again?**
 A: Delete and recreate the Beskar7Machine to trigger new inspection.
