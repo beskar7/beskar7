@@ -2,7 +2,7 @@
 
 > **Audience:** Operators
 
-This page documents the security controls Beskar7 actually enforces in v0.4.0. Each item is anchored to source code so you can verify the claim.
+This page documents the security controls Beskar7 actually enforces. Each item is anchored to source code so you can verify the claim.
 
 If you are looking for hardening recommendations, see [Configuration](configuration.md). For RBAC details, see [RBAC Hardening](rbac-hardening.md). For incident debugging, see [Troubleshooting](troubleshooting.md).
 
@@ -24,9 +24,9 @@ Out of scope: kernel exploits on the inspection image, BMC firmware vulnerabilit
 
 `insecureSkipVerify: true` and `caBundleSecretRef` are mutually exclusive. The reconciler rejects the combination terminally with `RedfishConnectionReady=False (InsecureCABundleConflict)`.
 
-The CA is a trust anchor, so the host does not get to choose it alone: the credentials Secret must name the same CA Secret in `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret` (decision D-033), or the credentials are not sent and the host reports `RedfishConnectionReady=False (CredentialsNotAuthorized)`. Hosts without `caBundleSecretRef` are unaffected.
+The CA is a trust anchor, so the host does not get to choose it alone: the credentials Secret must name the same CA Secret in `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret`, or the credentials are not sent and the host reports `RedfishConnectionReady=False (CredentialsNotAuthorized)`. Hosts without `caBundleSecretRef` are unaffected.
 
-The manager connects to BMCs directly and ignores `HTTP_PROXY`/`HTTPS_PROXY` (decision D-035): an environment proxy would decide who resolves a BMC's name and which intermediary carries the credentials. `--bmc-proxy` (Helm: `bmcProxy`) is the only way to route BMC connections through a proxy. Through it, the proxy resolves BMC names (D-032 does not apply), and credentials for an `http://` BMC cross it in clear; an `https://` BMC is tunnelled with `CONNECT`, TLS end to end. See [Reaching BMCs through a proxy](configuration.md#reaching-bmcs-through-a-proxy).
+The manager connects to BMCs directly and ignores `HTTP_PROXY`/`HTTPS_PROXY`: an environment proxy would decide who resolves a BMC's name and which intermediary carries the credentials. `--bmc-proxy` (Helm: `bmcProxy`) is the only way to route BMC connections through a proxy. Through it, the proxy resolves BMC names, and credentials for an `http://` BMC cross it in clear; an `https://` BMC is tunnelled with `CONNECT`, TLS end to end. See [Reaching BMCs through a proxy](configuration.md#reaching-bmcs-through-a-proxy).
 
 Source: `controllers/bmc_access.go:fetchRedfishCABundle`, `validateRedfishTLSCombination`; `controllers/bmc_access.go:resolveBMCAccess` for the CA binding; `internal/redfish/proxy.go` for the proxy.
 
@@ -60,7 +60,7 @@ spec:
     insecureSkipVerify: false
     caBundleSecretRef: bmc-ca-bundle
 ---
-# 3. Name it on the credentials Secret (D-033), alongside its bmc-addresses.
+# 3. Name it on the credentials Secret, alongside its bmc-addresses.
 #    kubectl annotate secret bmc-credentials -n default \
 #      beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret=bmc-ca-bundle
 ```
@@ -71,7 +71,7 @@ The Secret data must include either a `ca.crt` (preferred) or `tls.crt` key. If 
 
 `PhysicalHost.spec.redfishConnection.credentialsSecretRef` names an Opaque Secret in the same namespace as the host. The Secret must contain `username` and `password` data keys. The controllers read it by name, but through the manager's cache, which lists and watches Secrets: cluster-wide by default, or only in the namespaces given to `--watch-namespaces` (see [control 5](#5-per-namespace-secretconfigmap-rbac-scope)).
 
-The Secret, not the host, decides which BMCs its credentials may be sent to (decision D-030). It must carry `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses`, a comma- and/or whitespace-separated list of IP addresses, CIDRs (matched against IP addresses only), hostnames and `*.suffix` wildcards that names the host of `redfishConnection.address`. The host is matched as written; a listed name is trusted to resolve to the BMC, and the manager resolves it as an absolute DNS name without the cluster search path (decision D-032; through `--bmc-proxy` the proxy resolves it instead), so an in-cluster name must be fully qualified; prefer IP addresses or fully-qualified names (see [Where the credentials may go](configuration.md#where-the-credentials-may-go)). CIDRs wider than /8 (IPv4) or /32 (IPv6), and wildcards over a public suffix, are rejected. An `http://` address or `insecureSkipVerify: true` also needs `beskar7.infrastructure.cluster.x-k8s.io/bmc-insecure-transport: "true"` on the same Secret. A host with `caBundleSecretRef` also needs the Secret's `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret` to name that CA Secret (decision D-033). Both controllers run this check before they build a Redfish client, and it fails closed: a missing or malformed annotation, an address the list does not name, a CA Secret the Secret does not name, or an address that is not an `http(s)://` URL with a host and no userinfo, query or fragment sends nothing to the BMC, and the host reports `RedfishConnectionReady=False (CredentialsNotAuthorized)`. Someone who can patch a `PhysicalHost` but cannot write Secrets therefore cannot re-point a host, or its CA, to collect another host's BMC password. The Redfish client then keeps to the authorised origin: it refuses any request to another scheme, host or port, including a redirect from the BMC and a link in a BMC response. See [Where the credentials may go](configuration.md#where-the-credentials-may-go).
+The Secret, not the host, decides which BMCs its credentials may be sent to. It must carry `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses`, a comma- and/or whitespace-separated list of IP addresses, CIDRs (matched against IP addresses only), hostnames and `*.suffix` wildcards that names the host of `redfishConnection.address`. The host is matched as written; a listed name is trusted to resolve to the BMC, and the manager resolves it as an absolute DNS name without the cluster search path (through `--bmc-proxy` the proxy resolves it instead), so an in-cluster name must be fully qualified; prefer IP addresses or fully-qualified names (see [Where the credentials may go](configuration.md#where-the-credentials-may-go)). CIDRs wider than /8 (IPv4) or /32 (IPv6), and wildcards over a public suffix, are rejected. An `http://` address or `insecureSkipVerify: true` also needs `beskar7.infrastructure.cluster.x-k8s.io/bmc-insecure-transport: "true"` on the same Secret. A host with `caBundleSecretRef` also needs the Secret's `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret` to name that CA Secret. Both controllers run this check before they build a Redfish client, and it fails closed: a missing or malformed annotation, an address the list does not name, a CA Secret the Secret does not name, or an address that is not an `http(s)://` URL with a host and no userinfo, query or fragment sends nothing to the BMC, and the host reports `RedfishConnectionReady=False (CredentialsNotAuthorized)`. Someone who can patch a `PhysicalHost` but cannot write Secrets therefore cannot re-point a host, or its CA, to collect another host's BMC password. The Redfish client then keeps to the authorised origin: it refuses any request to another scheme, host or port, including a redirect from the BMC and a link in a BMC response. See [Where the credentials may go](configuration.md#where-the-credentials-may-go).
 
 Source: `controllers/bmc_access.go:resolveBMCAccess`, called from `controllers/physicalhost_controller.go:reconcileNormal` and `controllers/beskar7machine_controller.go:getRedfishClientForHost`; `internal/redfish/absolute_dial.go` and `internal/redfish/origin_pinning.go` for name resolution and origin pinning.
 
@@ -79,41 +79,43 @@ Beskar7 does not log usernames or passwords at any verbosity level, nor whether 
 
 ### 3. Per-host bearer-token authentication on the callback endpoint
 
-The manager runs an HTTPS server on `:8082` that hosts five host-scoped endpoints carrying the inspector's bearer token. It speaks HTTP/1.1 only ([control 11](#11-http11-only-on-the-callback-webhook-and-metrics-servers)):
+The manager runs an HTTPS server on `:8082` that hosts seven host-scoped endpoints carrying the inspector's bearer token. It speaks HTTP/1.1 only ([control 11](#11-http11-only-on-the-callback-webhook-and-metrics-servers)):
 
 - `POST /api/v1/inspection/{namespace}/{hostName}` — receives inspection reports.
 - `GET  /api/v1/bootstrap/{namespace}/{hostName}` — serves bootstrap data Secret bytes.
 - `GET  /api/v1/network-data/{namespace}/{hostName}`: serves the network data Secret bytes of a claimed host (contract v4.3). The Secret must name the host in its `beskar7.infrastructure.cluster.x-k8s.io/network-data-host` annotation, so the right to patch a PhysicalHost does not let anyone have another Secret in the namespace served. With the optional `network-data-consumer` annotation, a claimed host is served only a Secret rendered for its current `consumerRef.uid`.
-- `POST /api/v1/provisioned/{namespace}/{hostName}` — the inspector's report that the OS image is written (D-015).
+- `POST /api/v1/provisioned/{namespace}/{hostName}` — the inspector's report that the OS image is written.
 - `POST /api/v1/provision-failed/{namespace}/{hostName}` — the inspector's report that deployment failed.
+- `POST /api/v1/cleaned/{namespace}/{hostName}` — the inspector's report that a cleaning run finished.
+- `POST /api/v1/clean-failed/{namespace}/{hostName}` — the inspector's report that a cleaning run failed.
 
-All five are gated by the same `auth.RequireBearer` middleware. The same server also answers `GET /api/v1/boot/{namespace}/{hostName}/{nonce}`, which is gated by the host's boot nonce instead, because the iPXE client that fetches it cannot send a header (see [iPXE setup → Step 1](../ipxe-setup.md#step-1-controller-mints-secrets-and-pxe-boots-the-host)), and an unauthenticated `/healthz`. The verifier:
+All seven are gated by the `auth.RequireBearer` middleware. The first five check the claim's token. The two cleaning routes accept only the token minted for a cleaning run of an unclaimed host in the `Cleaning` state, which is valid for 30 minutes (`auth.CleaningTokenLifetime`). The same server also answers `GET /api/v1/boot/{namespace}/{hostName}/{nonce}`, which is gated by the host's boot nonce instead, because the iPXE client that fetches it cannot send a header (see [iPXE setup → Step 1](../ipxe-setup.md#step-1-controller-mints-secrets-and-pxe-boots-the-host)), and an unauthenticated `/healthz`. The verifier:
 
 1. Resolves `{namespace,hostName}` from the URL path.
-2. Loads the targeted `PhysicalHost` and its per-host Secret `<host>-bootstrap-token` (decision D-029). `PhysicalHost.Status.Bootstrap` is a read-only mirror of that Secret and is never consulted, so the right to patch PhysicalHosts does not let anyone mint a credential.
+2. Loads the targeted `PhysicalHost` and its per-host Secret `<host>-bootstrap-token`. `PhysicalHost.Status.Bootstrap` is a read-only mirror of that Secret and is never consulted, so the right to patch PhysicalHosts does not let anyone mint a credential.
 3. Rejects the request if the host is not claimed, if its `ConsumerRef` names a different `Beskar7Machine` than the one the Secret's credentials were minted for (`consumer` key), if no token has been issued, if the token's expiry in the Secret is missing, unparseable or past, or if `sha256(presented)` does not equal `sha256(Secret token)` (constant-time compare via `crypto/subtle`).
 
 All authentication failures collapse to an opaque `401 Unauthorized` body. The verifier's specific reason is logged at Info, with the host, the remote address and the reason and never the presented token, and is never echoed to the client.
 
-Token shape (decision D-004 in `.claude/context/PROJECT_CONTEXT.md`):
+Token shape:
 
 - 32 bytes from `crypto/rand`, encoded as `base64.RawURLEncoding` (43 chars), suitable for an iPXE kernel cmdline.
 - The Secret holds the plaintext, its manager-written expiry and the claiming machine's name; `PhysicalHost.Status.Bootstrap.TokenHash` mirrors the SHA-256 (64 hex chars) for operators.
-- Lifetime: 60 minutes (`auth.TokenLifetime`), plus however much `--inspection-timeout` exceeds its 10-minute default. Cut to 5 minutes (`auth.TokenReadyGrace`) once the host is `Ready` (D-031) or its `Beskar7Machine` has failed terminally (D-036), which covers the inspector's `/provisioned` and `/provision-failed` retries; the failure cut waits while the host is in an `Error` about its BMC, so a `/provisioned` report can still land (PROV-1). Never rendered again with less than a boot nonce plus an inspection left (D-031).
-- Accepted only from a Secret whose controller owner reference names the PhysicalHost by UID; the controller never takes over a Secret of that name that someone else created (D-031).
+- Lifetime: 60 minutes (`auth.TokenLifetime`), plus however much `--inspection-timeout` exceeds its 10-minute default. Cut to 5 minutes (`auth.TokenReadyGrace`) once the host is `Ready` or its `Beskar7Machine` has failed terminally, which covers the inspector's `/provisioned` and `/provision-failed` retries; the failure cut waits while the host is in an `Error` about its BMC, so a `/provisioned` report can still land. Never rendered again with less than a boot nonce plus an inspection left.
+- Accepted only from a Secret whose controller owner reference names the PhysicalHost by UID; the controller never takes over a Secret of that name that someone else created.
 
-The plaintext is stored in a per-host Secret named `<host-name>-bootstrap-token` (data key `plaintext-token`), owned by the PhysicalHost so it is GC'd on host delete. Decisions D-006, D-029.
+The plaintext is stored in a per-host Secret named `<host-name>-bootstrap-token` (data key `plaintext-token`), owned by the PhysicalHost so it is GC'd on host delete.
 
 Source: `internal/auth/token.go`, `internal/auth/middleware.go`, `controllers/callback_server.go:newBearerTokenVerifier` (and the route table in `SetupCallbackServer`), `controllers/bootstrap_credentials.go`, `controllers/report_handlers.go`.
 
 ### 3a. Callback- and machine-written annotations are bound to the per-host token
 
-Neither the callback handlers nor the `Beskar7Machine` controller write `PhysicalHost.Status`. `POST /inspection`, `POST /provisioned` and `POST /provision-failed` each leave an annotation on the host (`infrastructure.cluster.x-k8s.io/inspection-result-ref`, `provisioned-request`, `provision-failed-request`), the `Beskar7Machine` controller leaves `infrastructure.cluster.x-k8s.io/inspection-request` (`inspect`, `inspect-complete`, `timeout`), and the `PhysicalHost` reconciler turns each into state. Anyone allowed to patch `PhysicalHost` objects could write the same annotations, so without more they could push a host to `Ready`, inject a hardware report, fail a run (`timeout`) or take a host to `Deploying` (`inspect-complete`) with no inspector or machine involved (SEC-15, D-037). That is an integrity problem, not a credential leak: it exposes no bootstrap data.
+Neither the callback handlers nor the `Beskar7Machine` controller write `PhysicalHost.Status`. `POST /inspection`, `POST /provisioned` and `POST /provision-failed` each leave an annotation on the host (`infrastructure.cluster.x-k8s.io/inspection-result-ref`, `provisioned-request`, `provision-failed-request`), the `Beskar7Machine` controller leaves `infrastructure.cluster.x-k8s.io/inspection-request` (`inspect`, `inspect-complete`, `timeout`), and the `PhysicalHost` reconciler turns each into state. Anyone allowed to patch `PhysicalHost` objects could write the same annotations, so without more they could push a host to `Ready`, inject a hardware report, fail a run (`timeout`) or take a host to `Deploying` (`inspect-complete`) with no inspector or machine involved. That is an integrity problem, not a credential leak: it exposes no bootstrap data.
 
-Each annotation therefore carries a binding in a sibling annotation (`<annotation>-binding`), written in the same patch (decisions D-034, D-037):
+Each annotation therefore carries a binding in a sibling annotation (`<annotation>-binding`), written in the same patch:
 
 - The binding is an HMAC-SHA256 keyed by the host's bearer token. The message is domain-separated (`beskar7-callback-binding-v1`) and covers the annotation's key and value, the host's namespace, name and UID, the UID of the `Beskar7Machine` the credentials were minted for, a hash of the boot nonce current in the Secret, and, for the inspection report, the SHA-256 of the `report.json` stored in the ConfigMap the annotation names (empty for the others).
-- The writer computes it from the token it holds. A handler has just authenticated the caller with it. The `Beskar7Machine` controller, which mints the token, signs with the credentials in the Secret: for `inspect`, the ones it wrote in that same pass, never a second read of the Secret that its cache may not have seen the write of; for `inspect-complete` and `timeout`, the ones the Secret holds then. It writes no request it cannot sign. The reconciler recomputes the binding from the host's `<host>-bootstrap-token` Secret (D-029, owner-checked as in D-031) and compares with `hmac.Equal`. Forging an annotation therefore takes that Secret: the same bar as reading the host's bootstrap data.
+- The writer computes it from the token it holds. A handler has just authenticated the caller with it. The `Beskar7Machine` controller, which mints the token, signs with the credentials in the Secret: for `inspect`, the ones it wrote in that same pass, never a second read of the Secret that its cache may not have seen the write of; for `inspect-complete` and `timeout`, the ones the Secret holds then. It writes no request it cannot sign. The reconciler recomputes the binding from the host's `<host>-bootstrap-token` Secret (checking that the PhysicalHost owns it) and compares with `hmac.Equal`. Forging an annotation therefore takes that Secret: the same bar as reading the host's bootstrap data.
 - An annotation that is missing its binding, has a wrong one, or was bound in an earlier boot cycle or claim (the nonce or the machine's UID is not the one in the Secret now), or an inspection report whose ConfigMap changed after it was bound, is removed by key and ignored: no transition, no status write, and the ConfigMap is not deleted. A genuine `inspect` turned into a `timeout` by hand fails the same way: the value is covered. The log line names the host and the annotation key, never the token, the binding or the value.
 - The reconciler reads the Secret live (the API reader), not through its cache: the machine signs an `inspect` in the pass that mints or rotates the credentials, and a cache that had not seen that write yet would show the credentials before it, so a genuine request would be rejected and removed.
 - Token expiry is not checked at that point. The writer held a valid token when it wrote the annotation, and the token is cut to 5 minutes at `Ready` while a `/provisioned` report may still be waiting.
@@ -134,13 +136,13 @@ Source: `controllers/inspection_handler.go` (`inspectionMaxBodyBytes = 1 << 20`)
 
 The controllers' RBAC markers grant Secret read access only as needed:
 
-- `PhysicalHost` reconciler: `secrets: get, list, watch` (the watch is required by the controller-runtime informer that triggers reconciles on credential rotation; `get` is also what its live read of the `<host>-bootstrap-token` Secret uses to check an annotation's binding, [control 3a](#3a-callback--and-machine-written-annotations-are-bound-to-the-per-host-token), so that read needs no grant beyond the others).
+- `PhysicalHost` reconciler: `secrets: get, list, watch`, plus `create, update` for the credentials of cleaning and onboarding runs (the watch is required by the controller-runtime informer that triggers reconciles on credential rotation; `get` is also what its live read of the `<host>-bootstrap-token` Secret uses to check an annotation's binding, [control 3a](#3a-callback--and-machine-written-annotations-are-bound-to-the-per-host-token), so that read needs no grant beyond the others).
 - `Beskar7Machine` reconciler: `secrets: get, create, update, patch, delete` (no list/watch — Secret access is by name only).
 - ConfigMaps: `get, list, watch, create, update, patch, delete`. The inspection handler upserts a per-host inspection-result ConfigMap via the cached client, which requires the controller-runtime informer to be backed by `list, watch`. The handler also pre-warms the informer at `SetupCallbackServer` time so the first POST does not stall waiting for an initial sync.
 
 Source: the `+kubebuilder:rbac` markers in `controllers/physicalhost_controller.go` and `controllers/beskar7machine_controller.go`, `controllers/callback_server.go` (`SetupCallbackServer` pre-warm), `config/rbac/role.yaml`.
 
-The cluster-wide `list, watch` on Secret AND ConfigMap is the default RBAC topology. For multi-tenant deployments where the manager runs alongside workloads from other teams, set `--watch-namespaces=<csv>` on the manager (Helm: `watchNamespaces` in values; kustomize: the `config/rbac/namespace-scoped/` overlay) — the chart and overlay then generate per-namespace `Role` + `RoleBinding` pairs that scope Secret/ConfigMap access to exactly the listed namespaces, and no cluster-scoped role is left for the manager's reconcile permissions (only the metrics-authentication ClusterRole stays). SEC-2 closure across PRs #80, #82, #83, and the security-docs follow-up. See [RBAC Hardening](rbac-hardening.md) for the full picture and the migration steps.
+The cluster-wide `list, watch` on Secret AND ConfigMap is the default RBAC topology. For multi-tenant deployments where the manager runs alongside workloads from other teams, set `--watch-namespaces=<csv>` on the manager (Helm: `watchNamespaces` in values; kustomize: the `config/rbac/namespace-scoped/` overlay) — the chart and overlay then generate per-namespace `Role` + `RoleBinding` pairs that scope Secret/ConfigMap access to exactly the listed namespaces, and no cluster-scoped role is left for the manager's reconcile permissions (only the metrics-authentication ClusterRole stays). See [RBAC Hardening](rbac-hardening.md) for the full picture and the migration steps.
 
 ### 6. Pod security context
 
@@ -167,7 +169,7 @@ securityContext:
     drop: ["ALL"]
 ```
 
-`fsGroup` and the matching `runAsGroup` on the pod-level context are required so the non-root container (UID 65532) can read the cert-manager-issued TLS Secret mounted at `/tmp/k8s-webhook-server/serving-certs` (Secret volumes use `defaultMode: 0400` to match the kustomize variant; without `fsGroup` the files are owned by `root:root` and the manager crashloops on the eager TLS load in the inspection callback server — this was the bug fixed in v0.4.0-alpha.2).
+`fsGroup` and the matching `runAsGroup` on the pod-level context are required so the non-root container (UID 65532) can read the cert-manager-issued TLS Secret mounted at `/tmp/k8s-webhook-server/serving-certs` (Secret volumes use `defaultMode: 0400` to match the kustomize variant; without `fsGroup` the files are owned by `root:root` and the manager crashloops on the eager TLS load in the inspection callback server).
 
 ### 7. NetworkPolicy
 
@@ -178,7 +180,7 @@ The chart ships a NetworkPolicy, off by default (`networkPolicy.enabled`). A kus
 - `:8081`: health probes.
 - `:8082`: callbacks from booting hosts (inspection, bootstrap, provisioned, `/boot`). Bare-metal IPs cannot be allow-listed at the policy level: the per-host token and boot nonce are the access control.
 
-Egress to the API server is allowed on 443 and 6443. Some CNIs (Cilium, Calico) check egress after the `kubernetes` Service address is rewritten to the API server endpoint, which usually listens on 6443, so a rule for 443 alone can cut the manager off.
+Egress is allowed to DNS (53), to the API server and HTTPS endpoints (443 and 6443) and to Redfish on other common ports (80, 8000 and 8443), in each case to any destination. Some CNIs (Cilium, Calico) check egress after the `kubernetes` Service address is rewritten to the API server endpoint, which usually listens on 6443, so a rule for 443 alone can cut the manager off.
 
 With `nodeProviderID.enabled` the chart also allows egress to the workload API server ports in `nodeProviderID.apiServerPorts` (see [control 12](#12-setting-nodespecproviderid-on-workload-clusters---enable-node-provider-id-297)).
 
@@ -191,18 +193,20 @@ Source: `charts/beskar7/templates/networkpolicy.yaml`, `config/network-policy/ma
 The Dockerfile uses a multi-stage build with `CGO_ENABLED=0` and a distroless `nonroot` runtime base, both pinned by digest:
 
 ```Dockerfile
-FROM golang:1.27@sha256:f44f6e88636cfb311f9ebace870ded69d943f227bb3cb27d32ffd84ea18c43ea as builder
+FROM golang:<version>@sha256:<digest> as builder
 ...
-FROM gcr.io/distroless/static:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+FROM gcr.io/distroless/static:nonroot@sha256:<digest>
 ```
+
+The current versions and digests are in the `Dockerfile`.
 
 ### 9. Authenticated metrics on `:8443`
 
-The manager serves `/metrics` over HTTPS on `:8443` directly (no `kube-rbac-proxy` sidecar — removed in PR-11.1). Authentication and authorization are delegated to the kube-apiserver via TokenReview/SubjectAccessReview (`controller-runtime`'s `filters.WithAuthenticationAndAuthorization`). To scrape, your Prometheus ServiceAccount needs the `capb7-metrics-reader` ClusterRole (see `config/rbac/metrics_reader_role.yaml`). For local development you can opt out with `--secure-metrics=false`. The TLS server speaks HTTP/1.1 only ([control 11](#11-http11-only-on-the-callback-webhook-and-metrics-servers)).
+The manager serves `/metrics` over HTTPS on `:8443` directly (there is no `kube-rbac-proxy` sidecar). Authentication and authorization are delegated to the kube-apiserver via TokenReview/SubjectAccessReview (`controller-runtime`'s `filters.WithAuthenticationAndAuthorization`). To scrape, your Prometheus ServiceAccount needs the `capb7-metrics-reader` ClusterRole (see `config/rbac/metrics_reader_role.yaml`). For local development you can opt out with `--secure-metrics=false`. The server generates its own self-signed certificate (controller-runtime's default, since no cert directory is set), so scrapers must skip verification or pin it. The TLS server speaks HTTP/1.1 only ([control 11](#11-http11-only-on-the-callback-webhook-and-metrics-servers)).
 
 Source: `buildMetricsOptions` in `cmd/manager/servers.go`.
 
-### 10. Image digest from a checksum URL (`targetImageDigestURL`, D-038)
+### 10. Image digest from a checksum URL (`targetImageDigestURL`)
 
 `spec.targetImageDigest` is the sole integrity and authenticity anchor of the OS image, which may be served over plain HTTP. `spec.targetImageDigestURL` lets the manager read that digest from a `sha256sum`-style file instead of from the manifest. It is opt-in, and it is a trade-off, not a free convenience:
 
@@ -211,11 +215,11 @@ Source: `buildMetricsOptions` in `cmd/manager/servers.go`.
 - **The digest is pinned.** The controller resolves the URL once, before it claims a host, and writes `sha256:<hex>` to `status.targetImageDigest`; `/boot` renders that value, validated like a spec digest (`^sha256:[0-9a-f]{64}$`, an empty one renders nothing). A run in flight never changes digest, and a change to the file or the URL after the claim does not move it. The inspector and the wire contract (v4.2) are unchanged.
 - **The fetch is an egress path for whoever can create a `Beskar7Machine`.** What bounds it, all enforced in code (`controllers/target_image_digest.go`) and not only in the CRD (`^https://`):
   - HTTPS only; the certificate is verified against the system roots; TLS 1.2 or later; a URL with credentials in it is refused; only a `200` answer is used.
-  - A dedicated HTTP client, not `http.DefaultClient`, with no connection reuse and no content decoding. The environment proxy (`HTTPS_PROXY`) applies: the request carries no credential and the file is public. The BMC connections still ignore the environment proxy (D-035).
+  - A dedicated HTTP client, not `http.DefaultClient`, with no connection reuse and no content decoding. The environment proxy (`HTTPS_PROXY`) applies: the request carries no credential and the file is public. The BMC connections still ignore the environment proxy.
   - 10 seconds for the whole fetch; a body of at most 64 KiB, read through a limit, and a larger one is an error; at most 3 redirects, each to the same scheme, host and port as the URL, and anything else is refused without connecting.
   - A failed fetch is retried after 30 seconds, then 1, 2, 4 and every 5 minutes; reconciling the machine more often does not fetch more often.
   - **Nothing the server sends is shown.** The machine's condition and the log name the URL's host and one of a fixed set of reasons (`HTTP 404`, `no entry for "<name>"`, `TLS certificate not trusted`, ...). No response body, header, TLS error text or digest text reaches status, a condition, an event or a log line; logs carry the URL without credentials or query.
-- **What it does not do.** It does not block private, loopback or link-local addresses: the checksum server is normally on the provisioning network, so that would break the intended use. A user who can create a `Beskar7Machine` can therefore make the manager open an HTTPS connection to any address it can reach, and can see from the machine's condition whether it worked and, if the server answered, its status code. It never sees a body. If that matters in your cluster, treat the right to create `Beskar7Machine`s and `Beskar7MachineTemplate`s as including that reach, and narrow the manager's egress (the chart's NetworkPolicy lets it reach TCP 443 and 8443 anywhere; see [Configuration](configuration.md#networkpolicy)).
+- **What it does not do.** It does not block private, loopback or link-local addresses: the checksum server is normally on the provisioning network, so that would break the intended use. A user who can create a `Beskar7Machine` can therefore make the manager open an HTTPS connection to any address it can reach, and can see from the machine's condition whether it worked and, if the server answered, its status code. It never sees a body. If that matters in your cluster, treat the right to create `Beskar7Machine`s and `Beskar7MachineTemplate`s as including that reach, and narrow the manager's egress (the chart's NetworkPolicy lets it reach TCP 80, 443, 6443, 8000 and 8443 anywhere; see [Configuration](configuration.md#networkpolicy)).
 
 Source: `controllers/target_image_digest.go` (fetch, parse, pin), `ensureTargetImageDigest` and its call in `reconcileNormal` (`controllers/beskar7machine_controller.go`), `effectiveTargetImageDigest` in `renderBootScript` (`controllers/boot_handler.go`), the CEL rule on `Beskar7MachineSpec` (`api/v1beta2/beskar7machine_types.go`).
 
@@ -265,7 +269,7 @@ Source: `setupNodeProviderIDClusterCache` in `cmd/manager/main.go`; `controllers
 | Allow a credentials Secret to be sent to a BMC | annotate the Secret: `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses=<IPs, CIDRs, hostnames, *.suffix>` |
 | Disable TLS verification on a single BMC (test only) | `PhysicalHost.spec.redfishConnection.insecureSkipVerify: true`, plus `beskar7.infrastructure.cluster.x-k8s.io/bmc-insecure-transport: "true"` on its credentials Secret |
 | Use a private CA on a BMC | `PhysicalHost.spec.redfishConnection.caBundleSecretRef: <secret>` |
-| Name the image digest by checksum file instead of pasting it | `Beskar7Machine.spec.targetImageDigestURL: https://...` (exactly one of it and `targetImageDigest`); read it as [control 10](#10-image-digest-from-a-checksum-url-targetimagedigesturl-d-038) first |
+| Name the image digest by checksum file instead of pasting it | `Beskar7Machine.spec.targetImageDigestURL: https://...` (exactly one of it and `targetImageDigest`); read it as [control 10](#10-image-digest-from-a-checksum-url-targetimagedigesturl) first |
 | Force-release a host whose BMC is dead | annotate the consuming Beskar7Machine: `infrastructure.cluster.x-k8s.io/force-release=true` |
 | Let the manager set `Node.spec.providerID` on workload clusters | manager flag `--enable-node-provider-id` (Helm: `nodeProviderID.enabled`), then `Beskar7Cluster.spec.setNodeProviderID: true` per cluster; read [control 12](#12-setting-nodespecproviderid-on-workload-clusters---enable-node-provider-id-297) first |
 | Open metrics for plain-HTTP development | manager flag `--secure-metrics=false` |

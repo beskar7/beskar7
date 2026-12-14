@@ -7,13 +7,13 @@ This page covers building Beskar7 from source and deploying it into a developmen
 ## Prerequisites
 
 - Go 1.27 (matches `go.mod` and the CI toolchain in `.github/workflows/ci.yml`)
-- Docker with `buildx` configured for multi-arch builds:
+- Docker with `buildx` configured (`make docker-build` builds for `linux/amd64` only):
   ```bash
   docker buildx create --use
   ```
 - Access to a container registry your cluster can pull from (ghcr.io, Docker Hub, a local registry, etc.)
 - A running Kubernetes cluster with `kubectl` configured (kind, minikube, or remote)
-- controller-gen and kustomize (installed via `make`)
+- controller-gen (installed by `make install-controller-gen`) and `kustomize` on your `PATH`: the Makefile does not install kustomize, and `make install` and `make deploy` call it (`KUSTOMIZE ?= kustomize`)
 
 ## Clone and install tools
 
@@ -23,7 +23,7 @@ cd beskar7
 make install-controller-gen
 ```
 
-kustomize is pulled by the Makefile when needed.
+`make install-golangci-lint` installs the lint binary at the version CI uses. Install kustomize yourself.
 
 ## Build and push the manager image
 
@@ -49,7 +49,7 @@ This regenerates `config/crd/bases/*.yaml`, `config/rbac/role.yaml`, and `api/v1
 make test
 ```
 
-Unit tests run with `-race`. Integration tests require `-tags integration` and a reachable cluster — see [CI/CD and Testing](ci-cd-and-testing.md) for the full suite.
+`make test` runs `go test ./...` with a coverage profile and without `-race`; CI adds `-race`. The integration tests need `-tags integration` and run on envtest (a local etcd and kube-apiserver), not on a cluster. See [CI/CD and Testing](ci-cd-and-testing.md) for the envtest setup and the full suite.
 
 ## Install CRDs into the cluster
 
@@ -57,7 +57,7 @@ Unit tests run with `-race`. Integration tests require `-tags integration` and a
 make install
 ```
 
-This applies the CRD manifests from `config/crd/bases/` via kustomize.
+This runs `make manifests` first, then applies the CRDs through `kustomize build config/crd`.
 
 ## Deploy the controller
 
@@ -65,7 +65,7 @@ This applies the CRD manifests from `config/crd/bases/` via kustomize.
 make deploy IMG=my-registry/my-repo:dev
 ```
 
-This applies the full kustomize overlay including RBAC, the deployment, and the webhook configuration. Ensure cert-manager is installed first (see [Installation](installation.md#prerequisites)).
+This runs `make manifests` first, sets the image in `config/manager/kustomization.yaml` with `kustomize edit set image` (so the working tree changes), and applies the full kustomize overlay including RBAC, the deployment, and the webhook configuration. Ensure cert-manager is installed first (see [Installation](installation.md#prerequisites)).
 
 To exercise the clusterctl install path against the current tree, publish it as a clusterctl local repository and let `clusterctl init` install it:
 

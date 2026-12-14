@@ -617,7 +617,7 @@ What changes, all additive for the `v1beta2` API (every object that was valid be
 - `Beskar7Machine` and `Beskar7MachineTemplate` gain the optional `spec.targetImageDigestURL`, an `https://`
   URL of a `sha256sum`-style checksum file the controller reads instead of you pasting the digest. See
   [Beskar7Machine → Naming the digest by URL](beskar7machine.md#naming-the-digest-by-url-targetimagedigesturl),
-  and read the trust trade-off in [Security](security/README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl-d-038)
+  and read the trust trade-off in [Security](security/README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl)
   before you use it.
 - `spec.targetImageDigest` is no longer required by the schema. A CEL rule on the spec, in the machine and the
   template CRD alike, requires exactly one of the two: both set, or neither, is refused at admission.

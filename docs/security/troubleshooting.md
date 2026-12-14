@@ -27,7 +27,7 @@ Causes and fixes:
 
 ### Symptom: `RedfishConnectionReady=False (CredentialsNotAuthorized)` on a host with `caBundleSecretRef`
 
-The credentials Secret does not name the host's CA Secret in `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret` (decision D-033), so the credentials are not sent. Check that the host's `caBundleSecretRef` is the CA your BMCs really present — someone able to edit the host may have changed it — then set the annotation on the credentials Secret:
+The credentials Secret does not name the host's CA Secret in `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret`, so the credentials are not sent. Check that the host's `caBundleSecretRef` is the CA your BMCs really present — someone able to edit the host may have changed it — then set the annotation on the credentials Secret:
 
 ```bash
 kubectl get physicalhost <name> -n <namespace> -o jsonpath='{.spec.redfishConnection.caBundleSecretRef}{"\n"}'
@@ -101,14 +101,14 @@ Possible causes:
 | `reason` | Cause | Fix |
 |---|---|---|
 | `get PhysicalHost: ... not found` | URL path references a host that does not exist. | Check the iPXE-rendered cmdline matches the actual `<namespace>/<host>`. |
-| `host ... has no valid Beskar7Machine consumer` | The host is not claimed (or its `ConsumerRef` names another namespace). Callbacks for an unclaimed host are always rejected (D-029). | Expected after the Beskar7Machine was deleted. Otherwise check the host's `spec.consumerRef`. |
+| `host ... has no valid Beskar7Machine consumer` | The host is not claimed (or its `ConsumerRef` names another namespace). A claim's callbacks for an unclaimed host are always rejected; the inspection route also accepts an onboarding run's token, and the cleaning routes a cleaning run's. | Expected after the Beskar7Machine was deleted. Otherwise check the host's `spec.consumerRef`. |
 | `get bootstrap-token Secret ...` | The per-host Secret `<host>-bootstrap-token` is missing or unreadable. | The Beskar7Machine reconciler has not yet run `triggerInspection` for this host, or the Secret was deleted. Check Beskar7Machine status. |
-| `bootstrap-token Secret ... is not bound to the host's current consumer` | The token was minted for a different `Beskar7Machine` than the one the host's `ConsumerRef` names now — a re-claim that has not minted yet, a `ConsumerRef` edited by hand, or a Secret written by a release before D-029 (`v0.8.x` and earlier) that no `v0.9.x` manager bound to a machine: a host that was already `Ready` at the upgrade, or one that was `Inspecting` or `Deploying` when you upgraded straight from `v0.8.x` to `v0.10.0`. | A new claim mints fresh credentials in its `triggerInspection`; the host must re-PXE to pick them up. Pre-upgrade tokens on `Ready` hosts are not needed: no callback follows `Ready`. A run caught mid-flight is not carried over from `v0.10.0` on: it ends in `InspectionTimedOut` or `DeploymentTimedOut`, and a new claim restarts it. |
+| `bootstrap-token Secret ... is not bound to the host's current consumer` | The token was minted for a different `Beskar7Machine` than the one the host's `ConsumerRef` names now — a re-claim that has not minted yet, a `ConsumerRef` edited by hand, or a Secret written by `v0.8.x` or earlier that no `v0.9.x` manager bound to a machine: a host that was already `Ready` at the upgrade, or one that was `Inspecting` or `Deploying` when you upgraded straight from `v0.8.x` to `v0.10.0`. | A new claim mints fresh credentials in its `triggerInspection`; the host must re-PXE to pick them up. Pre-upgrade tokens on `Ready` hosts are not needed: no callback follows `Ready`. A run caught mid-flight is not carried over from `v0.10.0` on: it ends in `InspectionTimedOut` or `DeploymentTimedOut`, and a new claim restarts it. |
 | `no bootstrap token issued for host ...` | The Secret holds no `plaintext-token`. | As for a missing Secret. |
 | `bootstrap token for host ... has no valid expiry` | The Secret's `token-expires-at` is missing or unparseable, so the token fails closed. | Do not hand-edit the Secret; let the reconciler mint (re-claim the host, or delete the Secret while the host is `InUse`). |
 | `bootstrap token expired for host ...` | The token's `ExpiresAt` is in the past (60-min lifetime). | Trigger a re-mint — easiest is to delete the per-host Secret (`<host>-bootstrap-token`), the Beskar7Machine reconciler will mint a fresh one. The iPXE cmdline embedding the previous plaintext will be invalid; the host must re-PXE. |
 | `bootstrap token mismatch for host ...` | The plaintext on the wire does not hash to the token in the Secret. | Likely a stale iPXE cmdline. Rebuild the cmdline from the current Secret (`kubectl get secret <host>-bootstrap-token -o jsonpath='{.data.plaintext-token}' \| base64 -d`) and re-PXE the host. Persistent mismatch suggests cmdline truncation or shell-escape damage in your iPXE template. The Secret is the only credential checked; `status.bootstrap.tokenHash` only mirrors it. |
-| Clock skew between manager and host > 60m | Host clock far in the future or past. | NTP. |
+| `host ... is not in a cleaning run`, or `bootstrap-token Secret ... holds no cleaning credentials` | A `/cleaned` or `/clean-failed` report arrived for a host that is claimed, is not in the `Cleaning` state, or whose Secret holds credentials minted for something other than a cleaning run (these routes take only the cleaning run's token). | Usually a late report from a run that already ended. Check `kubectl get physicalhost <name> -o jsonpath='{.status.state}'`; a host that is `Available` or `Error` needs no action from the inspector. |
 
 ## RBAC
 
@@ -141,12 +141,12 @@ For local development (`kubectl port-forward`), set `--secure-metrics=false` on 
 
 ## Webhook
 
-### Symptom: `failed calling webhook "validation.beskar7cluster..."`
+### Symptom: `failed calling webhook "validation.beskar7cluster..."` or `"defaulting.beskar7cluster..."`
 
-The Beskar7Cluster validating webhook is the only webhook in the codebase. Check:
+The Beskar7Cluster validating webhook (`validation.beskar7cluster...`) and mutating webhook (`defaulting.beskar7cluster...`) are the only webhooks in the codebase. Check:
 
 ```bash
-kubectl get validatingwebhookconfigurations -l app.kubernetes.io/name=beskar7
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -l app.kubernetes.io/name=beskar7
 kubectl get certificate -n capb7-system
 kubectl get pods -n capb7-system
 ```
@@ -154,7 +154,7 @@ kubectl get pods -n capb7-system
 Common causes:
 
 - cert-manager not installed or not Ready. The chart's `Certificate` resource issues the webhook serving cert; without it the webhook server fails the TLS handshake. Install cert-manager and wait for the Certificate to reach `Ready=True`.
-- `webhook.enabled=false` in Helm values, but the operator still applied a `ValidatingWebhookConfiguration`. Either delete the orphaned config or re-enable the webhook.
+- `webhook.enabled=false` in Helm values, but the operator still applied a `ValidatingWebhookConfiguration` or `MutatingWebhookConfiguration`. Either delete the orphaned config or re-enable the webhook.
 - The manager pod's webhook server is not running. Inspect logs for cert-load errors.
 
 ### Symptom: a PhysicalHost / Beskar7Machine / Beskar7MachineTemplate validation error from a webhook
@@ -178,7 +178,7 @@ To debug from inside a Pod that has cluster network access:
 ```bash
 kubectl run -it --rm debug --image=curlimages/curl --restart=Never -- \
   curl -kv -H "Authorization: Bearer test" \
-       https://<release>-controller-manager.<namespace>.svc.cluster.local:8082/healthz
+       https://capb7-controller-manager.<namespace>.svc.cluster.local:8082/healthz
 ```
 
 `/healthz` does not require authentication; if even that times out, the issue is network plumbing, not auth.
@@ -203,7 +203,7 @@ When opening an issue with a security symptom:
 kubectl get pods -n capb7-system -o yaml > pods.yaml
 kubectl get clusterrole -l app.kubernetes.io/name=beskar7 -o yaml > rbac-clusterrole.yaml
 kubectl get networkpolicy -n capb7-system -o yaml > networkpolicy.yaml
-kubectl get validatingwebhookconfigurations -l app.kubernetes.io/name=beskar7 -o yaml > webhooks.yaml
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -l app.kubernetes.io/name=beskar7 -o yaml > webhooks.yaml
 kubectl logs -n capb7-system deployment/capb7-controller-manager --tail=500 > controller.log
 
 kubectl get physicalhost -o yaml > physicalhosts.yaml          # redact BMC addresses if shareable
