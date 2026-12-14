@@ -111,7 +111,7 @@ clusterctl fills `CLUSTER_NAME`, `NAMESPACE`, `KUBERNETES_VERSION`, `CONTROL_PLA
 
 | Variable | Required / default | Templates | Meaning |
 |---|---|---|---|
-| `CLUSTER_NAME` | required | all | Cluster name; every object is named from it. With the kubeadm template at most 43 characters and no dots, so that every Machine name is a single DNS label ([Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic)). |
+| `CLUSTER_NAME` | required | all | Cluster name; every object is named from it. With the kubeadm template it must have no dots, so that every Machine name is a single DNS label ([Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic)); Cluster API shortens a Machine name that would be longer than 63 characters. |
 | `NAMESPACE` | required | all | Namespace of every object. It must already exist. |
 | `KUBERNETES_VERSION` | required | all | The version the image's kubelet reports, exactly: for example `v1.34.3` for kubeadm, `v1.34.8+k0s` for k0s, `v1.34.3+k3s3` for k3s. See [The Kubernetes version](#the-kubernetes-version). |
 | `CONTROL_PLANE_MACHINE_COUNT` | required | all | Control-plane replicas: 1, 3 or 5. |
