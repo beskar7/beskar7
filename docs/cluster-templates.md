@@ -41,7 +41,7 @@ The two kinds of template put the bootstrap data in different places, so each ne
 2. **For the default template, a kubeadm cloud image and a contract v5 inspector.** The image, served at
    `TARGET_IMAGE_URL`, must:
    - have kubeadm, the kubelet and containerd installed, at `KUBERNETES_VERSION`. The control plane pulls its images
-     and kube-vip (`ghcr.io/kube-vip/kube-vip:v1.3.2`) unless the image has them;
+     and kube-vip (`KUBE_VIP_IMAGE`) unless the image has them;
    - run cloud-init with `NoCloud` in its datasource list, so it reads the `CIDATA` config drive. Generic cloud
      images do, cloud-specific builds do not;
    - be a raw whole-disk image with a GPT partition table (an MBR one works only on disks up to 2 TiB).
@@ -125,6 +125,7 @@ clusterctl fills `CLUSTER_NAME`, `NAMESPACE`, `KUBERNETES_VERSION`, `CONTROL_PLA
 | `SSH_PUBLIC_KEY` | required | kubeadm | SSH public key for the `capb7` user, which has passwordless sudo. |
 | `POD_CIDR` | `10.244.0.0/16` | kubeadm | Pod network. It must not overlap the hosts' network or `SERVICE_CIDR`. |
 | `SERVICE_CIDR` | `10.96.0.0/12` | kubeadm | Service network. |
+| `KUBE_VIP_IMAGE` | `ghcr.io/kube-vip/kube-vip:v1.3.2` | kubeadm | kube-vip image the control-plane nodes run, for a mirror or another version. |
 | `KAIROS_SSH_PUBLIC_KEY` | required | Kairos | SSH public key for the `kairos` user; every Kairos config needs one credential. |
 
 Beskar7 never discovers a control-plane endpoint, so `CONTROL_PLANE_ENDPOINT_HOST` is always yours to provide:

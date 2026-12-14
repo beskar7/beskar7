@@ -101,7 +101,7 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             - name: vip_interface
-              value: ${CONTROL_PLANE_VIP_INTERFACE}
+              value: "${CONTROL_PLANE_VIP_INTERFACE}"
             - name: vip_subnet
               value: "32"
             - name: cp_enable
@@ -119,8 +119,8 @@ spec:
             - name: vip_retryperiod
               value: "2"
             - name: address
-              value: ${CONTROL_PLANE_ENDPOINT_HOST}
-            image: ghcr.io/kube-vip/kube-vip:v1.3.2
+              value: "${CONTROL_PLANE_ENDPOINT_HOST}"
+            image: ${KUBE_VIP_IMAGE:=ghcr.io/kube-vip/kube-vip:v1.3.2}
             imagePullPolicy: IfNotPresent
             name: kube-vip
             securityContext:
