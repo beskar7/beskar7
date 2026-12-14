@@ -33,8 +33,11 @@ kubectl get pods -n cert-manager
 helm repo add beskar7 https://beskar7.github.io/beskar7
 helm repo update
 helm install beskar7 beskar7/beskar7 \
+  --version 0.15.1 \
   --namespace capb7-system --create-namespace
 ```
+
+The chart version is the release version without the leading `v`. `helm search repo beskar7/beskar7 --versions` lists the published ones. The examples on this page pin `0.15.1`, the current release.
 
 
 **Bootstrap URL.** The chart's default `bootstrap.urlBase` follows the release name and namespace: `https://<release>-controller-manager.<namespace>.svc:8082`, the callback Service the chart creates. Override it when hosts must reach the callback server through another address (see below).
@@ -52,6 +55,7 @@ For a real deployment, two things must line up:
 
 ```bash
 helm install beskar7 beskar7/beskar7 \
+  --version 0.15.1 \
   --namespace capb7-system --create-namespace \
   --set callback.service.type=LoadBalancer \
   --set bootstrap.urlBase=https://beskar7.example.com:8082 \
@@ -92,7 +96,7 @@ A clusterctl install is the kustomize-based install: the `capb7-system` namespac
 
 Each release also ships workload cluster templates for `clusterctl generate cluster`; see [Cluster templates](cluster-templates.md).
 
-To install a build of the current tree instead of a release, publish it into a clusterctl local repository first: `make clusterctl-override VERSION=v0.15.1` writes `~/.cluster-api/overrides/infrastructure-beskar7/v0.15.1/`, and `clusterctl init --infrastructure beskar7:v0.15.1` uses it without touching the network. CI does exactly that on every pull request and runs the smoke suite against the result.
+To install a build of the current tree instead of a release, run these commands in a checkout of the repository. They publish it into a clusterctl local repository first: `make clusterctl-override VERSION=v0.15.1` writes `~/.cluster-api/overrides/infrastructure-beskar7/v0.15.1/`, and `clusterctl init --infrastructure beskar7:v0.15.1` uses it without touching the network. CI does exactly that on every pull request and runs the smoke suite against the result.
 
 ## Install via release manifests
 
@@ -106,7 +110,7 @@ This applies CRDs, RBAC, and the controller deployment in a single manifest. The
 
 With a [clusterctl install](#install-via-clusterctl) the provider inventory and the labels are in place and `clusterctl move` works as for any other provider; the notes below are for Helm and release-manifest installs.
 
-`clusterctl move` builds its object graph only from CRDs that carry the `clusterctl.cluster.x-k8s.io` label. `clusterctl init` adds that label to everything it installs, but neither the Helm chart nor the release manifest goes through `clusterctl init`, so the five beskar7 CRDs carry it themselves, together with `cluster.x-k8s.io/provider: infrastructure-beskar7` (the component label the CAPI provider contract asks for; every other beskar7 component carries the same two). `Beskar7Cluster`, `Beskar7Machine` and `Beskar7MachineTemplate` objects are then moved through their owner references to the `Cluster`, as with any provider. `PhysicalHost` also carries `clusterctl.cluster.x-k8s.io/move-hierarchy`: nothing owns a host, so without it a move would discover the hosts and leave every one of them behind. With it, every `PhysicalHost` in the namespace being moved goes along, together with the bootstrap-token Secret and inspection-result ConfigMap it owns, and is deleted from the source afterwards like any other namespaced object.
+`clusterctl move` builds its object graph only from CRDs that carry the `clusterctl.cluster.x-k8s.io` label. `clusterctl init` adds that label to everything it installs, but neither the Helm chart nor the release manifest goes through `clusterctl init`, so the six beskar7 CRDs carry it themselves, together with `cluster.x-k8s.io/provider: infrastructure-beskar7` (the component label the CAPI provider contract asks for; every other beskar7 component carries the same two). `Beskar7Cluster`, `Beskar7Machine` and `Beskar7MachineTemplate` objects are then moved through their owner references to the `Cluster`, as with any provider. `PhysicalHost` also carries `clusterctl.cluster.x-k8s.io/move-hierarchy`: nothing owns a host, so without it a move would discover the hosts and leave every one of them behind. With it, every `PhysicalHost` in the namespace being moved goes along, together with the bootstrap-token Secret and inspection-result ConfigMap it owns, and is deleted from the source afterwards like any other namespaced object.
 
 Before moving a namespace:
 
@@ -183,7 +187,7 @@ workflow — do not deploy it.
 kubectl get pods -n capb7-system
 ```
 
-The controller manager pod should reach `Running` status within a minute. The webhook service and a self-signed certificate are also created:
+The controller manager pod should reach `Running` status within a minute. The default install also creates the webhook service and a cert-manager `Certificate` (issued by a self-signed issuer). With `certManager.enabled=false` the chart generates its own self-signed certificate instead, and `kubectl get certificate` shows nothing:
 
 ```bash
 kubectl get certificate -n capb7-system
@@ -194,4 +198,4 @@ kubectl get svc -n capb7-system
 
 - [Quick Start](quick-start.md) — create your first `PhysicalHost` and `Beskar7Machine`.
 - [iPXE Setup](ipxe-setup.md) — configure your DHCP and HTTP boot server.
-- [Concepts](introduction.md) — understand the four CRD kinds.
+- [Concepts](introduction.md) — understand the six CRD kinds.

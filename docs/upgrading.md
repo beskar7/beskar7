@@ -38,13 +38,13 @@ these instead:
 
 ```bash
 # Helm 3.14+ — replays your overrides on top of the NEW chart's defaults.
-helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.4.3 \
+helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.15.1 \
   --reset-then-reuse-values
 ```
 
 ```bash
 # Any Helm version — keep your settings in a file and pass it every time.
-helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.4.3 \
+helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.15.1 \
   -f my-beskar7-values.yaml
 ```
 
@@ -109,7 +109,7 @@ Each inspector release states its contract version, ships it as
 `contract-version.txt`, and tags its image accordingly:
 
 ```bash
-docker pull ghcr.io/beskar7/beskar7-inspector:contract-v4.5   # inspector v0.6.0 and later; v4.4: contract-v4.4 (v0.5.1+); up to v0.5.0: ghcr.io/projectbeskar/beskar7-inspector
+docker pull ghcr.io/beskar7/beskar7-inspector:contract-v4.6   # inspector v0.7.0 and later; v4.5: contract-v4.5 (v0.6.0); v4.4: contract-v4.4 (v0.5.1, v0.5.2); up to v0.5.0: ghcr.io/projectbeskar/beskar7-inspector
 ```
 
 Within a frozen `v4.x` line the changes are additive, so a controller tolerates an
@@ -154,11 +154,25 @@ kubectl delete networkpolicy -n capb7-system \
 If you applied the policy by hand on a clusterctl install, check the release notes for port changes on every
 upgrade and re-apply it from the new tag: clusterctl does not update it.
 
+If you use the chart's policy (`networkPolicy.enabled`), it changes as follows:
+
+- Metrics on `:8443` are allowed from any source, not only from namespaces labelled `name: monitoring`. A scrape
+  still needs the metrics-reader ClusterRole.
+- The policy selects the pod by the release's selector labels, and `<release>-allow-monitoring` is gone.
+- Egress allows TCP 6443 as well as 443, and the LDAP ports are dropped. `nodeProviderID.apiServerPorts` now
+  defaults to `[]`.
+
+The `<host>-bootstrap-token` Secret of a cleaning or onboarding run carries a `purpose` key (`clean`, `inspect`) and,
+for an onboarding run, a `run-id` key. A claim's Secret has neither.
+
 ## `v0.13.0` → `v0.14.0`: host pools
 
 Apply the CRDs before the controller, as in [Before you start](#before-you-start): the release adds the
 cluster-scoped `PhysicalHostPool` and new fields on `PhysicalHost` and `Beskar7Machine`. Host pools stay off until
-you start the manager with `--enable-host-pools`, see [PhysicalHostPool](physicalhostpool.md).
+you start the manager with `--enable-host-pools` (Helm `hostPools.enabled`, kustomize component `config/host-pools`),
+see [PhysicalHostPool](physicalhostpool.md). Turning them on adds a ClusterRole that reads `physicalhostpools` and
+`namespaces`. The release also adds the `--namespace` flag, which scopes the manager like
+`--watch-namespaces=<namespace>`; setting both is a startup error.
 
 ### Behaviour change: a wipe drops the inspection report
 
@@ -728,7 +742,7 @@ credentials they describe are rejected; see
 ### 2. Write in-cluster BMC names fully qualified (before upgrading)
 
 The manager now looks a BMC hostname up as an absolute DNS name, `bmc1.lab.`, and never through its pod's
-DNS search path (decision D-032). A pod's resolver (`ndots:5`) used to try `bmc1.lab` as
+DNS search path. A pod's resolver (`ndots:5`) used to try `bmc1.lab` as
 `bmc1.lab.<namespace>.svc.cluster.local` first, so anyone who could create a Service named `bmc1` in a
 namespace named `lab` received the connection and, with `bmc-insecure-transport`, the credentials. IP
 addresses are unaffected, and so is a name that resolves as written (`bmc-07.example.com`). A name that only
@@ -761,7 +775,7 @@ failing, and the host recovers on its own once the name is fixed. See
 
 A host's `spec.redfishConnection.caBundleSecretRef` chose the CA its BMC's certificate is verified against,
 so anyone who could write the host could make the manager trust a server of their own. The credentials
-Secret now names that CA Secret (decision D-033), in
+Secret now names that CA Secret, in
 `beskar7.infrastructure.cluster.x-k8s.io/bmc-ca-secret`: the value is the name of the CA Secret, the same
 string the host's `caBundleSecretRef` holds. A host whose `caBundleSecretRef` is not what its credentials
 Secret names is refused: no Redfish request is made, and the host reports `RedfishConnectionReady=False`
@@ -789,8 +803,8 @@ recovers its hosts within seconds. See
 Up to `v0.9.x`, a manager with `HTTP_PROXY`/`HTTPS_PROXY` in its environment (Helm `controllerManager.env`, or a
 patched Deployment) sent its BMC connections through that proxy, because Go's HTTP transport reads them. From
 `v0.10.0` it does not: **BMC connections are direct unless you set the new `--bmc-proxy` flag** (Helm:
-`bmcProxy`), decision D-035. The environment's proxy decided who resolved a BMC's name, which defeated the
-absolute-name resolution of D-032, and carried the credentials of any `http://` BMC, with nothing on the
+`bmcProxy`). The environment's proxy decided who resolved a BMC's name, which defeated the
+absolute-name resolution above, and carried the credentials of any `http://` BMC, with nothing on the
 `PhysicalHost` showing it.
 
 ```bash
@@ -807,7 +821,7 @@ it. The value is `http://[user:password@]host[:port]` or `https://[user:password
 differ from the environment variables:
 
 - **Every** BMC connection goes through it. There is no `NO_PROXY`, and a BMC on a local address is proxied too.
-- The proxy resolves the BMC's name, so D-032 does not apply to a proxied connection. Prefer IP addresses in
+- The proxy resolves the BMC's name, so the absolute-name resolution does not apply to a proxied connection. Prefer IP addresses in
   `redfishConnection.address` and the Secret's `bmc-addresses`.
 - Credentials for an `http://` BMC (already behind `bmc-insecure-transport: "true"`) cross the proxy in clear;
   an `https://` BMC is tunnelled with `CONNECT`, TLS end to end.
@@ -825,19 +839,19 @@ kubectl get physicalhosts -A | grep -E 'Inspecting|Deploying'   # wait until thi
 
 A run in flight does not survive the upgrade intact:
 
-- **A callback signal that carries no binding is dropped** (decision D-034). `v0.10.0` acts on what a callback
+- **A callback signal that carries no binding is dropped**. `v0.10.0` acts on what a callback
   leaves on a `PhysicalHost` (the inspection report, `/provisioned`, `/provision-failed`) only if it is bound
   to the host's token; `v0.9.x` wrote no binding. A signal the old callback handler had written and the old
   reconciler had not yet applied is removed and ignored, and its machine fails at its own timeout
   (`InspectionTimedOut` or `DeploymentTimedOut`). The inspector was answered `202`, so it does not retry.
-- **A boot nonce consumed under `v0.9.x` is served to nobody again** (decision D-031). The consume record it
+- **A boot nonce consumed under `v0.9.x` is served to nobody again**. The consume record it
   wrote names no client, so a host that fetched its script just before the upgrade and retries its chainload
   is refused with `404`.
 - **A callback-only instance still on `v0.9.x` writes signals with no binding**, which a `v0.10.0` controller
   drops. Upgrade the controller and every callback-only instance in the same window (step 6).
 
-- **A request the `Beskar7Machine` controller wrote and the host had not applied yet is removed** (decision
-  D-037): `v0.10.0` binds `inspection-request` the same way, and `v0.9.x` wrote it unbound. An `inspect` (host
+- **A request the `Beskar7Machine` controller wrote and the host had not applied yet is removed**:
+  `v0.10.0` binds `inspection-request` the same way, and `v0.9.x` wrote it unbound. An `inspect` (host
   `InUse`) or an `inspect-complete` (host `Inspecting` with its report in) is written again, signed, on the
   machine's next pass, and a host the old controller had already booted may be restarted once more. A pending
   `timeout` is not written again: its machine has already failed, and the host keeps its state until it is
@@ -884,7 +898,7 @@ left on `v0.9.x` writes callback signals with no binding that the new controller
 ### 7. Move a separate callback-only instance to its own role (only if you run `--controllers=none`)
 
 The walk-through used to give a callback-only instance an identity that held the manager's RBAC. The
-repository now ships a least-privilege one, `config/rbac/callback-only/` (SEC-14): a ServiceAccount,
+repository now ships a least-privilege one, `config/rbac/callback-only/`: a ServiceAccount,
 `capb7-callback` in `capb7-system`, and a per-namespace Role and RoleBinding holding only what the callback
 routes use. The manager's own ServiceAccount can create, change and delete Secrets, and this process sits on
 the provisioning network, so move it. From a checkout of the `v0.10.0` tag:
@@ -917,7 +931,7 @@ adds `--watch-namespaces` to the Deployment's real name, `capb7-controller-manag
 that recipe, set no `namespace:` in it, and check the result as in
 [RBAC hardening → Verification](security/rbac-hardening.md#verification).
 
-SEC-14 also removed the manager's cluster-wide read on `clusterroles` and `clusterrolebindings`, which
+The same change removed the manager's cluster-wide read on `clusterroles` and `clusterrolebindings`, which
 nothing used. A chart install with `watchNamespaces` loses its `capb7-manager-clusterscope` pair on
 `helm upgrade`, and `capb7-manager-role` loses the rule when you re-apply the manifest or upgrade the chart.
 A kustomize install of the namespace-scoped topology also created a `manager-clusterscope-role` `ClusterRole`
@@ -949,7 +963,7 @@ own once it is fixed; this is not a terminal failure
 ### Also in this release (nothing to do unless noted)
 
 - **`/boot` re-serves a consumed boot nonce only to the client that fetched it first, and only for 2
-  minutes** (decision D-031). Before, any client could fetch it again until the nonce's 10-minute expiry. The
+  minutes**. Before, any client could fetch it again until the nonce's 10-minute expiry. The
   client is the connection's peer address, or the right-most untrusted `X-Forwarded-For` entry when the peer is
   listed in `--trusted-proxies` (Helm `callback.trustedProxies`). If something in front of the callback
   server hides the hosts' addresses, every host shares one address and the rule cannot tell a host from its
@@ -959,25 +973,25 @@ own once it is fixed; this is not a terminal failure
   attempt. See
   [iPXE setup](ipxe-setup.md#preserve-the-client-address-or-the-rate-limiter-will-bite).
 - **The callback token is cut to 5 minutes once the host is `Ready`, and once its machine fails terminally**
-  (decisions D-031 and D-036). Nothing calls back after that except the inspector's own retries of
+  Nothing calls back after that except the inspector's own retries of
   `/provisioned` or `/provision-failed`, which the 5 minutes cover. A tool of yours that keeps using a run's
   token after the run is over gets `401`. A failed machine is never re-driven, so deleting its Secret does not
   revive it. The failure cut waits while the host is in an `Error` about its BMC, so a `/provisioned` report
   can still land there.
-- **A `<host>-bootstrap-token` Secret the host does not own is never used or taken over** (decision D-031). The
+- **A `<host>-bootstrap-token` Secret the host does not own is never used or taken over**. The
   Secret counts only if its controller owner reference names that `PhysicalHost`. One you created by hand under
   that name, or one a deleted host of the same name left behind, makes the `Beskar7Machine` report
   `InfrastructureReady=False` with the new reason `BootstrapCredentialsConflict` until you delete it. Secrets
   `v0.9.0` wrote carry the reference.
-- **A claim restarts a host that is already on, and a release forces off a host that was mid-run** (from the
-  unreleased `v0.9.1`). Claiming a host that is on sends a Redfish `ForceRestart`, so it boots the PXE
+- **A claim restarts a host that is already on, and a release forces off a host that was mid-run** (prepared as
+  `v0.9.1`, which was never released). Claiming a host that is on sends a Redfish `ForceRestart`, so it boots the PXE
   override; before, such a host kept running whatever it ran, typically an earlier run's inspector parked
   after a failure, and its machine failed with `InspectionTimedOut`. A host that is off is powered on as
   before. Releasing a host that is `Inspecting`, `Deploying` or in `Error` sends `ForcePowerOff`, because the
   inspector has nothing that acts on the graceful shutdown; a `Ready` host is still shut down gracefully.
   The restart is not a clean shutdown, so a machine running something you care about should not be an
   available `PhysicalHost`.
-- **A host a BMC failure left in `Error` mid-deploy takes the inspector's `/provisioned` report** (PROV-1).
+- **A host a BMC failure left in `Error` mid-deploy takes the inspector's `/provisioned` report**.
   Only `v0.8.0` and earlier leave a host in that state.
 - **`kubectl get beskar7clusters` shows the endpoint in effect** in its `Endpoint` column
   (`status.controlPlaneEndpoint.host`), which is the one taken from `Cluster.spec` when that is set. Before,
