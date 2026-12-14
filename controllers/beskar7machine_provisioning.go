@@ -654,7 +654,8 @@ func (r *Beskar7MachineReconciler) cutBootstrapToken(
 // reconciler derives it itself and publishes it with the host's credentials.
 //
 // A provisioned machine (spec.providerID set) is not checked: it no longer needs
-// the data, and a later change to that Secret must not fail a serving node.
+// the data, and a later change to that Secret must not fail a serving node. Its
+// condition is set True, so a False stored earlier no longer holds Ready down.
 func (r *Beskar7MachineReconciler) ensureBootstrapDataReady(
 	ctx context.Context,
 	logger logr.Logger,
@@ -662,6 +663,7 @@ func (r *Beskar7MachineReconciler) ensureBootstrapDataReady(
 	machine *clusterv1.Machine,
 ) (ctrl.Result, error) {
 	if b7machine.Spec.ProviderID != "" {
+		setTrue(b7machine, infrav1.BootstrapDataReadyCondition, infrav1.BootstrapDataReadyReason)
 		return ctrl.Result{}, nil
 	}
 	if machine.Spec.Bootstrap.DataSecretName == nil {

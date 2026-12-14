@@ -36,6 +36,8 @@ import (
 const (
 	layoutTestMachine  = "layout-machine"
 	layoutTestIgnition = "ignition"
+	// layoutTestProviderID marks a machine as provisioned.
+	layoutTestProviderID = "b7://" + nodeProviderIDTestNamespace + "/layout-host"
 )
 
 func TestUnsupportedBootstrapFormat(t *testing.T) {
@@ -114,4 +116,19 @@ func TestEnsureBootstrapDataReady_RefusesAFormatNoLayoutPlaces(t *testing.T) {
 			g.Expect(conditions.GetReason(b7m, infrav1.BootstrapDataReadyCondition)).To(Equal(wantReason))
 		})
 	}
+}
+
+func TestEnsureBootstrapDataReady_ProvisionedMachineClearsAStaleFalse(t *testing.T) {
+	g := NewWithT(t)
+	b7m, machine := layoutTestMachines(infrav1.TargetImageLayoutGeneric)
+	b7m.Spec.ProviderID = layoutTestProviderID
+	machine.Spec.Bootstrap.DataSecretName = ptr.To("missing-bootstrap-data")
+	setFalse(b7m, infrav1.BootstrapDataReadyCondition, infrav1.BootstrapDataUnavailableReason, "bootstrap data secret not found")
+	r := &Beskar7MachineReconciler{Client: fake.NewClientBuilder().WithScheme(nodeProviderIDScheme(t)).Build()}
+
+	result, err := r.ensureBootstrapDataReady(context.Background(), ctrl.Log, b7m, machine)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(result.IsZero()).To(BeTrue())
+	g.Expect(conditions.IsTrue(b7m, infrav1.BootstrapDataReadyCondition)).To(BeTrue())
+	g.Expect(conditions.GetReason(b7m, infrav1.BootstrapDataReadyCondition)).To(Equal(infrav1.BootstrapDataReadyReason))
 }
