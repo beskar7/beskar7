@@ -14,13 +14,11 @@ A host has to be compatible in two places:
   host network-boots into — needs a driver for. Without one it cannot call back,
   or cannot find a disk to write. See [Host hardware](#host-hardware-nics-and-storage).
 
-**Beskar7 is designed to work with any Redfish-compliant BMC** because it only uses universally-supported features:
+Beskar7 has no vendor-specific code paths: one code path drives every BMC through a small set of standard Redfish operations on the first `ComputerSystem` it finds:
 
-- **Power Management** - On/Off/Reset operations
-- **PXE Boot Flag** - Setting boot source to network
-- **System Information** - Basic hardware details
-
-**No vendor-specific code. No workarounds. No complexity.**
+- **Power management** - `ComputerSystem.Reset` with `On`, `GracefulShutdown`, `ForceOff` and `ForceRestart`
+- **PXE boot override** - `Boot` set to target `Pxe`, enabled `Once`; cleared with enabled `Disabled` and target `None`
+- **System information** - power state, manufacturer, model, serial, and addresses from `EthernetInterfaces` (with `NetworkInterfaces` as a fallback)
 
 ## Requirements
 
@@ -28,16 +26,16 @@ A host has to be compatible in two places:
 
 Your server's BMC must support:
 
-1. **Redfish API** (version 1.0 or later)
-2. **Power control** (`/redfish/v1/Systems/{id}/Actions/ComputerSystem.Reset`)
-3. **Boot source control** (`/redfish/v1/Systems/{id}` - `Boot.BootSourceOverrideTarget`)
+1. **Redfish API.** Beskar7 does not check the Redfish version.
+2. **Power control** (`ComputerSystem.Reset` on the system, `/redfish/v1/Systems/{id}/Actions/ComputerSystem.Reset`)
+3. **Boot source control** (the system's `Boot.BootSourceOverrideTarget` and `Boot.BootSourceOverrideEnabled`)
 4. **Network accessibility** (BMC must be reachable from Kubernetes cluster)
 
-That's it! These are universally supported across all Redfish implementations.
+Beskar7 uses the first `ComputerSystem` in the `Systems` collection. It does not select a system by ID.
 
 ### Network Requirements
 
-1. **BMC Network** - Controller can reach BMC on port 443 (HTTPS)
+1. **BMC Network** - Controller can reach the BMC at the address and port in `spec.redfishConnection.address` (443 for a plain `https://` address)
 2. **Provisioning Network** - Server can PXE boot and reach boot server
 3. **Optional:** Separate networks for management, provisioning, and production
 
@@ -99,25 +97,20 @@ The first field report against a physical BMC was a failure:
   `v0.7.0` pinned a Redfish client that typed it as a plain string, so **every**
   read through `Systems()` failed with `json: cannot unmarshal object into Go
   struct field .OperatingSystem of type string`, and the `PhysicalHost` went to
-  `Error` before inspection could start. Fixed in
-  [#218](https://github.com/beskar7/beskar7/issues/218) by moving to a
+  `Error` before inspection could start. Fixed in `v0.8.0`
+  ([#218](https://github.com/beskar7/beskar7/issues/218)) by moving to a
   client that treats it as a link; a link-shaped `OperatingSystem` now has a
   regression test. Nothing about this is vendor-specific — any BMC returning the
   property the way the spec describes would have hit it. The same BMC family has
   since passed a full run; see [Tested hardware](#tested-hardware).
 
-### Known spec-conformance caveats
+### Redfish behaviour the code depends on
 
-General Redfish guidance, not Beskar7 findings:
-
-- **Supermicro** — Redfish completeness varies by firmware revision; update to
-  current BMC firmware before testing.
-- **OpenBMC/Aspeed** — implementation coverage differs significantly between
-  vendors shipping it; verify boot-source override in particular.
 - **One-time boot override** — Beskar7 sets `BootSourceOverrideEnabled=Once` and
-  relies on firmware to consume it after the provisioning boot. Real BMCs honor
-  this; note that the sushy-tools emulator does **not** (it persists the boot
-  device), which is a harness limitation rather than a product behavior.
+  relies on firmware to consume it after the provisioning boot. Clearing the
+  override sends both `BootSourceOverrideEnabled=Disabled` and
+  `BootSourceOverrideTarget=None`: strict implementations such as sushy-tools
+  reject `Disabled` alone.
 
 ### Reporting real-hardware results
 
@@ -144,8 +137,8 @@ leaving the machine to time out (see [When a driver is missing](#when-a-driver-i
 Your boot server serves its own copy of `vmlinuz` and `initrd.img`, so an
 older copy keeps booting until you replace it. Take the new pair from the
 [inspector releases](https://github.com/beskar7/beskar7-inspector/releases)
-or from the image `ghcr.io/beskar7/beskar7-inspector:contract-v4.5`, which
-tracks the newest `v4.5` release.
+or from the inspector image tagged for the contract version your controller
+speaks (see [Upgrading](upgrading.md)).
 
 ### Supported drivers
 
@@ -202,72 +195,28 @@ Please
 [open an inspector issue](https://github.com/beskar7/beskar7-inspector/issues)
 with the output of `lspci -nn` and `lspci -k` from the host.
 
-## What's Different from Other Bare-Metal Tools?
-
-### No Vendor-Specific Code
-
-**Other tools:**
-- Special Dell code
-- Special HPE code
-- Special Lenovo code
-- Special Supermicro code
-
-**Beskar7:**
-- One code path for all vendors
-- Uses only standard Redfish features
-- Simpler and more reliable
-
-### Network Boot Only
-
-**Other tools:**
-- Complex ISO mounting mechanisms
-- Vendor-specific implementations
-- Unreliable across vendors
-
-**Beskar7:**
-- Network boot via iPXE
-- Works the same everywhere
-- No vendor differences
-
-### No Boot Parameter Injection
-
-**Other tools:**
-- Inject kernel parameters via BIOS
-- Different for every vendor
-- Fragile and complex
-
-**Beskar7:**
-- Boot parameters in iPXE script
-- Vendor agnostic
-- Reliable and simple
-
 ## Compatibility Testing
 
 ### Quick Test
 
-Test basic Redfish connectivity:
+Test basic Redfish connectivity. Replace the placeholders with your BMC's details; `curl` prompts for the password, and `-k` is for a self-signed certificate only:
 
 ```bash
-# Replace with your BMC details
 BMC_IP="192.168.1.100"
-USERNAME="admin"
-PASSWORD="password"
+BMC_USER="<user>"
 
-# Test Redfish root
-curl -k -u "${USERNAME}:${PASSWORD}" \
-  "https://${BMC_IP}/redfish/v1/" | jq
+# Redfish root
+curl -k -u "${BMC_USER}" "https://${BMC_IP}/redfish/v1/" | jq
 
-# Test systems endpoint
-curl -k -u "${USERNAME}:${PASSWORD}" \
-  "https://${BMC_IP}/redfish/v1/Systems" | jq
+# Systems collection: note the @odata.id of the first system
+curl -k -u "${BMC_USER}" "https://${BMC_IP}/redfish/v1/Systems" | jq
 
-# Test power state
-curl -k -u "${USERNAME}:${PASSWORD}" \
-  "https://${BMC_IP}/redfish/v1/Systems/1" | \
-  jq '.PowerState'
+# Power state and boot targets of that system (replace <system-path>, for example /redfish/v1/Systems/1)
+curl -k -u "${BMC_USER}" "https://${BMC_IP}<system-path>" | \
+  jq '{PowerState, Targets: .Boot."BootSourceOverrideTarget@Redfish.AllowableValues"}'
 ```
 
-If these work, your BMC is compatible!
+`Targets` should include `"Pxe"`. These checks show that the BMC answers; the Full Test below shows whether Beskar7 can drive it.
 
 ### Full Test
 
@@ -321,22 +270,7 @@ drive the host's NIC and disks shows at its first inspection — see
 
 ### Redfish API Must Be Enabled
 
-Some BMCs ship with Redfish disabled. Enable it in BMC settings:
-
-**Dell iDRAC:**
-```
-Network > Redfish > Enable Redfish over LAN
-```
-
-**HPE iLO:**
-```
-Network > iLO RESTful API > Enable iLO RESTful API
-```
-
-**Supermicro:**
-```
-Configuration > Redfish API > Enable
-```
+Some BMCs ship with Redfish disabled. Enable the Redfish service in the BMC's network or API settings; where that is depends on the vendor.
 
 ### PXE Boot Must Be Enabled
 
@@ -351,7 +285,7 @@ Ensure PXE/network boot is enabled in BIOS:
 ### Firewall Considerations
 
 **BMC Firewall:**
-- Port 443 (HTTPS) must be open for Redfish
+- The port in `spec.redfishConnection.address` (443 unless the address names another) must be open for Redfish
 - Allow traffic from Kubernetes nodes
 
 **Server Firewall:**
@@ -360,60 +294,9 @@ Ensure PXE/network boot is enabled in BIOS:
 
 ## Troubleshooting
 
-### PhysicalHost never reaches Available
+See [Troubleshooting](troubleshooting.md): [PhysicalHost never reaches Available](troubleshooting.md#4-physicalhost-never-reaches-available), [Power Operations Fail](troubleshooting.md#8-power-operations-fail) and [Inspection Phase Stuck](troubleshooting.md#5-inspection-phase-stuck-in-pending-or-booting).
 
-**Symptom:** The host's `state` stays empty or goes to `Error`, with `RedfishConnectionReady=False`
-
-**Causes:**
-- BMC not reachable from controller
-- Invalid credentials
-- Redfish API disabled
-- Firewall blocking port 443
-
-**Debug:**
-```bash
-# Check controller logs
-kubectl logs -n capb7-system \
-  deployment/capb7-controller-manager -f
-
-# Test from controller pod
-kubectl run -it --rm debug \
-  --image=curlimages/curl --restart=Never -- \
-  curl -k -u admin:password https://BMC_IP/redfish/v1/
-```
-
-### Power Operations Fail
-
-**Symptom:** Can't power on/off server
-
-**Causes:**
-- Insufficient BMC user permissions
-- BMC licensing restrictions
-- Hardware safety interlocks
-
-**Solution:**
-- Ensure BMC user has power management privileges
-- Check BMC license (some vendors require licenses for remote power control)
-- Verify no physical safety interlocks (e.g., open chassis)
-
-### Can't Set PXE Boot
-
-**Symptom:** Boot source override fails
-
-**Causes:**
-- Boot override not supported by BMC
-- NIC disabled in BIOS
-- Network boot not in boot order
-
-**Solution:**
-- Verify BMC supports boot source override:
-  ```bash
-  curl -k -u admin:password \
-    https://BMC_IP/redfish/v1/Systems/1 | \
-    jq '.Boot.BootSourceOverrideTarget@Redfish.AllowableValues'
-  ```
-- Should include `"Pxe"` in the array
-- Enable network boot in BIOS if missing
+To check whether the BMC offers a PXE boot override, the `Targets` output of the Quick Test must include `"Pxe"`. If it does not, the BMC does not support the override Beskar7 needs; if it does, check that the NIC is enabled in the firmware and network boot is in the boot order.
 
 ## Reporting Issues
 
@@ -428,7 +311,7 @@ If your hardware doesn't work with Beskar7, please report it!
 
 2. **Redfish Info:**
    ```bash
-   curl -k -u admin:password https://BMC_IP/redfish/v1/ | jq
+   curl -k -u <user> https://<bmc-address>/redfish/v1/ | jq
    ```
 
 3. **Error Details:**
@@ -445,18 +328,18 @@ Submit to: https://github.com/beskar7/beskar7/issues
 
 ## Feature Support Matrix
 
-| Feature | Requirement | Mandated by the Redfish spec |
-|---------|-------------|------------------------------|
-| **Power On/Off** | `/redfish/v1/Systems/{id}/Actions/ComputerSystem.Reset` | Yes |
-| **Power Status** | `/redfish/v1/Systems/{id}` -> `PowerState` | Yes |
-| **Set PXE Boot** | `/redfish/v1/Systems/{id}` -> `Boot.BootSourceOverrideTarget = Pxe` | Yes |
-| **System Info** | `/redfish/v1/Systems/{id}` -> Manufacturer, Model, Serial | Yes |
-| **Network Info** | `/redfish/v1/Systems/{id}/EthernetInterfaces` | Yes |
+| Feature | What Beskar7 does |
+|---------|-------------------|
+| **Power control** | `ComputerSystem.Reset` with `On`, `GracefulShutdown`, `ForceOff` or `ForceRestart` |
+| **Power status** | Reads the system's `PowerState` |
+| **Set PXE boot** | Sets `Boot.BootSourceOverrideTarget = Pxe` with `BootSourceOverrideEnabled = Once` |
+| **Clear boot override** | Sets `BootSourceOverrideEnabled = Disabled` and `BootSourceOverrideTarget = None` |
+| **System info** | Reads manufacturer, model and serial from the system |
+| **Network info** | Reads `EthernetInterfaces`, falling back to `NetworkInterfaces` |
 
-Everything Beskar7 needs is part of the base Redfish specification, which is
-why no vendor-specific handling is required. Whether a given BMC *implements*
-the spec correctly is a firmware question — see "What has actually been
-validated" above.
+No vendor-specific handling is needed, because Beskar7 uses only these standard
+operations. Whether a given BMC *implements* them correctly is a firmware
+question — see "What has actually been validated" above.
 
 ## FAQ
 
@@ -464,19 +347,19 @@ validated" above.
 A: No — Beskar7 uses the same code path on every vendor, with no vendor-specific branches.
 
 **Q: Do I need to update BMC firmware?**
-A: Recommended but not required. Latest firmware usually has best Redfish compliance.
+A: Not required by Beskar7. Pilot on a few hosts; a firmware update is the first thing to try if a BMC misbehaves.
 
 **Q: What if my BMC doesn't support Redfish?**
 A: Beskar7 won't work. Consider BMC firmware update or hardware upgrade.
 
 **Q: Can I use IPMI instead of Redfish?**
-A: No. Beskar7 requires Redfish. IPMI is obsolete.
+A: No. Beskar7 drives the BMC only through Redfish.
 
 **Q: Does Beskar7 support Legacy BIOS boot?**
-A: Yes, though UEFI is recommended. Your iPXE infrastructure determines boot mode.
+A: Your iPXE infrastructure determines the boot mode. The DHCP examples in the [iPXE Setup Guide](ipxe-setup.md) are written for UEFI, and nothing in this repository has been validated on legacy BIOS hosts.
 
 **Q: What about ARM servers?**
-A: Should work if BMC supports Redfish and server can PXE boot. Not yet tested.
+A: Not supported. The inspector is an `x86_64-unknown-linux-musl` binary, and the iPXE setup examples cover x86_64 UEFI.
 
 ## Production Checklist
 
@@ -506,4 +389,4 @@ After verifying hardware compatibility:
 
 ---
 
-**The design goal:** one code path for every Redfish BMC, with no vendor workarounds.
+**The design goal:** one code path for every Redfish BMC, with no vendor-specific code.
