@@ -95,3 +95,26 @@ when a test fails on one, fix the test setup.
 - Docs are checked against code (`api/v1beta2/*_types.go`, the controllers), never against other docs.
   Describe only behavior that exists today.
 - Issues for this repo and for the inspector go to `beskar7/beskar7`.
+
+## Coding style
+
+Applies to new code and to every line you touch or move.
+
+- Name every literal that means something beyond its call site (resource name, namespace, URL, label, annotation
+  key, condition reason, env var) as a `const`, even when used once. Group them by component. Log and error text
+  stay inline.
+- A function that needs more than 3 arguments takes a params struct (`CreateUserParams`) and validates it first.
+- Comments are one short sentence, only where the code is not clear on its own, with no issue numbers.
+- Import a type from its own module (CAPI, client-go, kubeadm, gofish) before writing a local one.
+- Build structured data (YAML, JSON, cloud-init, config) by filling a typed struct and marshalling it, never with
+  `fmt.Sprintf` or string joins.
+- Split a file at ~300-400 lines or when it has more than one job: one file per concern (`reconcile.go`,
+  `manifests.go`, `constants.go`).
+- Events go through `events.EventRecorder` (`k8s.io/client-go/tools/events`), one per reconcile struct.
+- A field chain of 3+ levels gets an accessor named after the field (`Level3()`, or `EffectiveX()` when it defaults
+  or nil-checks).
+- Keep control flow flat: invert the condition and `return` or `continue` early, one level of nesting at most.
+- Lines stay under 120 columns, with one nested call or builder step per line. A call with up to 4 simple
+  arguments stays on one line; with 5 or more, fill each line and wrap.
+- A struct literal goes on one line only when it is flat with at most 2 simple fields. Nested literals, and slices
+  or maps of structs, get one field or element per line.
