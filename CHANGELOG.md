@@ -6,6 +6,24 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [v0.16.0] - 2026-12-15
+
+Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos
+(Ubuntu, Debian, RHEL-like) through a cloud-init config drive. The controller now starts onboarding runs, and releases
+attach `clusterctl` cluster templates and ClusterClasses for Kairos on k0s and k3s. A `Kairos` machine, the default,
+renders the same `/boot` script as before, so any `v4.x` inspector keeps working for it.
+
+> **Upgrade notes.** Details are in
+> [`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.16.0/docs/upgrading.md#v0151--v0160-contract-v5-targetimagelayout-onboarding-runs),
+> section `v0.15.1` → `v0.16.0`.
+>
+> 1. **Apply the CRDs before the controller.** `Beskar7Machine` and `Beskar7MachineTemplate` gain
+>    `targetImageLayout`.
+> 2. **Inspector.** Keep yours for `Kairos` machines. A `Generic` machine needs inspector `v0.8.0` (`contract-v5`) or
+>    later, or it fails with `InspectorContractUnsupported` before anything is written to the disk.
+> 3. **Onboarding runs.** `spec.inspection.request` on an `Available`, unclaimed `PhysicalHost` now starts a run. A run
+>    with no report ends after the new `--onboarding-timeout` (default `10m`, chart value `onboarding.timeout`).
+
 ### Added
 
 - **Onboarding runs (#289).** A new `spec.inspection.request` on an `Available`, unclaimed `PhysicalHost` starts an
@@ -55,6 +73,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `Generic` machine only once this run's report declared `v5` or later, and fails the machine with
   `InspectorContractUnsupported` when it declared less. An older inspector therefore never writes the disk of a
   `Generic` machine. `Kairos` machines are not gated and keep working with a `v4.x` inspector.
+- **Ignored cleaning and onboarding requests emit an event (#451).** A `PhysicalHost` emits a Warning event,
+  `CleaningRequestIgnored` or `OnboardingRequestIgnored`, when it ignores a new `spec.cleaning.request` or
+  `spec.inspection.request`. The event names the reason and the host's state.
 
 ### Changed
 
@@ -65,6 +86,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   next reconcile.
 - **`Beskar7Machine.spec.targetImageLayout` is immutable (#330).** Unset and `Kairos` count as the same value. A
   `Beskar7MachineTemplate` can still change it, so a `ClusterClass` can rotate it.
+- **Onboarding events carry the action `Onboard` (#451).** They used to carry `Clean`, so anyone filtering events by
+  action needs to update their filter.
 
 ### Fixed
 
@@ -2998,7 +3021,9 @@ For detailed implementation information, see the examples directory and document
 - CI: lint, tests, container build, CRD generation, Kind sanity checks.
 - Core controllers and CRDs for `PhysicalHost`, `Beskar7Machine`, `Beskar7Cluster`.
 
-[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.16.0...HEAD
+[v0.16.0]: https://github.com/beskar7/beskar7/compare/v0.15.1...v0.16.0
+[v0.15.1]: https://github.com/beskar7/beskar7/compare/v0.15.0...v0.15.1
 [v0.15.0]: https://github.com/beskar7/beskar7/compare/v0.14.0...v0.15.0
 [v0.14.0]: https://github.com/beskar7/beskar7/compare/v0.13.0...v0.14.0
 [v0.13.0]: https://github.com/beskar7/beskar7/compare/v0.12.0...v0.13.0

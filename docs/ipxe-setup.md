@@ -823,7 +823,7 @@ download and verify the files on the boot server. Look up the current release on
 the releases page; the tag below is an example:
 
 ```bash
-REL=https://github.com/beskar7/beskar7-inspector/releases/download/v0.7.0
+REL=https://github.com/beskar7/beskar7-inspector/releases/download/v0.8.0
 sudo mkdir -p /var/www/boot/inspector && cd /var/www/boot/inspector
 sudo curl -fsSLO $REL/vmlinuz
 sudo curl -fsSLO $REL/initrd.img
