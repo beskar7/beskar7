@@ -461,11 +461,19 @@ func (r *Beskar7MachineReconciler) noClaimableHostNote(
 	if err != nil {
 		return ""
 	}
-	var unwiped, network, noReport, short int
+	var unwiped, onboarding, onboardingFailed, network, noReport, short int
 	for i := range hosts {
 		h := &hosts[i]
 		if search.unwiped(h) {
 			unwiped++
+		}
+		switch {
+		case h.Spec.ConsumerRef != nil || !awaitsOnboardingReport(h):
+			// Not held back by onboarding.
+		case autoOnboardingDue(h):
+			onboarding++
+		default:
+			onboardingFailed++
 		}
 		if !search.claimable(h) {
 			continue
@@ -483,6 +491,15 @@ func (r *Beskar7MachineReconciler) noClaimableHostNote(
 	if unwiped > 0 {
 		note += fmt.Sprintf("; %d Available pool member(s) skipped because their disks were not wiped since the last "+
 			"claim, see their %s condition", unwiped, infrav1.HostCleanedCondition)
+	}
+	if onboarding > 0 {
+		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because they wait for their onboarding run "+
+			"(spec.inspection.policy OnRegistration), see their status.inspection", onboarding)
+	}
+	if onboardingFailed > 0 {
+		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because their onboarding run did not report "+
+			"(spec.inspection.policy OnRegistration), see their %s condition; set a new spec.inspection.request to retry",
+			onboardingFailed, infrav1.HardwareInventoriedCondition)
 	}
 	if network > 0 {
 		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because their network data is not ready, see their %s condition",

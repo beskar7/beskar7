@@ -515,6 +515,66 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		Expect(getPhysicalHost(own).Status.InspectionReport).To(BeNil())
 	})
 
+	// onboardedReleasedHost is a released host with spec.inspection policy and request "1", whose earlier
+	// onboarding run left runID, observedRequest and a report.
+	onboardedReleasedHost := func(name string, policy infrav1.OnboardingPolicy) client.ObjectKey {
+		key := releasedHost(name, infrav1.CleaningModeMetadata)
+		editHostSpec(key, func(h *infrav1.PhysicalHost) {
+			h.Spec.Inspection = &infrav1.InspectionSpec{ImageURL: fixtureOnboardingImageURL, Request: "1", Policy: policy}
+		})
+		current := getPhysicalHost(key)
+		onboarded := current.DeepCopy()
+		onboarded.Status.Inspection = &infrav1.InspectionStatus{
+			Phase:           infrav1.InspectionPhaseComplete,
+			ObservedRequest: "1",
+			RunID:           "earlier-run",
+		}
+		onboarded.Status.InspectionReport = &infrav1.InspectionReport{Timestamp: metav1.Now(), Manufacturer: "fixture"}
+		Expect(k8sClient.Status().Patch(ctx, onboarded, client.MergeFrom(current))).To(Succeed())
+		return key
+	}
+
+	// cleanUntilAvailable takes a released host through its cleaning run to Available.
+	cleanUntilAvailable := func(r *PhysicalHostReconciler, key client.ObjectKey) *infrav1.PhysicalHost {
+		reconcile(r, key)
+		bindCleaningReport(key, CleanedRequestAnnotation, cleanedRequestValue)
+		reconcile(r, key)
+		host := getPhysicalHost(key)
+		Expect(host.Status.State).To(Equal(infrav1.StateAvailable))
+		return host
+	}
+
+	It("onboards an OnRegistration host again after a cleaning run", func() {
+		r := newReconciler()
+		key := onboardedReleasedHost("clean-reonboard", infrav1.OnboardingPolicyOnRegistration)
+
+		reconcile(r, key)
+		host := getPhysicalHost(key)
+		Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+		Expect(host.InspectionRunID()).To(BeEmpty(), "the cleaning run clears the run ID with the report")
+		Expect(host.ObservedInspectionRequest()).To(Equal("1"))
+
+		cleanUntilAvailable(r, key)
+		reconcile(r, key)
+		host = getPhysicalHost(key)
+		Expect(host.Status.State).To(Equal(infrav1.StateOnboarding))
+		Expect(host.InspectionRunID()).NotTo(BeEmpty())
+		Expect(host.InspectionRunID()).NotTo(Equal("earlier-run"))
+	})
+
+	It("does not start a run for an OnDemand host with an old request after a cleaning run", func() {
+		r := newReconciler()
+		key := onboardedReleasedHost("clean-on-demand", infrav1.OnboardingPolicyOnDemand)
+
+		cleanUntilAvailable(r, key)
+		reconcile(r, key)
+		reconcile(r, key)
+		host := getPhysicalHost(key)
+		Expect(host.Status.State).To(Equal(infrav1.StateAvailable))
+		Expect(host.InspectionRunID()).To(BeEmpty())
+		Expect(host.ObservedInspectionRequest()).To(Equal("1"))
+	})
+
 	// availableWithMetadata makes an Available host that was never wiped, then sets spec.cleaning.mode Metadata
 	// and, for a non-empty pool, the pool's label.
 	availableWithMetadata := func(r *PhysicalHostReconciler, name, pool string) client.ObjectKey {

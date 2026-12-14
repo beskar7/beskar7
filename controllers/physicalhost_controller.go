@@ -114,6 +114,11 @@ type PhysicalHostReconciler struct {
 	HostPools bool
 	// OnboardingTimeout bounds an onboarding run; zero means DefaultOnboardingTimeout.
 	OnboardingTimeout time.Duration
+	// MaxConcurrentHostInspections caps the onboarding runs at once (--max-concurrent-host-inspections); zero means no cap.
+	MaxConcurrentHostInspections int
+
+	// onboardingSlots counts the runs this process started until the cache shows them.
+	onboardingSlots onboardingSlots
 }
 
 //+kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=physicalhosts,verbs=get;list;watch;create;update;patch;delete
@@ -498,7 +503,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		// as nobody holds the host.
 		setTrue(physicalHost, infrav1.HostAvailableCondition, infrav1.HostAvailableReason)
 		if mayStartOnboarding(physicalHost) {
-			return r.enterOnboarding(ctx, logger, physicalHost)
+			return r.startOnboarding(ctx, logger, physicalHost)
 		}
 	}
 

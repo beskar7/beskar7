@@ -67,10 +67,21 @@ func onboardingRequested(host *infrav1.PhysicalHost) bool {
 	return request != "" && request != host.ObservedInspectionRequest()
 }
 
-// mayStartOnboarding reports whether a new request starts a run on host: it is Available, unclaimed and not deleted.
+// autoOnboardingDue reports whether host has policy OnRegistration and no onboarding run in status.inspection.runID.
+func autoOnboardingDue(host *infrav1.PhysicalHost) bool {
+	return host.OnboardingPolicy() == infrav1.OnboardingPolicyOnRegistration && host.InspectionRunID() == ""
+}
+
+// awaitsOnboardingReport reports whether host has policy OnRegistration and no applied onboarding report.
+func awaitsOnboardingReport(host *infrav1.PhysicalHost) bool {
+	return host.OnboardingPolicy() == infrav1.OnboardingPolicyOnRegistration &&
+		!conditions.IsTrue(host, infrav1.HardwareInventoriedCondition)
+}
+
+// mayStartOnboarding reports whether host starts a run now: Available, unclaimed, not deleted, and requested or due.
 func mayStartOnboarding(host *infrav1.PhysicalHost) bool {
 	return host.DeletionTimestamp.IsZero() && host.Spec.ConsumerRef == nil &&
-		host.Status.State == infrav1.StateAvailable && onboardingRequested(host)
+		host.Status.State == infrav1.StateAvailable && (onboardingRequested(host) || autoOnboardingDue(host))
 }
 
 // onboardingBlocker returns why a new request cannot start a run on host, or "" when it may.

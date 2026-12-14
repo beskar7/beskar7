@@ -123,7 +123,7 @@ Without `--cleaning-image-url` (chart value `cleaning.imageURL`), hosts that opt
 
 ## Onboarding
 
-Onboarding inspects an `Available`, unclaimed host through its BMC before any claim, so its report is on `status.inspectionReport` when a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` looks for a host, and asset tooling can read it from the `PhysicalHost`. Set `spec.inspection` and a new `request` to start one run:
+Onboarding inspects an `Available`, unclaimed host through its BMC before any claim, so its report is on `status.inspectionReport` when a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` looks for a host, and asset tooling can read it from the `PhysicalHost`. Set `spec.inspection` and a new `request` to start one run, or set `policy: OnRegistration` ([Onboarding policy](#onboarding-policy)):
 
 ```yaml
 spec:
@@ -143,7 +143,28 @@ A run that reports nothing within `--onboarding-timeout` (default `10m`, chart v
 
 A run is held through a BMC outage: the host stays `Onboarding`, and the first report that arrives meanwhile is applied (a run takes one report; any later one is refused), but the host goes back to `Available` only once the controller has forced it off. Removing `spec.inspection` during a run ends it the same way and removes `HardwareInventoried`. A host claimed during a run, which the write in step 1 rules out except by hand, gets no power action: the run ends `Failed` and the claim takes the host. A paused host (`cluster.x-k8s.io/paused`) starts no run, and a run in progress waits, its timeout checked once it is unpaused.
 
-A cleaning run drops the report it wipes the disks under, which sets `HardwareInventoried=False`, `ReportCleared`.
+A cleaning run drops the report it wipes the disks under, which sets `HardwareInventoried=False`, `ReportCleared`, and clears `status.inspection.runID`. It keeps `status.inspection.observedRequest`, so a `request` set earlier does not start a run.
+
+### Onboarding policy
+
+`spec.inspection.policy` says when a host is onboarded. `OnDemand`, the default, runs only on a new `request`, as above. `OnRegistration` also starts one run on its own once the host is `Available` and unclaimed and `status.inspection.runID` is empty:
+
+```yaml
+spec:
+  inspection:
+    imageURL: http://images.example.com/inspector
+    policy: OnRegistration   # onboard on its own; default OnDemand
+```
+
+So an `OnRegistration` host is onboarded when it is registered, when an existing host gets the policy and has no run yet, and again after each cleaning run, since that clears `runID`. A run that ends `Timeout` or `Failed` keeps its `runID`, so it is not retried on its own; set a new `request` to try again.
+
+An `OnRegistration` host is claimable only once an onboarding run has applied its report (`HardwareInventoried=True`). Before its run, during it, after a cleaning run, and after a run that ends `Timeout` or `Failed`, claims skip it. A waiting `Beskar7Machine` says why in its `PhysicalHostAssociated` condition (`... skipped because they wait for their onboarding run`, or `... because their onboarding run did not report`) and is woken as soon as the host is `Available` again. After a failed run, fix the cause and set a new `request`, or set `policy: OnDemand` to use the host without a report. With the cap, hosts become claimable only as fast as their runs go through; keep `OnDemand` for hosts that must be claimable at once.
+
+### Onboarding cap
+
+`--max-concurrent-host-inspections` (default `5`, chart value `onboarding.maxConcurrent`) caps how many onboarding runs are in progress at once, so registering many hosts together does not boot them all into the inspector at the same time. It counts every run, on `request` or by policy, across all the hosts the manager watches. Cleaning runs are not counted. `0` means no cap.
+
+A host over the cap stays `Available` and waits: its `request` is not used up, `status.inspection.message` says `Waiting for a free onboarding slot (N/N running)`, and the controller looks at it again every 30 seconds. The count comes from the controller's cache plus the runs the manager has just started that the cache does not show yet, so it needs no extra API calls. With `--max-concurrent-reconciles` above 1 it stays exact; after a manager restart it is rebuilt from the cache.
 
 `clusterctl move` drops `status`, and with it `status.inspection.observedRequest`, so a host whose `spec.inspection.request` is set runs once more on the target, as soon as it is `Available` and its BMC answers. The run writes no disk, so this is harmless; clear `request` before the move if you don't want it.
 

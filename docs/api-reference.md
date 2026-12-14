@@ -107,7 +107,8 @@ Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Be
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `inspection.imageURL` | string | yes | Base URL of the inspector an onboarding run boots, in the same form as `Beskar7Machine.spec.inspectionImageURL` (`^https?://[^\s]+$`; the host boots `<imageURL>/vmlinuz` and `<imageURL>/initrd.img`). A run boots the value it was started with; a change applies to the next run. Removing `spec.inspection` during a run ends it. Anyone who can write the `PhysicalHost` chooses this inspector, and with it the report, so keep write access to `PhysicalHost` objects to operators (see [Security configuration](security/configuration.md)). Claimants go through `Beskar7Machine` and never set it. |
-| `inspection.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one onboarding run if the host is `Available` and unclaimed. Otherwise (claimed, `Cleaning`, held after a failed wipe, or already `Onboarding`) it is only recorded in `status.inspection.observedRequest`, `status.inspection.message` says why, and it never starts a run later. The controller reads it once its BMC answers. |
+| `inspection.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one onboarding run if the host is `Available` and unclaimed, and a run slot is free under `--max-concurrent-host-inspections`; while none is, the request waits and is not used up. Otherwise (claimed, `Cleaning`, held after a failed wipe, or already `Onboarding`) it is only recorded in `status.inspection.observedRequest`, `status.inspection.message` says why, and it never starts a run later. The controller reads it once its BMC answers. |
+| `inspection.policy` | string | no | `OnDemand` (default) or `OnRegistration`. `OnDemand` runs only on a new `request`. `OnRegistration` also starts one run on its own once the host is `Available`, unclaimed and `status.inspection.runID` is empty: at registration, when the policy is set on a host with no run yet, and after each cleaning run. A run that ends `Timeout` or `Failed` is not retried on its own. An `OnRegistration` host is claimable only once a run has applied its report (`HardwareInventoried=True`). |
 
 #### `spec.inspector`
 
@@ -138,8 +139,8 @@ There are no other spec fields. Provisioning is driven by the consumer (the `Bes
 | `inspection.observedRequest` | string | Last `spec.inspection.request` the controller has seen, whether or not it started a run. |
 | `inspection.startedAt` | `*metav1.Time` | Time the controller booted the host into the last onboarding run; `--onboarding-timeout` (default `10m`) is measured from it. |
 | `inspection.completedAt` | `*metav1.Time` | Time the last onboarding run ended, with or without a report. |
-| `inspection.message` | string | Why the phase last changed, or why a request was ignored. |
-| `inspection.runID` | string | ID of the last onboarding run, a new UUID for each run; the run's callback credentials are bound to it. A label, not a secret. Lowercase letters, digits and `-`, at most 64 characters. |
+| `inspection.message` | string | Why the phase last changed, why a request was ignored, or that the host waits for a free run slot. |
+| `inspection.runID` | string | ID of the last onboarding run, a new UUID for each run; the run's callback credentials are bound to it. Cleared when the host enters `Cleaning`. A label, not a secret. Lowercase letters, digits and `-`, at most 64 characters. |
 | `bootstrap` | `*BootstrapStatus` | Per-host bootstrap data fetch coordinates and the hashed bearer token. See below. |
 | `conditions` | `[]metav1.Condition` | Native Kubernetes conditions; key types listed below. Max 32 entries. |
 
@@ -269,7 +270,7 @@ kind: PhysicalHostPool
 | Field | Type | Description |
 |---|---|---|
 | `members` | `int32` | Hosts that carry the pool label in `hostNamespaces`. |
-| `available` | `int32` | Members a new claim could take now: `Available`, unclaimed, and wiped on release. A host in two pools counts in both. |
+| `available` | `int32` | Members a new claim could take now: `Available`, unclaimed, wiped on release and, with `spec.inspection.policy: OnRegistration`, holding an onboarding report (`HardwareInventoried=True`). A host in two pools counts in both. |
 | `claimed` | `int32` | Hosts claimed through this pool (`spec.consumerPool`). |
 | `conditions` | `[]metav1.Condition` | `ClaimsValid`. |
 

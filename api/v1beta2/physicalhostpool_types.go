@@ -77,7 +77,8 @@ type PhysicalHostPoolStatus struct {
 	// +kubebuilder:default=0
 	Members int32 `json:"members"`
 	// Available counts the members a new claim could take now: Available,
-	// unclaimed, and wiped on release. A host in two pools counts in both.
+	// unclaimed, wiped on release and, with onboarding policy OnRegistration,
+	// holding an onboarding report. A host in two pools counts in both.
 	// +optional
 	// +kubebuilder:default=0
 	Available int32 `json:"available"`

@@ -96,6 +96,7 @@ func main() {
 	var cleaningImageURL string
 	var cleaningTimeout time.Duration
 	var onboardingTimeout time.Duration
+	var maxConcurrentHostInspections int
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8443", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -158,6 +159,11 @@ func main() {
 		"How long an onboarding run (PhysicalHost spec.inspection.request) may take from its boot "+
 			"to the inspector's report before the host is forced off and made Available again "+
 			"(HardwareInventoried=False, OnboardingTimedOut). Zero or less uses the default.")
+	flag.IntVar(&maxConcurrentHostInspections, "max-concurrent-host-inspections",
+		controllers.DefaultMaxConcurrentHostInspections,
+		"How many onboarding runs (PhysicalHost spec.inspection) may boot the inspector at once, "+
+			"on request or with policy OnRegistration. A host over the cap waits Available until a "+
+			"run ends. Zero means no cap; below zero uses the default.")
 	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", controllers.DefaultMaxConcurrentReconciles,
 		"Number of concurrent reconcile workers per controller. The default (1) matches "+
 			"controller-runtime and preserves historical behaviour. Raise it when a fleet is "+
@@ -261,6 +267,12 @@ func main() {
 		maxConcurrentReconciles = controllers.DefaultMaxConcurrentReconciles
 	}
 
+	if maxConcurrentHostInspections < 0 {
+		setupLog.Info("--max-concurrent-host-inspections below 0; using the default",
+			"requested", maxConcurrentHostInspections, "effective", controllers.DefaultMaxConcurrentHostInspections)
+		maxConcurrentHostInspections = controllers.DefaultMaxConcurrentHostInspections
+	}
+
 	cfg := managerConfig{
 		controllers:             controllersMode,
 		enableLeaderElection:    enableLeaderElection,
@@ -279,6 +291,8 @@ func main() {
 		cleaningImageURL:        cleaningImageURL,
 		cleaningTimeout:         cleaningTimeout,
 		onboardingTimeout:       onboardingTimeout,
+
+		maxConcurrentHostInspections: maxConcurrentHostInspections,
 	}
 	// flag.Visit only sees flags that were actually given, which is how
 	// validate tells the --leader-elect default apart from an explicit request.
@@ -515,6 +529,8 @@ func setupControllers(mgr ctrl.Manager, cfg managerConfig) error {
 		Recorder:                mgr.GetEventRecorder("beskar7-physicalhost-controller"),
 		MaxConcurrentReconciles: cfg.maxConcurrentReconciles,
 		HostPools:               cfg.hostPools(),
+
+		MaxConcurrentHostInspections: cfg.maxConcurrentHostInspections,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create controller %s: %w", "PhysicalHost", err)
 	}

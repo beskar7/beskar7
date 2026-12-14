@@ -71,6 +71,10 @@ spec:
         {{- with (.Values.onboarding | default dict).timeout }}
         - {{ printf "--onboarding-timeout=%s" . | quote }}
         {{- end }}
+        {{- $maxHostInspections := (.Values.onboarding | default dict).maxConcurrent }}
+        {{- if not (eq (toString $maxHostInspections) "" "<nil>") }}
+        - {{ printf "--max-concurrent-host-inspections=%v" $maxHostInspections | quote }}
+        {{- end }}
         ports:
         - containerPort: 8443
           name: metrics
