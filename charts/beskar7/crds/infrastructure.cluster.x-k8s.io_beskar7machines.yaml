@@ -138,6 +138,9 @@ spec:
             - message: poolRef is immutable
               rule: '!has(self.poolRef) || !has(oldSelf.poolRef) || self.poolRef ==
                 oldSelf.poolRef'
+            - message: targetImageLayout is immutable
+              rule: '(has(self.targetImageLayout) ? self.targetImageLayout : ''Kairos'')
+                == (has(oldSelf.targetImageLayout) ? oldSelf.targetImageLayout : ''Kairos'')'
             - message: set exactly one of targetImageDigest and targetImageDigestURL
               rule: has(self.targetImageDigest) != has(self.targetImageDigestURL)
           status:

@@ -512,6 +512,7 @@ type Beskar7Machine struct {
 	// rotates it, and a transition rule there would reject that dry-run.
 	// +kubebuilder:validation:XValidation:rule="has(self.poolRef) == has(oldSelf.poolRef)",message="poolRef cannot be added or removed"
 	// +kubebuilder:validation:XValidation:rule="!has(self.poolRef) || !has(oldSelf.poolRef) || self.poolRef == oldSelf.poolRef",message="poolRef is immutable"
+	// +kubebuilder:validation:XValidation:rule="(has(self.targetImageLayout) ? self.targetImageLayout : 'Kairos') == (has(oldSelf.targetImageLayout) ? oldSelf.targetImageLayout : 'Kairos')",message="targetImageLayout is immutable"
 	Spec   Beskar7MachineSpec   `json:"spec,omitempty"`
 	Status Beskar7MachineStatus `json:"status,omitempty"`
 }

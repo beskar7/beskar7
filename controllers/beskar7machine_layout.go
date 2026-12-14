@@ -17,7 +17,6 @@ limitations under the License.
 package controllers
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 
@@ -58,34 +57,22 @@ func unsupportedBootstrapFormat(data map[string][]byte) string {
 	return format
 }
 
-// ensureMachineHostname fails a Generic machine terminally before its claim when its owner Machine's name is not a
-// single DNS label; a machine that already holds a host carries on.
+// ensureMachineHostname fails a Generic machine terminally when its owner Machine's name is not a single DNS label.
 func (r *Beskar7MachineReconciler) ensureMachineHostname(
-	ctx context.Context,
 	logger logr.Logger,
 	b7machine *infrav1.Beskar7Machine,
 	machine *clusterv1.Machine,
-) (bool, error) {
+) bool {
 	if b7machine.Spec.EffectiveTargetImageLayout() != infrav1.TargetImageLayoutGeneric {
-		return true, nil
+		return true
 	}
 	hostnameErr := validateMachineHostname(machine.Name)
 	if hostnameErr == nil {
-		return true, nil
-	}
-
-	held, err := r.findClaimedHostForRelease(ctx, logger, b7machine)
-	if err != nil {
-		return false, fmt.Errorf("check whether the machine holds a host: %w", err)
-	}
-	if held != nil {
-		logger.Info("Generic machine holds a host but its Machine name is not a DNS label; the boot render refuses it",
-			"host", held.Name, "machine", machine.Name)
-		return true, nil
+		return true
 	}
 
 	msg := fmt.Sprintf("targetImageLayout Generic needs the owner Machine's name as the Node hostname: %v", hostnameErr)
 	logger.Info("Machine name is not a valid hostname (terminal)", "machine", machine.Name)
 	r.markTerminalFailure(b7machine, infrav1.InvalidMachineHostnameReason, msg)
-	return false, nil
+	return false
 }

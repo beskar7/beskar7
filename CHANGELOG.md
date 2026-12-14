@@ -56,6 +56,23 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `InspectorContractUnsupported` when it declared less. An older inspector therefore never writes the disk of a
   `Generic` machine. `Kairos` machines are not gated and keep working with a `v4.x` inspector.
 
+### Changed
+
+- **`PhysicalHost.status.inspectionReport.contractVersion` is validated (#330).** It must match
+  `^v[0-9]{1,4}(\.[0-9]{1,4}){0,2}$`, at most 16 bytes. A report declaring anything else, such as `v5.0.0-rc.1`, is
+  recorded as `""`, so a `Generic` machine fails with `InspectorContractUnsupported` (declared `""`). This also covers
+  a report stored by a manager that is not upgraded yet. A value stored before the upgrade is cleared on the host's
+  next reconcile.
+- **`Beskar7Machine.spec.targetImageLayout` is immutable (#330).** Unset and `Kairos` count as the same value. A
+  `Beskar7MachineTemplate` can still change it, so a `ClusterClass` can rotate it.
+
+### Fixed
+
+- **A terminal bootstrap data failure is kept.** `BootstrapDataUnavailable` and `BootstrapFormatUnsupported` marked
+  the machine `Failed`, and the same pass went on into the host state machine, which overwrote the phase. The machine
+  now stops at the failure. The bootstrap data Secret is checked only until the machine is provisioned
+  (`spec.providerID` set), so deleting or changing it later never fails a serving node.
+
 ## [v0.15.1] - 2026-12-12
 
 Security release. The images are built with Go 1.27.5 and `golang.org/x/net` v0.64.0, which fix six advisories

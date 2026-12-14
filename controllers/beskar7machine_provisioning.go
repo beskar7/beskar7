@@ -652,12 +652,18 @@ func (r *Beskar7MachineReconciler) cutBootstrapToken(
 //
 // The host's bootstrap URL is not signalled from here: the PhysicalHost
 // reconciler derives it itself and publishes it with the host's credentials.
+//
+// A provisioned machine (spec.providerID set) is not checked: it no longer needs
+// the data, and a later change to that Secret must not fail a serving node.
 func (r *Beskar7MachineReconciler) ensureBootstrapDataReady(
 	ctx context.Context,
 	logger logr.Logger,
 	b7machine *infrav1.Beskar7Machine,
 	machine *clusterv1.Machine,
 ) (ctrl.Result, error) {
+	if b7machine.Spec.ProviderID != "" {
+		return ctrl.Result{}, nil
+	}
 	if machine.Spec.Bootstrap.DataSecretName == nil {
 		logger.Info("Waiting for bootstrap data secret name to be set on Machine.Spec.Bootstrap")
 		setFalse(b7machine, infrav1.BootstrapDataReadyCondition, infrav1.WaitingForBootstrapDataReason, "Waiting for Machine.Spec.Bootstrap.DataSecretName to be set")
@@ -682,8 +688,9 @@ func (r *Beskar7MachineReconciler) ensureBootstrapDataReady(
 
 	// Terminal: a Generic config drive places only cloud-config, so the bootstrap config must change.
 	if format := unsupportedBootstrapFormat(secret.Data); format != "" && b7machine.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric {
-		msg := fmt.Sprintf("bootstrap data secret %q has format %q; only %q is supported", secretName, format, bootstrapFormatCloudConfig)
-		logger.Info("Bootstrap data format is not supported (terminal)", "secret", secretName, "format", format)
+		// The format value is capped, since an unbounded one would push the condition message past its limit.
+		msg := fmt.Sprintf("bootstrap data secret %q has format %.64q; only %q is supported", secretName, format, bootstrapFormatCloudConfig)
+		logger.Info("Bootstrap data format is not supported (terminal)", "secret", secretName, "format", fmt.Sprintf("%.64q", format))
 		setFalse(b7machine, infrav1.BootstrapDataReadyCondition, infrav1.BootstrapFormatUnsupportedReason, "%s", msg)
 		r.markTerminalFailure(b7machine, infrav1.BootstrapFormatUnsupportedReason, msg)
 		return ctrl.Result{}, nil

@@ -184,6 +184,27 @@ func consumerWithBootstrapData(namespace, name, marker string) (*infrav1.Beskar7
 	return b7m, machine
 }
 
+// recreateWithLayout replaces the stored Beskar7Machine with a copy that has layout, which an update cannot change.
+func recreateWithLayout(key client.ObjectKey, layout infrav1.TargetImageLayout) *infrav1.Beskar7Machine {
+	old := &infrav1.Beskar7Machine{}
+	Expect(k8sClient.Get(ctx, key, old)).To(Succeed())
+	Expect(k8sClient.Delete(ctx, old)).To(Succeed())
+	Eventually(func() bool {
+		return apierrors.IsNotFound(k8sClient.Get(ctx, key, &infrav1.Beskar7Machine{}))
+	}, 5*time.Second, 50*time.Millisecond).Should(BeTrue())
+
+	replaced := &infrav1.Beskar7Machine{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: old.Name, Namespace: old.Namespace,
+			Labels: old.Labels, OwnerReferences: old.OwnerReferences,
+		},
+		Spec: old.Spec,
+	}
+	replaced.Spec.TargetImageLayout = layout
+	Expect(k8sClient.Create(ctx, replaced)).To(Succeed())
+	return replaced
+}
+
 // newCallbackTestServer serves the bearer-gated inspection and bootstrap
 // routes and the nonce-gated /boot route the way SetupCallbackServer wires
 // them, below TLS.

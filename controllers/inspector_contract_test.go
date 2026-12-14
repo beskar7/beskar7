@@ -160,10 +160,12 @@ var _ = Describe("Bootstrap GET handler, Generic layout gate (contract v5 §4.3)
 		Expect(k8sClient.Delete(ctx, testNs)).To(Succeed())
 	})
 
+	// setLayout recreates the machine with layout and points the host's claim at the new object.
 	setLayout := func(layout infrav1.TargetImageLayout) {
-		fresh := &infrav1.Beskar7Machine{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(b7m), fresh)).To(Succeed())
-		fresh.Spec.TargetImageLayout = layout
+		b7m = recreateWithLayout(client.ObjectKeyFromObject(b7m), layout)
+		fresh := &infrav1.PhysicalHost{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(host), fresh)).To(Succeed())
+		fresh.Spec.ConsumerRef.UID = b7m.UID
 		Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
 	}
 

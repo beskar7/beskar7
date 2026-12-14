@@ -654,6 +654,8 @@ func (r *PhysicalHostReconciler) applyInspectionResultAnnotation(ctx context.Con
 		dropCallbackAnnotation(physicalHost, InspectionResultAnnotation)
 		return
 	}
+	// A report stored by an older manager may carry a value the status schema refuses; the binding covers raw, not this.
+	report.ContractVersion = recordableContractVersion(report.ContractVersion)
 
 	// Persist to Status. This is the SOLE place Status.InspectionReport is
 	// set by the controller (D-005); enterCleaning clears it at every wipe.

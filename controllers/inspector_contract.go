@@ -17,8 +17,13 @@ limitations under the License.
 package controllers
 
 import (
+	"context"
+	"fmt"
 	"regexp"
 	"strconv"
+
+	"github.com/go-logr/logr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
@@ -36,6 +41,31 @@ func recordableContractVersion(version string) string {
 		return ""
 	}
 	return version
+}
+
+// repairLegacyContractVersion clears a status contractVersion its CRD pattern refuses, which a manager before the
+// pattern could store, so the status patch is not rejected; it reports whether it changed anything.
+func repairLegacyContractVersion(host *infrav1.PhysicalHost, log logr.Logger) bool {
+	report := host.Status.InspectionReport
+	if report == nil || report.ContractVersion == recordableContractVersion(report.ContractVersion) {
+		return false
+	}
+	log.Info("Clearing a stored inspection report contractVersion the status schema refuses",
+		"contractVersion", fmt.Sprintf("%.32q", report.ContractVersion))
+	report.ContractVersion = ""
+	return true
+}
+
+// patchLegacyContractVersion stores the repair of repairLegacyContractVersion, when there is one, with a status patch.
+func (r *PhysicalHostReconciler) patchLegacyContractVersion(ctx context.Context, log logr.Logger, host *infrav1.PhysicalHost) error {
+	base := host.DeepCopy()
+	if !repairLegacyContractVersion(host, log) {
+		return nil
+	}
+	if err := r.Status().Patch(ctx, host, client.MergeFrom(base)); err != nil {
+		return fmt.Errorf("clear the stored inspection report contractVersion: %w", err)
+	}
+	return nil
 }
 
 // contractMajor is the major number of a contractVersion, false when the value does not parse.

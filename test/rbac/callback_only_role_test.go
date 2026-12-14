@@ -57,7 +57,7 @@ var callbackOnlyRoleWant = map[ruleTriple]string{
 	{"infrastructure.cluster.x-k8s.io", "beskar7machines", "get"}:   "/boot renders and /bootstrap resolves the host's consumer (cache)",
 	{"infrastructure.cluster.x-k8s.io", "beskar7machines", "list"}:  "Beskar7Machine informer",
 	{"infrastructure.cluster.x-k8s.io", "beskar7machines", "watch"}: "Beskar7Machine informer",
-	{"cluster.x-k8s.io", "machines", "get"}:                         "/bootstrap walks to the owner Machine (cache)",
+	{"cluster.x-k8s.io", "machines", "get"}:                         "/boot and /bootstrap walk to the owner Machine (cache)",
 	{"cluster.x-k8s.io", "machines", "list"}:                        "Machine informer",
 	{"cluster.x-k8s.io", "machines", "watch"}:                       "Machine informer",
 	{"", "secrets", "get"}:                                          "bearer verifier and /boot read <host>-bootstrap-token; /bootstrap reads Machine.spec.bootstrap.dataSecretName (live read)",

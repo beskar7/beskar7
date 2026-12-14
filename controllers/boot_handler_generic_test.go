@@ -33,7 +33,11 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
 
-const genericBootOwnerMachine = "generic-owner-machine"
+const (
+	genericBootOwnerMachine = "generic-owner-machine"
+	// genericBootDottedOwnerMachine is an owner Machine name that is not a single DNS label.
+	genericBootDottedOwnerMachine = "generic.owner.machine"
+)
 
 var _ = Describe("Boot GET handler, Generic layout (contract v5)", func() {
 	var (
@@ -52,33 +56,30 @@ var _ = Describe("Boot GET handler, Generic layout (contract v5)", func() {
 		Expect(k8sClient.Delete(ctx, testNs)).To(Succeed())
 	})
 
-	// setLayout sets the machine's layout and, when owner is set, its owner Machine.
-	setLayout := func(b7m *infrav1.Beskar7Machine, layout infrav1.TargetImageLayout, owner bool) {
+	// setOwner gives the machine an owner Machine of that name.
+	setOwner := func(b7m *infrav1.Beskar7Machine, owner string) {
 		fresh := &infrav1.Beskar7Machine{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(b7m), fresh)).To(Succeed())
-		fresh.Spec.TargetImageLayout = layout
-		if owner {
-			machine := &clusterv1.Machine{
-				ObjectMeta: metav1.ObjectMeta{Name: genericBootOwnerMachine, Namespace: b7m.Namespace},
-				Spec: clusterv1.MachineSpec{
-					ClusterName: "boot-generic-cluster",
-					InfrastructureRef: clusterv1.ContractVersionedObjectReference{
-						APIGroup: infrav1.GroupVersion.Group, Kind: "Beskar7Machine", Name: b7m.Name,
-					},
-					Bootstrap: clusterv1.Bootstrap{DataSecretName: new(string)},
+		machine := &clusterv1.Machine{
+			ObjectMeta: metav1.ObjectMeta{Name: owner, Namespace: b7m.Namespace},
+			Spec: clusterv1.MachineSpec{
+				ClusterName: "boot-generic-cluster",
+				InfrastructureRef: clusterv1.ContractVersionedObjectReference{
+					APIGroup: infrav1.GroupVersion.Group, Kind: "Beskar7Machine", Name: b7m.Name,
 				},
-			}
-			Expect(k8sClient.Create(ctx, machine)).To(Succeed())
-			fresh.OwnerReferences = []metav1.OwnerReference{{
-				APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine", Name: machine.Name, UID: machine.UID,
-			}}
+				Bootstrap: clusterv1.Bootstrap{DataSecretName: new(string)},
+			},
 		}
+		Expect(k8sClient.Create(ctx, machine)).To(Succeed())
+		fresh.OwnerReferences = []metav1.OwnerReference{{
+			APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine", Name: machine.Name, UID: machine.UID,
+		}}
 		Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
 	}
 
 	It("renders beskar7.layout=generic and the owner Machine's name right after beskar7.ca", func() {
-		ph, b7m, _, nonce := bootTestFixture(testNs.Name)
-		setLayout(b7m, infrav1.TargetImageLayoutGeneric, true)
+		ph, b7m, _, nonce := bootTestFixtureWithLayout(testNs.Name, infrav1.TargetImageLayoutGeneric)
+		setOwner(b7m, genericBootOwnerMachine)
 
 		resp := doBoot(server.URL, testNs.Name, ph.Name, nonce)
 		body := readBody(resp)
@@ -101,8 +102,7 @@ var _ = Describe("Boot GET handler, Generic layout (contract v5)", func() {
 	})
 
 	It("renders no layout parameter for an explicit Kairos machine", func() {
-		ph, b7m, _, nonce := bootTestFixture(testNs.Name)
-		setLayout(b7m, infrav1.TargetImageLayoutKairos, false)
+		ph, _, _, nonce := bootTestFixtureWithLayout(testNs.Name, infrav1.TargetImageLayoutKairos)
 
 		resp := doBoot(server.URL, testNs.Name, ph.Name, nonce)
 		body := readBody(resp)
@@ -112,12 +112,21 @@ var _ = Describe("Boot GET handler, Generic layout (contract v5)", func() {
 	})
 
 	It("refuses a Generic machine without an owner Machine with the opaque failure", func() {
-		ph, b7m, _, nonce := bootTestFixture(testNs.Name)
-		setLayout(b7m, infrav1.TargetImageLayoutGeneric, false)
+		ph, _, _, nonce := bootTestFixtureWithLayout(testNs.Name, infrav1.TargetImageLayoutGeneric)
 
 		resp := doBoot(server.URL, testNs.Name, ph.Name, nonce)
 		_ = readBody(resp)
 		Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+	})
+
+	It("refuses a Generic machine whose owner Machine name is not a DNS label, rendering no hostname", func() {
+		ph, b7m, _, nonce := bootTestFixtureWithLayout(testNs.Name, infrav1.TargetImageLayoutGeneric)
+		setOwner(b7m, genericBootDottedOwnerMachine)
+
+		resp := doBoot(server.URL, testNs.Name, ph.Name, nonce)
+		body := readBody(resp)
+		Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+		Expect(body).NotTo(ContainSubstring(genericBootDottedOwnerMachine), "a dotted name must never reach the cmdline")
 	})
 })
 
