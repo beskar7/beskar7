@@ -206,3 +206,11 @@ func (r *PhysicalHostReconciler) setConnectionError(physicalHost *infrav1.Physic
 	}
 	r.updateStatus(physicalHost, infrav1.StateError, false, msg)
 }
+
+// describeState names a host's state for an event note, including a host that has none yet.
+func describeState(host *infrav1.PhysicalHost) string {
+	if host.Status.State == "" {
+		return "no state yet"
+	}
+	return "state " + host.Status.State
+}

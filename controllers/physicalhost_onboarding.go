@@ -44,6 +44,11 @@ const (
 	eventOnboardingTimedOut = "OnboardingTimedOut"
 	eventOnboardingFailed   = "OnboardingFailed"
 
+	eventOnboardingRequestIgnored = "OnboardingRequestIgnored"
+
+	// eventActionOnboard is the action of every onboarding event.
+	eventActionOnboard = "Onboard"
+
 	// onboardingPollInterval is how often a booted onboarding run is looked at.
 	onboardingPollInterval = 30 * time.Second
 	// onboardingIdleRequeue is how often a host is looked at once its run has ended.
@@ -85,7 +90,7 @@ func onboardingBlocker(host *infrav1.PhysicalHost) string {
 }
 
 // ignoreInspectionRequest records a new request a host cannot act on now, so it never starts a run later.
-func ignoreInspectionRequest(logger logr.Logger, host *infrav1.PhysicalHost) {
+func (r *PhysicalHostReconciler) ignoreInspectionRequest(logger logr.Logger, host *infrav1.PhysicalHost) {
 	if !onboardingRequested(host) {
 		return
 	}
@@ -93,9 +98,20 @@ func ignoreInspectionRequest(logger logr.Logger, host *infrav1.PhysicalHost) {
 	if blocker == "" {
 		return
 	}
-	host.SetObservedInspectionRequest(host.InspectionRequest())
+	request := host.InspectionRequest()
+	host.SetObservedInspectionRequest(request)
 	host.Status.Inspection.Message = "Ignored spec.inspection.request: " + blocker
-	logger.Info("Ignoring spec.inspection.request", "reason", blocker)
+	logger.Info("Ignoring spec.inspection.request", "request", request, "reason", blocker, "state", host.Status.State)
+	r.onboardingEvent(host, corev1.EventTypeWarning, eventOnboardingRequestIgnored,
+		fmt.Sprintf("Ignored spec.inspection.request %q: %s (%s)", request, blocker, describeState(host)))
+}
+
+// onboardingEvent records an onboarding event when the reconciler has a recorder.
+func (r *PhysicalHostReconciler) onboardingEvent(host *infrav1.PhysicalHost, eventType, reason, message string) {
+	if r.Recorder == nil {
+		return
+	}
+	r.Recorder.Eventf(host, nil, eventType, reason, eventActionOnboard, "%s", message)
 }
 
 // syncInventoryCondition removes HardwareInventoried from a host without spec.inspection, unless a run is still on.
@@ -149,7 +165,7 @@ func (r *PhysicalHostReconciler) enterOnboarding(ctx context.Context, logger log
 	}
 	markOnboardingStarted(host, runID)
 	logger.Info("Starting an onboarding run", "runID", runID)
-	r.event(host, corev1.EventTypeNormal, eventOnboardingStarted, "Starting an onboarding run")
+	r.onboardingEvent(host, corev1.EventTypeNormal, eventOnboardingStarted, "Starting an onboarding run")
 	return ctrl.Result{RequeueAfter: requeueShortly}, nil
 }
 
@@ -244,7 +260,7 @@ func (r *PhysicalHostReconciler) powerOnForOnboarding(ctx context.Context, pass 
 	status.Message = onboardingBootingMessage
 	setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.OnboardingInProgressReason, onboardingBootingMessage)
 	logger.Info("Booted the onboarding run", "runID", host.InspectionRunID())
-	r.event(host, corev1.EventTypeNormal, eventOnboardingBooted, onboardingBootingMessage)
+	r.onboardingEvent(host, corev1.EventTypeNormal, eventOnboardingBooted, onboardingBootingMessage)
 	return ctrl.Result{RequeueAfter: onboardingPollInterval}, nil
 }
 
@@ -274,7 +290,7 @@ func (r *PhysicalHostReconciler) timeoutOnboarding(ctx context.Context, pass hos
 	setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.OnboardingTimedOutReason, "%s", msg)
 	leaveOnboarding(host)
 	pass.Logger.Info("Onboarding run timed out; host is Available", "timeout", timeout)
-	r.event(host, corev1.EventTypeWarning, eventOnboardingTimedOut, msg)
+	r.onboardingEvent(host, corev1.EventTypeWarning, eventOnboardingTimedOut, msg)
 	return ctrl.Result{RequeueAfter: onboardingIdleRequeue}, nil
 }
 
@@ -285,7 +301,7 @@ func (r *PhysicalHostReconciler) finishOnboarding(ctx context.Context, pass host
 	}
 	leaveOnboarding(pass.Host)
 	pass.Logger.Info("Onboarding run reported; host is Available")
-	r.event(pass.Host, corev1.EventTypeNormal, eventOnboardingFinished, "Hardware inventoried; host is Available")
+	r.onboardingEvent(pass.Host, corev1.EventTypeNormal, eventOnboardingFinished, "Hardware inventoried; host is Available")
 	return ctrl.Result{RequeueAfter: onboardingIdleRequeue}, nil
 }
 
@@ -301,7 +317,7 @@ func (r *PhysicalHostReconciler) cancelOnboarding(ctx context.Context, pass host
 	conditions.Delete(host, infrav1.HardwareInventoriedCondition)
 	leaveOnboarding(host)
 	pass.Logger.Info("spec.inspection removed; ended the onboarding run")
-	r.event(host, corev1.EventTypeWarning, eventOnboardingFailed, onboardingCanceledMessage)
+	r.onboardingEvent(host, corev1.EventTypeWarning, eventOnboardingFailed, onboardingCanceledMessage)
 	return ctrl.Result{RequeueAfter: onboardingIdleRequeue}, nil
 }
 
@@ -315,7 +331,7 @@ func (r *PhysicalHostReconciler) failOnboarding(ctx context.Context, pass hostRu
 	setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.OnboardingFailedReason, "%s", msg)
 	leaveOnboarding(host)
 	pass.Logger.Info("Onboarding run failed; host is Available", "message", msg)
-	r.event(host, corev1.EventTypeWarning, eventOnboardingFailed, msg)
+	r.onboardingEvent(host, corev1.EventTypeWarning, eventOnboardingFailed, msg)
 	return ctrl.Result{RequeueAfter: onboardingIdleRequeue}, nil
 }
 

@@ -433,7 +433,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	setTrue(physicalHost, infrav1.RedfishConnectionReadyCondition, infrav1.RedfishConnectedReason)
 
 	r.applyRunAnnotations(ctx, logger, physicalHost)
-	ignoreInspectionRequest(logger, physicalHost)
+	r.ignoreInspectionRequest(logger, physicalHost)
 
 	// Determine state based on ConsumerRef
 	if physicalHost.Spec.ConsumerRef != nil {

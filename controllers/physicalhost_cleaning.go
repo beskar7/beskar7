@@ -61,6 +61,8 @@ const (
 	eventCleaningFinished = "CleaningFinished"
 	eventCleaningFailed   = "CleaningFailed"
 	eventCleaningSkipped  = "CleaningSkipped"
+
+	eventCleaningRequestIgnored = "CleaningRequestIgnored"
 )
 
 // cleaningEnabled reports whether the host's owner asked for a wipe on release.
@@ -78,6 +80,20 @@ func cleaningHeld(host *infrav1.PhysicalHost) bool {
 		return false
 	}
 	return c.Reason == infrav1.CleaningFailedReason || c.Reason == infrav1.CleaningTimedOutReason
+}
+
+// cleaningRequestBlocker returns why a new spec.cleaning.request cannot retry a run on host, or "" when it may.
+func cleaningRequestBlocker(host *infrav1.PhysicalHost) string {
+	switch {
+	case host.Spec.ConsumerRef != nil:
+		return "the host is claimed"
+	case !cleaningEnabled(host):
+		return "cleaning is disabled"
+	case !cleaningHeld(host):
+		return "the host is not held after a failed cleaning run"
+	default:
+		return ""
+	}
 }
 
 // hostStateHeld reports whether a connection failure must leave the host's state alone.

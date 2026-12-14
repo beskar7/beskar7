@@ -329,6 +329,56 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		Expect(host.ObservedCleaningRequest()).To(BeEmpty())
 	})
 
+	Describe("ignored requests", func() {
+		It("emits CleaningRequestIgnored with the state when the request changes during a run", func() {
+			r := newReconciler()
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+			key := bootedHost(r, "clean-ignored-event")
+
+			setCleaningRequest(key, "early")
+			reconcile(r, key)
+			reconcile(r, key)
+
+			ignored := recorder.withReason(eventCleaningRequestIgnored)
+			Expect(ignored).To(HaveLen(1), "one event per request change")
+			Expect(ignored[0].EventType).To(Equal(corev1.EventTypeWarning))
+			Expect(ignored[0].Action).To(Equal(eventActionClean))
+			Expect(ignored[0].Note).To(Equal(`Ignored spec.cleaning.request "early": ` +
+				"the host is not held after a failed cleaning run (state Cleaning)"))
+		})
+
+		It("emits no CleaningRequestIgnored when the request retries a held host", func() {
+			r := newReconciler()
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+			key := bootedHost(r, "clean-retry-no-event")
+			failRun(r, key)
+
+			setCleaningRequest(key, "retry-1")
+			reconcile(r, key)
+
+			Expect(getPhysicalHost(key).Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(recorder.withReason(eventCleaningRequestIgnored)).To(BeEmpty())
+		})
+
+		It("emits no CleaningRequestIgnored when the request is cleared", func() {
+			r := newReconciler()
+			key := bootedHost(r, "clean-cleared-no-event")
+			setCleaningRequest(key, "before")
+			reconcile(r, key)
+			failRun(r, key)
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+
+			setCleaningRequest(key, "")
+			reconcile(r, key)
+
+			Expect(getPhysicalHost(key).ObservedCleaningRequest()).To(BeEmpty())
+			Expect(recorder.withReason(eventCleaningRequestIgnored)).To(BeEmpty())
+		})
+	})
+
 	It("holds the host in Error when the run does not report in time", func() {
 		r := newReconciler()
 		key := bootedHost(r, "clean-timeout")
@@ -598,6 +648,22 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			Expect(host.ObservedCleaningRequest()).To(Equal("now"))
 			Expect(conditions.Has(host, infrav1.HostCleanedCondition)).To(BeFalse())
 			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+		})
+
+		It("emits CleaningRequestIgnored when the request changes on a claimed host", func() {
+			key := provisioningHost(ns.Name, "claimed-request-event", "claimed-request-event-machine",
+				infrav1.StateReady, nil)
+			optIn(key, "now")
+			r := newReconciler()
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+
+			reconcile(r, key)
+
+			ignored := recorder.withReason(eventCleaningRequestIgnored)
+			Expect(ignored).To(HaveLen(1))
+			Expect(ignored[0].EventType).To(Equal(corev1.EventTypeWarning))
+			Expect(ignored[0].Note).To(Equal(`Ignored spec.cleaning.request "now": the host is claimed (state Ready)`))
 		})
 
 		It("starts no run when the request changes on a host held by a failed provisioning run", func() {

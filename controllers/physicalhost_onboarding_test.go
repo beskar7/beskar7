@@ -427,6 +427,65 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 		Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
 	})
 
+	Describe("ignored request events", func() {
+		It("emits OnboardingRequestIgnored naming the claim on a claimed host", func() {
+			r := newReconciler()
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+			claimed := claimedPhysicalHost(ns.Name, "claimed-event", "machine")
+			claimed.Spec.Inspection = &infrav1.InspectionSpec{ImageURL: fixtureOnboardingImageURL, Request: "1"}
+			key := createHost(claimed)
+
+			reconcileUntil(r, key, inState(infrav1.StateInUse))
+			reconcile(r, key)
+
+			ignored := recorder.withReason(eventOnboardingRequestIgnored)
+			Expect(ignored).To(HaveLen(1), "one event per request change")
+			Expect(ignored[0].EventType).To(Equal(corev1.EventTypeWarning))
+			Expect(ignored[0].Action).To(Equal(eventActionOnboard))
+			Expect(ignored[0].Note).To(Equal(`Ignored spec.inspection.request "1": the host is claimed (no state yet)`))
+		})
+
+		It("emits OnboardingRequestIgnored when a request comes during a run", func() {
+			r := newReconciler()
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+			key := bootedHost(r, "mid-run-event")
+			editHostSpec(key, func(h *infrav1.PhysicalHost) { h.Spec.Inspection.Request = "2" })
+
+			reconcile(r, key)
+
+			ignored := recorder.withReason(eventOnboardingRequestIgnored)
+			Expect(ignored).To(HaveLen(1))
+			Expect(ignored[0].Note).To(Equal(`Ignored spec.inspection.request "2": ` +
+				"an onboarding run is in progress (state Onboarding)"))
+		})
+
+		It("emits no OnboardingRequestIgnored when a request starts a run", func() {
+			r := newReconciler()
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+
+			pendingHost(r, "started-no-event")
+
+			Expect(recorder.withReason(eventOnboardingStarted)).To(HaveLen(1))
+			Expect(recorder.withReason(eventOnboardingRequestIgnored)).To(BeEmpty())
+		})
+
+		It("labels onboarding events with action Onboard", func() {
+			r := newReconciler()
+			recorder := &captureRecorder{}
+			r.Recorder = recorder
+
+			bootedHost(r, "onboard-action")
+
+			Expect(recorder.withReason(eventOnboardingStarted)).To(ConsistOf(
+				HaveField("Action", eventActionOnboard)))
+			Expect(recorder.withReason(eventOnboardingBooted)).To(ConsistOf(
+				HaveField("Action", eventActionOnboard)))
+		})
+	})
+
 	It("ends the run and makes the host Available when the BMC refuses the PXE boot", func() {
 		bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
 		r := newReconciler()
