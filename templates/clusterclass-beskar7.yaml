@@ -1,0 +1,390 @@
+# ClusterClass beskar7: Beskar7 workload clusters with kubeadm on a cloud image.
+# Bootstrap and control plane come from Cluster API's kubeadm providers; see
+# docs/cluster-templates.md for the prerequisites, the variables and what a
+# variable change rolls out.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: ClusterClass
+metadata:
+  name: beskar7
+  namespace: ${NAMESPACE}
+spec:
+  infrastructure:
+    templateRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+      kind: Beskar7ClusterTemplate
+      name: beskar7
+  controlPlane:
+    templateRef:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: KubeadmControlPlaneTemplate
+      name: beskar7-control-plane
+    machineInfrastructure:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        name: beskar7-control-plane
+  workers:
+    machineDeployments:
+    - class: default-worker
+      bootstrap:
+        templateRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+          kind: KubeadmConfigTemplate
+          name: beskar7-worker
+      infrastructure:
+        templateRef:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+          kind: Beskar7MachineTemplate
+          name: beskar7-worker
+  variables:
+  - name: controlPlaneEndpoint
+    required: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        description: Address of the Kubernetes API, which kube-vip announces on the control-plane nodes.
+        required: ["host"]
+        properties:
+          host:
+            type: string
+            minLength: 1
+          port:
+            type: integer
+            minimum: 1
+            maximum: 65535
+            default: 6443
+  - name: controlPlaneVIPInterface
+    required: true
+    schema:
+      openAPIV3Schema:
+        type: string
+        minLength: 1
+        description: Interface kube-vip announces the endpoint on, identical on every control-plane host.
+  - name: image
+    required: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        description: The cloud image written to the target disk, and its digest.
+        required: ["url", "digest"]
+        properties:
+          url:
+            type: string
+            pattern: "^https?://[^\\s]+$"
+          digest:
+            type: string
+            pattern: "^sha256:[a-f0-9]{64}$"
+  - name: poolRef
+    required: false
+    schema:
+      openAPIV3Schema:
+        type: string
+        maxLength: 63
+        pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        description: PhysicalHostPool every machine claims its host from, instead of the Cluster's namespace.
+  - name: controlPlaneHostSelector
+    required: false
+    schema:
+      openAPIV3Schema: &hostSelector
+        type: object
+        description: Label selector for the hosts the machines may claim. Replaces the node-role selector of the template.
+        properties:
+          matchLabels:
+            type: object
+            additionalProperties:
+              type: string
+          matchExpressions:
+            type: array
+            items:
+              type: object
+              required: ["key", "operator"]
+              properties:
+                key:
+                  type: string
+                operator:
+                  type: string
+                  enum: ["In", "NotIn", "Exists", "DoesNotExist"]
+                values:
+                  type: array
+                  items:
+                    type: string
+  - name: workerHostSelector
+    required: false
+    schema:
+      openAPIV3Schema: *hostSelector
+  patches:
+  - name: controlPlaneEndpoint
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7ClusterTemplate
+        matchResources:
+          infrastructureCluster: true
+      jsonPatches:
+      - op: add
+        path: /spec/template/spec/controlPlaneEndpoint
+        valueFrom:
+          variable: controlPlaneEndpoint
+    - selector:
+        apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+        kind: KubeadmControlPlaneTemplate
+        matchResources:
+          controlPlane: true
+      jsonPatches:
+      # kube-vip only holds the address, so the API server must listen on the endpoint's port.
+      - op: replace
+        path: /spec/template/spec/kubeadmConfigSpec/initConfiguration/localAPIEndpoint/bindPort
+        valueFrom:
+          variable: controlPlaneEndpoint.port
+      - op: replace
+        path: /spec/template/spec/kubeadmConfigSpec/joinConfiguration/controlPlane/localAPIEndpoint/bindPort
+        valueFrom:
+          variable: controlPlaneEndpoint.port
+  - name: controlPlaneVIP
+    description: kube-vip on every control-plane node, one replica included. The manifest is cluster-template.yaml's.
+    definitions:
+    - selector:
+        apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+        kind: KubeadmControlPlaneTemplate
+        matchResources:
+          controlPlane: true
+      jsonPatches:
+      - op: add
+        path: /spec/template/spec/kubeadmConfigSpec/files
+        valueFrom:
+          # No sprig functions: test/templates renders it with text/template to
+          # compare it with cluster-template.yaml.
+          template: |
+            - path: /etc/kubernetes/manifests/kube-vip.yaml
+              owner: root:root
+              permissions: "0644"
+              content: |
+                apiVersion: v1
+                kind: Pod
+                metadata:
+                  name: kube-vip
+                  namespace: kube-system
+                spec:
+                  containers:
+                  - args:
+                    - manager
+                    env:
+                    - name: vip_arp
+                      value: "true"
+                    - name: port
+                      value: "{{ .controlPlaneEndpoint.port }}"
+                    - name: vip_nodename
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: spec.nodeName
+                    - name: vip_interface
+                      value: {{ .controlPlaneVIPInterface }}
+                    - name: vip_subnet
+                      value: "32"
+                    - name: cp_enable
+                      value: "true"
+                    - name: cp_namespace
+                      value: kube-system
+                    - name: vip_leaderelection
+                      value: "true"
+                    - name: vip_leasename
+                      value: plndr-cp-lock
+                    - name: vip_leaseduration
+                      value: "15"
+                    - name: vip_renewdeadline
+                      value: "10"
+                    - name: vip_retryperiod
+                      value: "2"
+                    - name: address
+                      value: {{ .controlPlaneEndpoint.host }}
+                    image: ghcr.io/kube-vip/kube-vip:v1.3.2
+                    imagePullPolicy: IfNotPresent
+                    name: kube-vip
+                    securityContext:
+                      capabilities:
+                        add:
+                        - NET_ADMIN
+                        - NET_RAW
+                        drop:
+                        - ALL
+                    volumeMounts:
+                    - mountPath: /etc/kubernetes/admin.conf
+                      name: kubeconfig
+                  hostAliases:
+                  - hostnames:
+                    - kubernetes
+                    ip: 127.0.0.1
+                  hostNetwork: true
+                  volumes:
+                  - hostPath:
+                      path: /etc/kubernetes/admin.conf
+                    name: kubeconfig
+  - name: image
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          controlPlane: true
+          machineDeploymentClass:
+            names: ["default-worker"]
+      jsonPatches:
+      - op: replace
+        path: /spec/template/spec/targetImageURL
+        valueFrom:
+          variable: image.url
+      - op: replace
+        path: /spec/template/spec/targetImageDigest
+        valueFrom:
+          variable: image.digest
+  - name: poolRef
+    enabledIf: '{{ if .poolRef }}true{{ end }}'
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          controlPlane: true
+          machineDeploymentClass:
+            names: ["default-worker"]
+      jsonPatches:
+      - op: add
+        path: /spec/template/spec/poolRef
+        valueFrom:
+          variable: poolRef
+  - name: controlPlaneHostSelector
+    enabledIf: '{{ if .controlPlaneHostSelector }}true{{ end }}'
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          controlPlane: true
+      jsonPatches:
+      - op: replace
+        path: /spec/template/spec/hostSelector
+        valueFrom:
+          variable: controlPlaneHostSelector
+  - name: workerHostSelector
+    enabledIf: '{{ if .workerHostSelector }}true{{ end }}'
+    definitions:
+    - selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: Beskar7MachineTemplate
+        matchResources:
+          machineDeploymentClass:
+            names: ["default-worker"]
+      jsonPatches:
+      - op: replace
+        path: /spec/template/spec/hostSelector
+        valueFrom:
+          variable: workerHostSelector
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7ClusterTemplate
+metadata:
+  name: beskar7
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    # The controlPlaneEndpoint patch fills it per Cluster.
+    spec: {}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlaneTemplate
+metadata:
+  name: beskar7-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      kubeadmConfigSpec:
+        # The config drive carries cloud-config only.
+        format: cloud-config
+        initConfiguration:
+          localAPIEndpoint:
+            # The controlPlaneEndpoint patch sets the endpoint's port.
+            bindPort: 6443
+          nodeRegistration:
+            # From the config drive's meta-data: the Machine's name and b7://<namespace>/<host>.
+            name: "{{ ds.meta_data.local_hostname }}"
+            kubeletExtraArgs:
+            - name: provider-id
+              value: "{{ ds.meta_data.provider_id }}"
+        joinConfiguration:
+          controlPlane:
+            localAPIEndpoint:
+              bindPort: 6443
+          nodeRegistration:
+            name: "{{ ds.meta_data.local_hostname }}"
+            kubeletExtraArgs:
+            - name: provider-id
+              value: "{{ ds.meta_data.provider_id }}"
+        users:
+        - name: capb7
+          sshAuthorizedKeys:
+          - "${SSH_PUBLIC_KEY}"
+          sudo: ALL=(ALL) NOPASSWD:ALL
+        # The controlPlaneVIP patch adds kube-vip's manifest as the only file.
+        # On Kubernetes 1.29 and later admin.conf has no rights until kubeadm init
+        # has finished, so kube-vip on the first node (the only one with
+        # /run/kubeadm/kubeadm.yaml) uses super-admin.conf until then.
+        preKubeadmCommands:
+        - 'if [ -f /run/kubeadm/kubeadm.yaml ]; then sed -i "s#path: /etc/kubernetes/admin.conf#path: /etc/kubernetes/super-admin.conf#" /etc/kubernetes/manifests/kube-vip.yaml; fi'
+        postKubeadmCommands:
+        - 'if [ -f /run/kubeadm/kubeadm.yaml ]; then sed -i "s#path: /etc/kubernetes/super-admin.conf#path: /etc/kubernetes/admin.conf#" /etc/kubernetes/manifests/kube-vip.yaml; fi'
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: beskar7-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      inspectionImageURL: ${INSPECTION_IMAGE_URL}
+      # The image patch replaces both from the image variable.
+      targetImageURL: http://image.invalid/set-by-the-image-variable.raw
+      targetImageDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+      targetImageLayout: Generic
+      # Without a selector the control plane and the workers race for the same hosts.
+      hostSelector:
+        matchLabels:
+          node-role: control-plane
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: beskar7-worker
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      inspectionImageURL: ${INSPECTION_IMAGE_URL}
+      targetImageURL: http://image.invalid/set-by-the-image-variable.raw
+      targetImageDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+      targetImageLayout: Generic
+      hostSelector:
+        matchLabels:
+          node-role: worker
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: beskar7-worker
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      format: cloud-config
+      joinConfiguration:
+        nodeRegistration:
+          name: "{{ ds.meta_data.local_hostname }}"
+          kubeletExtraArgs:
+          - name: provider-id
+            value: "{{ ds.meta_data.provider_id }}"
+      users:
+      - name: capb7
+        sshAuthorizedKeys:
+        - "${SSH_PUBLIC_KEY}"
+        sudo: ALL=(ALL) NOPASSWD:ALL

@@ -2,12 +2,13 @@
 
 Releases from v0.16.0 on ship workload cluster templates and ClusterClasses next to `infrastructure-components.yaml`,
 so `clusterctl generate cluster` can render a Beskar7 cluster. v0.16.0, the latest release, ships the four Kairos
-templates and the two ClusterClasses below. The default `cluster-template.yaml` (kubeadm) is on `main` and ships from
-the first release after v0.16.0:
+templates and the two ClusterClasses below. The default `cluster-template.yaml` (kubeadm) and the kubeadm ClusterClass
+`beskar7` are on `main` and ship from the first release after v0.16.0:
 
 | Template | Flavor | Distribution | ClusterClass |
 |---|---|---|---|
 | `cluster-template.yaml` | none (the default; after v0.16.0) | kubeadm on a cloud image | none |
+| `cluster-template-clusterclass.yaml` | `clusterclass` (after v0.16.0) | kubeadm on a cloud image | `beskar7` (`clusterclass-beskar7.yaml`) |
 | `cluster-template-kairos-k0s.yaml` | `kairos-k0s` | k0s | none |
 | `cluster-template-kairos-k3s.yaml` | `kairos-k3s` | k3s | none |
 | `cluster-template-kairos-k0s-clusterclass.yaml` | `kairos-k0s-clusterclass` | k0s | `beskar7-kairos-k0s` (`clusterclass-beskar7-kairos-k0s.yaml`) |
@@ -23,16 +24,18 @@ for the endpoint.
 The `kairos-k0s` and `kairos-k3s` files differ only in `distribution` and the worker token field
 (`workerTokenSecretRef` for k0s, `k3sTokenSecretRef` for k3s). Both render a `Cluster`, a `Beskar7Cluster`, a
 `KairosControlPlane` with its `Beskar7MachineTemplate` and `KairosConfigTemplate`, and a worker `MachineDeployment`
-with its own `Beskar7MachineTemplate` and `KairosConfigTemplate`. The `-clusterclass` flavors render only a
+with its own `Beskar7MachineTemplate` and `KairosConfigTemplate`.
+
+The ClusterClass flavors (`clusterclass`, `kairos-k0s-clusterclass` and `kairos-k3s-clusterclass`) render only a
 `Cluster` that names a ClusterClass, and Cluster API generates the rest from the class; see
 [ClusterClass](#clusterclass).
 
 The two kinds of template put the bootstrap data in different places, so each needs its own kind of image:
 
-- **The default template** uses a cloud image with `targetImageLayout: Generic`. The inspector adds a cloud-init
-  NoCloud config drive at the end of the target disk and writes the bootstrap data there
-  ([inspector contract](inspector-contract.md) section 9.5). Cluster API's kubeadm bootstrap provider produces it,
-  and `clusterctl init` installs that provider by default.
+- **The kubeadm templates**, the default and `clusterclass`, use a cloud image with `targetImageLayout: Generic`. The
+  inspector adds a cloud-init NoCloud config drive at the end of the target disk and writes the bootstrap data there
+  ([inspector contract](inspector-contract.md) section 9.5). Cluster API's kubeadm bootstrap provider produces it, and
+  `clusterctl init` installs that provider by default.
 - **The Kairos templates** use Kairos, because the inspector writes the bootstrap data verbatim into the target
   image's `COS_OEM` partition (section 9.1), so the bootstrap data must be a Kairos cloud-config.
   [cluster-api-provider-kairos](https://github.com/kairos-io/cluster-api-provider-kairos) (CAPK) produces it.
@@ -42,7 +45,7 @@ The two kinds of template put the bootstrap data in different places, so each ne
 1. **Beskar7 installed with clusterctl**, as in [Installation](installation.md#install-via-clusterctl). Set
    `--bootstrap-url-base` (clusterctl: `BESKAR7_BOOTSTRAP_URL_BASE`) to an address the hosts can reach, or they
    cannot fetch their bootstrap data.
-2. **For the default template, a kubeadm cloud image and a contract v5 inspector.** The image, served at
+2. **For the kubeadm templates, a kubeadm cloud image and a contract v5 inspector.** The image, served at
    `TARGET_IMAGE_URL`, must:
    - have kubeadm, the kubelet and containerd installed, at `KUBERNETES_VERSION`. The control plane pulls its images
      and kube-vip (`KUBE_VIP_IMAGE`) unless the image has them;
@@ -72,8 +75,8 @@ The two kinds of template put the bootstrap data in different places, so each ne
    clusterctl init --bootstrap kairos-io --control-plane kairos-io
    ```
 
-   The templates need CAPK v0.3.1 or later, and the [ClusterClasses](#clusterclass) v0.3.2 or later. v0.3.0 forms a
-   multi-replica k0s control plane on hosts whose Machines publish no addresses, as Beskar7's don't
+   The templates need CAPK v0.3.1 or later, and the Kairos [ClusterClasses](#clusterclass) v0.3.2 or later. v0.3.0 forms
+   a multi-replica k0s control plane on hosts whose Machines publish no addresses, as Beskar7's don't
    ([kairos-io/kairos#6291](https://github.com/kairos-io/kairos/issues/6291)), and adds
    `machineTemplate.spec.infrastructureRef`, which the templates set. v0.3.1 points k0s worker tokens at the
    control-plane endpoint ([kairos-io/kairos#6292](https://github.com/kairos-io/kairos/issues/6292)).
@@ -101,7 +104,7 @@ The two kinds of template put the bootstrap data in different places, so each ne
    machine templates select on those labels, so a control plane never claims a worker's host. With no matching
    host the Machines wait with `NoMatchingPhysicalHost`.
 6. **The namespace.** The templates assume `${NAMESPACE}` exists and put every object in it.
-7. **For the `-clusterclass` flavors, Cluster API's topology controller.** It is off by default: install Cluster API
+7. **For the ClusterClass flavors, Cluster API's topology controller.** It is off by default: install Cluster API
    with `CLUSTER_TOPOLOGY=true clusterctl init`, or set `--feature-gates=ClusterTopology=true` on
    `capi-controller-manager`. Without it a Cluster made from a class is accepted and then never reconciled.
 
@@ -110,12 +113,12 @@ The two kinds of template put the bootstrap data in different places, so each ne
 clusterctl fills `CLUSTER_NAME`, `NAMESPACE`, `KUBERNETES_VERSION`, `CONTROL_PLANE_MACHINE_COUNT` and
 `WORKER_MACHINE_COUNT` from the command line (the cluster name argument, `--target-namespace`, `--kubernetes-version`,
 `--control-plane-machine-count`, `--worker-machine-count`); set every other variable in the environment or in
-`clusterctl.yaml`. The Templates column says which templates use a variable: `all`, the default `kubeadm` one, or the
-`Kairos` ones.
+`clusterctl.yaml`. The Templates column says which templates use a variable: `all`, the `kubeadm` ones (the default
+and `clusterclass`), or the `Kairos` ones.
 
 | Variable | Required / default | Templates | Meaning |
 |---|---|---|---|
-| `CLUSTER_NAME` | required | all | Cluster name; every object is named from it. With the kubeadm template it must have no dots, so that every Machine name is a single DNS label ([Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic)); Cluster API shortens a Machine name that would be longer than 63 characters. |
+| `CLUSTER_NAME` | required | all | Cluster name; every object is named from it. With the kubeadm templates it must have no dots, so that every Machine name is a single DNS label ([Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic)); Cluster API shortens a Machine name that would be longer than 63 characters. |
 | `NAMESPACE` | required | all | Namespace of every object. It must already exist. |
 | `KUBERNETES_VERSION` | required | all | The version the image's kubelet reports, exactly: for example `v1.34.3` for kubeadm, `v1.34.8+k0s` for k0s, `v1.34.3+k3s3` for k3s. See [The Kubernetes version](#the-kubernetes-version). |
 | `CONTROL_PLANE_MACHINE_COUNT` | required | all | Control-plane replicas: 1, 3 or 5. |
@@ -134,14 +137,14 @@ clusterctl fills `CLUSTER_NAME`, `NAMESPACE`, `KUBERNETES_VERSION`, `CONTROL_PLA
 
 Beskar7 never discovers a control-plane endpoint, so `CONTROL_PLANE_ENDPOINT_HOST` is always yours to provide:
 
-- **The kubeadm template:** a free address on the hosts' L2 segment, with any number of control planes. kube-vip runs
+- **The kubeadm templates:** a free address on the hosts' L2 segment, with any number of control planes. kube-vip runs
   on every control-plane node and claims it by ARP, so it must be unused and reachable from the management cluster
   and the workers.
 - **The Kairos templates, 3 or 5 control planes:** a free address, as for kubeadm.
 - **The Kairos templates, 1 control plane:** the reserved address of that single host. There is no VIP to announce.
   The `kairos-k0s` and `kairos-k3s` templates still set `spec.ha.vip`, so `kubectl apply` prints CAPK's warning that
-  kube-vip is not rendered for a single-node control plane. That is expected. The ClusterClasses leave `spec.ha` out
-  with one replica.
+  kube-vip is not rendered for a single-node control plane. That is expected. The Kairos ClusterClasses leave
+  `spec.ha` out with one replica.
 
 ### The Kubernetes version
 
@@ -198,9 +201,11 @@ clusterctl generate cluster demo --infrastructure beskar7 --flavor kairos-k0s \
 kubectl apply -f demo.yaml
 ```
 
-For k3s use `--flavor kairos-k3s` and a k3s `--kubernetes-version`; for a cluster from a ClusterClass,
-`--flavor kairos-k0s-clusterclass` or `--flavor kairos-k3s-clusterclass`. `clusterctl generate cluster demo --infrastructure
-beskar7 --flavor <flavor> --list-variables` prints the variables of a template.
+For a kubeadm cluster from the ClusterClass use `--flavor clusterclass`. For k3s use `--flavor kairos-k3s` and a k3s
+`--kubernetes-version`; for a Kairos cluster from a ClusterClass, `--flavor kairos-k0s-clusterclass` or
+`--flavor kairos-k3s-clusterclass`.
+`clusterctl generate cluster demo --infrastructure beskar7 --flavor <flavor> --list-variables` prints the variables of
+a template.
 
 ## kubeadm: the pod network
 
@@ -217,24 +222,29 @@ The Kairos images bring their distribution's own pod network.
 
 ## ClusterClass
 
-The `-clusterclass` flavors render a `Cluster` with `spec.topology`, which names the ClusterClass
+The ClusterClass flavors render a `Cluster` with `spec.topology`, which names the ClusterClass `beskar7` (kubeadm),
 `beskar7-kairos-k0s` or `beskar7-kairos-k3s`. When the namespace has no class of that name, clusterctl adds it to the
-output from `clusterclass-beskar7-kairos-<distribution>.yaml`: the `ClusterClass`, its `Beskar7ClusterTemplate`,
-`KairosControlPlaneTemplate` and `Beskar7MachineTemplate`s, and two `KairosConfigTemplate`s. Every later cluster in
-that namespace uses the class already there.
+output from `clusterclass-<class>.yaml`: the `ClusterClass`, its `Beskar7ClusterTemplate`, its control-plane template
+(`KubeadmControlPlaneTemplate` or `KairosControlPlaneTemplate`) and `Beskar7MachineTemplate`s, and its bootstrap
+templates. Every later cluster in that namespace uses the class already there.
 
-The classes need CAPK v0.3.2 or later. With v0.3.1, deleting the first cluster of a class also deletes the class's
-control-plane `KairosConfigTemplate`, and every later cluster of the class waits for a control plane that never comes
-([kairos-io/kairos#6336](https://github.com/kairos-io/kairos/issues/6336)). v0.3.2 makes the class own that template.
+`beskar7`, which ships with the default template from the first release after v0.16.0, generates what the default
+template renders, and a test keeps the two in step. The `clusterclass` flavor sets the pod and service networks on the
+`Cluster` (`spec.clusterNetwork`) from `POD_CIDR` and `SERVICE_CIDR`.
+
+The Kairos classes need CAPK v0.3.2 or later. With v0.3.1, deleting the first cluster of a class also deletes the
+class's control-plane `KairosConfigTemplate`, and every later cluster of the class waits for a control plane that never
+comes ([kairos-io/kairos#6336](https://github.com/kairos-io/kairos/issues/6336)). v0.3.2 makes the class own that
+template.
 
 What differs between clusters is a class variable on the `Cluster`, which Cluster API patches into the objects it
 generates for that cluster:
 
 | Variable | Required / default | Meaning |
 |---|---|---|
-| `controlPlaneEndpoint` | required | `host` and `port` (default `6443`) of the Kubernetes API, as for `CONTROL_PLANE_ENDPOINT_HOST`. Set on the `Beskar7Cluster`, the kube-vip VIP and the workers' `serverAddress`. |
-| `controlPlaneVIPInterface` | needed with 3 or 5 control planes | Interface kube-vip announces the VIP on. Without it a multi-replica cluster fails with `TopologyReconciled=False` (`spec.ha.vip.interface: Required value`). |
-| `image` | required | `url` and `digest` of the Kairos raw image, for the control plane and the workers. |
+| `controlPlaneEndpoint` | required | `host` and `port` (default `6443`) of the Kubernetes API, as for `CONTROL_PLANE_ENDPOINT_HOST`. Set on the `Beskar7Cluster` and the kube-vip VIP; with `beskar7` the API server also listens on the port, with the Kairos classes it is the workers' `serverAddress`. |
+| `controlPlaneVIPInterface` | required for `beskar7`; for the Kairos classes, needed with 3 or 5 control planes | Interface kube-vip announces the VIP on. Without it a multi-replica Kairos cluster fails with `TopologyReconciled=False` (`spec.ha.vip.interface: Required value`). |
+| `image` | required | `url` and `digest` of the raw image, for the control plane and the workers: a kubeadm cloud image for `beskar7`, a Kairos image for the Kairos classes. |
 | `poolRef` | unset | [PhysicalHostPool](physicalhostpool.md) every machine claims its host from, instead of the Cluster's namespace. |
 | `controlPlaneHostSelector` | `node-role: control-plane` | Label selector for the control-plane hosts, replacing the class's. |
 | `workerHostSelector` | `node-role: worker` | Label selector for the worker hosts, replacing the class's. A MachineDeployment can override it. |
@@ -280,10 +290,11 @@ spec:
       value: rack-b
 ```
 
-The class itself takes `INSPECTION_IMAGE_URL` and `KAIROS_SSH_PUBLIC_KEY` when clusterctl renders it, so every
-cluster of a class boots the same inspection image and has the same SSH key. The SSH key cannot be per cluster: a
-ClusterClass has no control-plane bootstrap template, so all its control planes share one `KairosConfigTemplate`,
-which Cluster API never patches. For another key or inspection image, use another class in another namespace.
+A class takes `INSPECTION_IMAGE_URL` and an SSH key (`SSH_PUBLIC_KEY` for `beskar7`, `KAIROS_SSH_PUBLIC_KEY` for the
+Kairos classes) when clusterctl renders it, so every cluster of a class boots the same inspection image and has the
+same SSH key. For another key or inspection image, use another class in another namespace. A Kairos class could not
+take the key per cluster anyway: a ClusterClass has no control-plane bootstrap template, so all its control planes
+share one `KairosConfigTemplate`, which Cluster API never patches.
 
 ### Changing a variable
 
@@ -292,7 +303,9 @@ it. What that rolls out:
 
 - **Workers** are replaced one at a time, the usual MachineDeployment rollout. With the default strategy (one surge
   machine, none unavailable) each replacement first needs a free host that matches the new template.
-- **Control-plane machines are not replaced.** CAPK replaces a control-plane machine only when its Kubernetes
+- **kubeadm control-plane machines** (`beskar7`) are replaced one at a time, the usual KubeadmControlPlane rollout.
+  Each replacement first needs a free host that matches the new template, with a single control plane too.
+- **Kairos control-plane machines are not replaced.** CAPK replaces a control-plane machine only when its Kubernetes
   version differs from the control plane's, so the new template reaches only the control-plane machines created
   after the change: by a Kubernetes version upgrade (`spec.topology.version`) or a scale-up. A single-node control
   plane is never replaced.
@@ -302,7 +315,7 @@ change it together with an `image` whose kubelet reports the new version.
 
 ## Worker join token
 
-The kubeadm template needs none: the kubeadm bootstrap provider creates the workers' join tokens. Kairos workers
+The kubeadm templates need none: the kubeadm bootstrap provider creates the workers' join tokens. Kairos workers
 join with a token from the live control plane, which does not exist when the manifest is applied. Create the
 Secret `${CLUSTER_NAME}-worker-token`, key `token`, in the cluster's namespace once the control plane is up; a
 cluster from a ClusterClass uses the same name. The

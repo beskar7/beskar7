@@ -25,13 +25,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+	"text/template"
 
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -52,6 +55,7 @@ const sampleNamespace = "tmpl-test"
 // distribution's kubelet reports (docs/cluster-templates.md, The Kubernetes version).
 var templates = map[string]string{
 	"cluster-template.yaml":                         "v1.34.3",
+	"cluster-template-clusterclass.yaml":            "v1.34.3",
 	"cluster-template-kairos-k0s.yaml":              "v1.34.8+k0s",
 	"cluster-template-kairos-k3s.yaml":              "v1.34.3+k3s3",
 	"cluster-template-kairos-k0s-clusterclass.yaml": "v1.34.8+k0s",
@@ -292,18 +296,17 @@ func TestEveryTemplateShips(t *testing.T) {
 
 // render returns the objects clusterctl generates from a template: its own and
 // those of the ClusterClass it refers to.
-func render(t *testing.T, name, kubernetesVersion string) []*unstructured.Unstructured {
+func render(t *testing.T, name string, values map[string]string) []*unstructured.Unstructured {
 	t.Helper()
 	var objs []*unstructured.Unstructured
 	for _, src := range sources(t, name) {
-		objs = append(objs, renderFile(t, src, kubernetesVersion)...)
+		objs = append(objs, renderFile(t, src, values)...)
 	}
 	return objs
 }
 
-func renderFile(t *testing.T, name, kubernetesVersion string) []*unstructured.Unstructured {
+func renderFile(t *testing.T, name string, values map[string]string) []*unstructured.Unstructured {
 	t.Helper()
-	values := sampleValues(kubernetesVersion)
 	out, err := yamlprocessor.NewSimpleProcessor().Process(readTemplate(t, name), func(v string) (string, error) {
 		if val, ok := values[v]; ok {
 			return val, nil
@@ -375,7 +378,7 @@ func TestTemplatesRenderAndAreAcceptedByTheAPIServer(t *testing.T) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		for _, obj := range render(t, name, templates[name]) {
+		for _, obj := range render(t, name, sampleValues(templates[name])) {
 			gvk := obj.GroupVersionKind()
 			what := name + ": " + gvk.Kind + " " + obj.GetName()
 			if _, err := c.RESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version); err != nil {
@@ -391,4 +394,197 @@ func TestTemplatesRenderAndAreAcceptedByTheAPIServer(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestKubeadmClassGeneratesTheDefaultTemplate checks that a Cluster from the
+// ClusterClass beskar7 gets what cluster-template.yaml renders: the class's
+// templates, patched the way Cluster API patches them, must equal the default
+// template's objects. A change made to one and not the other is a bug.
+func TestKubeadmClassGeneratesTheDefaultTemplate(t *testing.T) {
+	values := sampleValues(templates["cluster-template.yaml"])
+	// Neither the template defaults nor the class's placeholders, so that a
+	// missing patch shows.
+	values["CONTROL_PLANE_ENDPOINT_PORT"] = "7443"
+	values["TARGET_IMAGE_DIGEST"] = "sha256:" + strings.Repeat("a", 64)
+	plain := render(t, "cluster-template.yaml", values)
+	fromClass := render(t, "cluster-template-clusterclass.yaml", values)
+
+	cluster := find(t, plain, "Cluster", "demo")
+	kcp := find(t, plain, "KubeadmControlPlane", "demo-control-plane")
+	md := find(t, plain, "MachineDeployment", "demo-md-0")
+	topologyCluster := find(t, fromClass, "Cluster", "demo")
+	class := find(t, fromClass, "ClusterClass", "beskar7")
+
+	// The class's templates, each with the role its selectors match on.
+	targets := []classTarget{
+		{find(t, fromClass, "Beskar7ClusterTemplate", str(t, class, "spec", "infrastructure", "templateRef", "name")), "infrastructureCluster"},
+		{find(t, fromClass, "KubeadmControlPlaneTemplate", str(t, class, "spec", "controlPlane", "templateRef", "name")), "controlPlane"},
+		{find(t, fromClass, "Beskar7MachineTemplate", str(t, class, "spec", "controlPlane", "machineInfrastructure", "templateRef", "name")), "controlPlane"},
+	}
+	workers, _, _ := unstructured.NestedSlice(class.Object, "spec", "workers", "machineDeployments")
+	if len(workers) != 1 {
+		t.Fatalf("ClusterClass beskar7 has %d MachineDeployment classes, want 1", len(workers))
+	}
+	worker := &unstructured.Unstructured{Object: workers[0].(map[string]interface{})}
+	if got := str(t, worker, "class"); got != "default-worker" {
+		t.Fatalf("ClusterClass beskar7 has the MachineDeployment class %q, want default-worker", got)
+	}
+	targets = append(targets,
+		classTarget{find(t, fromClass, "KubeadmConfigTemplate", str(t, worker, "bootstrap", "templateRef", "name")), "default-worker"},
+		classTarget{find(t, fromClass, "Beskar7MachineTemplate", str(t, worker, "infrastructure", "templateRef", "name")), "default-worker"},
+	)
+	applyClassPatches(t, class, topologyVariables(t, topologyCluster), targets)
+
+	for _, c := range []struct {
+		what      string
+		plain     *unstructured.Unstructured
+		plainPath []string
+		class     *unstructured.Unstructured
+		classPath []string
+	}{
+		{"cluster network", cluster, []string{"spec", "clusterNetwork"}, topologyCluster, []string{"spec", "clusterNetwork"}},
+		{"Beskar7Cluster", find(t, plain, "Beskar7Cluster", "demo"), []string{"spec"}, targets[0].obj, []string{"spec", "template", "spec"}},
+		{"control-plane kubeadm config", kcp, []string{"spec", "kubeadmConfigSpec"}, targets[1].obj, []string{"spec", "template", "spec", "kubeadmConfigSpec"}},
+		{"control-plane Beskar7MachineTemplate", find(t, plain, "Beskar7MachineTemplate", str(t, kcp, "spec", "machineTemplate", "spec", "infrastructureRef", "name")), []string{"spec", "template", "spec"}, targets[2].obj, []string{"spec", "template", "spec"}},
+		{"worker KubeadmConfigTemplate", find(t, plain, "KubeadmConfigTemplate", str(t, md, "spec", "template", "spec", "bootstrap", "configRef", "name")), []string{"spec", "template", "spec"}, targets[3].obj, []string{"spec", "template", "spec"}},
+		{"worker Beskar7MachineTemplate", find(t, plain, "Beskar7MachineTemplate", str(t, md, "spec", "template", "spec", "infrastructureRef", "name")), []string{"spec", "template", "spec"}, targets[4].obj, []string{"spec", "template", "spec"}},
+	} {
+		want, _, _ := unstructured.NestedFieldNoCopy(c.plain.Object, c.plainPath...)
+		got, _, _ := unstructured.NestedFieldNoCopy(c.class.Object, c.classPath...)
+		if want == nil || !reflect.DeepEqual(got, want) {
+			wantYAML, _ := yaml.Marshal(want)
+			gotYAML, _ := yaml.Marshal(got)
+			t.Errorf("%s: the ClusterClass generates\n%s\ncluster-template.yaml renders\n%s", c.what, gotYAML, wantYAML)
+		}
+	}
+}
+
+// classTarget is a template of a ClusterClass and what its patch selectors
+// match it by: "infrastructureCluster", "controlPlane" (the control plane's
+// template and its machine infrastructure template) or the name of the
+// MachineDeployment class it belongs to.
+type classTarget struct {
+	obj  *unstructured.Unstructured
+	role string
+}
+
+func find(t *testing.T, objs []*unstructured.Unstructured, kind, name string) *unstructured.Unstructured {
+	t.Helper()
+	for _, obj := range objs {
+		if obj.GetKind() == kind && obj.GetName() == name {
+			return obj
+		}
+	}
+	t.Fatalf("no %s %s", kind, name)
+	return nil
+}
+
+func str(t *testing.T, obj *unstructured.Unstructured, path ...string) string {
+	t.Helper()
+	v, found, err := unstructured.NestedString(obj.Object, path...)
+	if err != nil || !found {
+		t.Fatalf("%s %s: no string at %s", obj.GetKind(), obj.GetName(), strings.Join(path, "."))
+	}
+	return v
+}
+
+func topologyVariables(t *testing.T, cluster *unstructured.Unstructured) map[string]interface{} {
+	t.Helper()
+	list, _, err := unstructured.NestedSlice(cluster.Object, "spec", "topology", "variables")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]interface{}{}
+	for _, item := range list {
+		v := item.(map[string]interface{})
+		vars[v["name"].(string)] = v["value"]
+	}
+	return vars
+}
+
+// applyClassPatches applies a ClusterClass's patches to its templates the way
+// Cluster API's topology controller does, for the subset of the patch API the
+// shipped classes use: add and replace on object fields, a value from a
+// variable or from a template. Templates get Cluster API's variables but not
+// its sprig functions; a patch the subset cannot apply fails the test.
+func applyClassPatches(t *testing.T, class *unstructured.Unstructured, vars map[string]interface{}, targets []classTarget) {
+	t.Helper()
+	execute := func(what, tpl string) string {
+		parsed, err := template.New(what).Option("missingkey=zero").Parse(tpl)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		var out bytes.Buffer
+		if err := parsed.Execute(&out, vars); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return out.String()
+	}
+	patches, _, _ := unstructured.NestedSlice(class.Object, "spec", "patches")
+	for _, p := range patches {
+		patch := p.(map[string]interface{})
+		name := patch["name"].(string)
+		if enabledIf, ok := patch["enabledIf"].(string); ok && execute(name+" enabledIf", enabledIf) != "true" {
+			continue
+		}
+		definitions, _ := patch["definitions"].([]interface{})
+		for _, d := range definitions {
+			definition := d.(map[string]interface{})
+			selector := definition["selector"].(map[string]interface{})
+			match := selector["matchResources"].(map[string]interface{})
+			for _, target := range targets {
+				gv, kind := target.obj.GetAPIVersion(), target.obj.GetKind()
+				if selector["apiVersion"] != gv || selector["kind"] != kind || !selects(match, target.role) {
+					continue
+				}
+				for _, j := range definition["jsonPatches"].([]interface{}) {
+					jsonPatch := j.(map[string]interface{})
+					pointer, _ := jsonPatch["path"].(string)
+					what := name + " " + pointer
+					var value interface{}
+					switch from, _ := jsonPatch["valueFrom"].(map[string]interface{}); {
+					case from["variable"] != nil:
+						v, found, err := unstructured.NestedFieldNoCopy(vars, strings.Split(fmt.Sprint(from["variable"]), ".")...)
+						if err != nil || !found {
+							t.Fatalf("%s: variable %v is not set", what, from["variable"])
+						}
+						value = v
+					case from["template"] != nil:
+						if err := yaml.Unmarshal([]byte(execute(what, fmt.Sprint(from["template"]))), &value); err != nil {
+							t.Fatalf("%s: %v", what, err)
+						}
+					default:
+						t.Fatalf("%s: only valueFrom.variable and valueFrom.template are applied here", what)
+					}
+					path := strings.Split(strings.TrimPrefix(pointer, "/"), "/")
+					_, exists, _ := unstructured.NestedFieldNoCopy(target.obj.Object, path...)
+					_, parentExists, _ := unstructured.NestedFieldNoCopy(target.obj.Object, path[:len(path)-1]...)
+					switch op := jsonPatch["op"]; {
+					case op == "replace" && !exists, op == "add" && !parentExists:
+						t.Fatalf("%s: %s on %s %s: the path does not exist", what, op, kind, target.obj.GetName())
+					case op != "replace" && op != "add":
+						t.Fatalf("%s: only add and replace are applied here", what)
+					}
+					if err := unstructured.SetNestedField(target.obj.Object, value, path...); err != nil {
+						t.Fatalf("%s: %v", what, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+func selects(match map[string]interface{}, role string) bool {
+	switch role {
+	case "infrastructureCluster", "controlPlane":
+		return match[role] == true
+	}
+	md, _ := match["machineDeploymentClass"].(map[string]interface{})
+	names, _ := md["names"].([]interface{})
+	for _, n := range names {
+		if n == role {
+			return true
+		}
+	}
+	return false
 }
