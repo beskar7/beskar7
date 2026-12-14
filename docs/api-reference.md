@@ -70,7 +70,7 @@ When `caBundleSecretRef` is set the manager builds an `*http.Client` whose root 
 
 #### Credentials Secret annotations
 
-The Secret `credentialsSecretRef` names decides where its credentials may be sent (decisions D-030, D-033). The annotations go on the **Secret**:
+The Secret `credentialsSecretRef` names decides where its credentials may be sent. The annotations go on the **Secret**:
 
 | Annotation | Required | Value |
 |---|---|---|
@@ -124,13 +124,13 @@ There are no other spec fields. Provisioning is driven by the consumer (the `Bes
 | Field | Type | Description |
 |---|---|---|
 | `ready` | bool | True when the host is reachable via Redfish and has a current state. |
-| `state` | string | One of the constants in `api/v1beta2/physicalhost_types.go`. The controller sets `"Available"`, `"InUse"`, `"Inspecting"`, `"Deploying"`, `"Ready"`, `"Cleaning"`, `"Onboarding"` and `"Error"`; a host reads `""` until its first successful BMC contact. `"Onboarding"` while an unclaimed host is in an onboarding run (never claimable). `"Unknown"` and `"Enrolling"` are defined but never set. `Deploying` is entered after the inspection-complete signal while the inspector writes the OS image to disk, and left only when the inspector POSTs the provisioned callback (D-015). See [State Management](state-management.md). |
+| `state` | string | One of the constants in `api/v1beta2/physicalhost_types.go`. The controller sets `"Available"`, `"InUse"`, `"Inspecting"`, `"Deploying"`, `"Ready"`, `"Cleaning"`, `"Onboarding"` and `"Error"`; a host reads `""` until its first successful BMC contact. `"Onboarding"` while an unclaimed host is in an onboarding run (never claimable). `"Unknown"` and `"Enrolling"` are defined but never set. `Deploying` is entered after the inspection-complete signal while the inspector writes the OS image to disk, and left only when the inspector POSTs the provisioned callback. See [State Management](state-management.md). |
 | `observedPowerState` | string | Last observed Redfish power state (e.g. `On`, `Off`). |
 | `errorMessage` | string | Set when state is `Error`; cleared when the host recovers. |
 | `hardwareDetails` | `HardwareDetails` | Manufacturer, model, serial, and BMC-reported health. Populated from `GetSystemInfo`. |
-| `addresses` | `[]MachineAddress` | Network addresses discovered via Redfish (BMC + system NICs). |
+| `addresses` | `[]MachineAddress` | Network addresses discovered via Redfish (each converted to an `InternalIP` for a private address or an `ExternalIP` otherwise; there is no BMC-versus-system-NIC split). |
 | `inspectionReport` | `*InspectionReport` | Hardware report from the inspection image. Populated by the `PhysicalHost` reconciler after consuming the inspection-result ConfigMap (see [Inspection workflow](architecture.md#inspection-workflow)). Kept when a claim is released, so with `spec.cleaning.mode: Disabled` the next claim sees the previous claim's report; dropped when the host is cleaned. |
-| `inspectionPhase` | string | One of `Pending`, `Booting`, `InProgress`, `Complete`, `Failed`, `Timeout`. |
+| `inspectionPhase` | string | The phase of a claim's inspection. Defined values are `Pending`, `Booting`, `InProgress`, `Complete`, `Failed` and `Timeout`; the controller writes only `Booting`, `Complete` and `Timeout`. `Pending`, `InProgress` and `Failed` are never set here, so a failed inspection ends as `InspectionTimedOut` on the machine. An onboarding run keeps its own phase in `inspection.phase`. |
 | `inspectionTimestamp` | `*metav1.Time` | Time the inspection started. |
 | `cleaning.startedAt` | `*metav1.Time` | Time the controller booted the host into its cleaning run; `--cleaning-timeout` is measured from it. Cleared when the run ends. |
 | `cleaning.observedRequest` | string | Last `spec.cleaning.request` the controller has seen, whether or not it started a run. |
@@ -183,19 +183,19 @@ The last four come from contract `v4.5` and are optional: an older inspector doe
 
 #### `BootstrapStatus`
 
-Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback credentials, and the boot nonce's consume record. The credentials themselves — the bearer token and boot nonce, their expiries, and the `Beskar7Machine` they were minted for — live only in a per-host Secret named `<host-name>-bootstrap-token`, and that Secret is the only thing the manager checks a presented credential against. The hash and lifetime fields below are copied from it by the PhysicalHost controller; editing them changes nothing about what the manager accepts. See decision D-029 in `.claude/context/PROJECT_CONTEXT.md`.
+Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback credentials, and the boot nonce's consume record. The credentials themselves — the bearer token and boot nonce, their expiries, and the `Beskar7Machine` they were minted for — live only in a per-host Secret named `<host-name>-bootstrap-token`, and that Secret is the only thing the manager checks a presented credential against. The hash and lifetime fields below are copied from it by the PhysicalHost controller; editing them changes nothing about what the manager accepts.
 
 | Field | Type | Description |
 |---|---|---|
 | `url` | string | The manager-served HTTPS URL that returns the host's bootstrap user-data. Computed as `<--bootstrap-url-base>/api/v1/bootstrap/<namespace>/<name>`. |
 | `tokenHash` | string | Mirror: hex-encoded SHA-256 of the per-host bearer token in the Secret. 64 chars. |
 | `issuedAt` | `*metav1.Time` | Mirror: when the current token was minted. |
-| `expiresAt` | `*metav1.Time` | Mirror: when the current token stops being accepted, as stored in the Secret — mint time `+ 60m` (`auth.TokenLifetime`, SEC-D015-1), plus however much `--inspection-timeout` exceeds its 10-minute default; brought forward to 5 minutes after the claiming `Beskar7Machine` sees the host `Ready` (`auth.TokenReadyGrace`, D-031) or fails terminally (D-036; not while the host is in an `Error` about its BMC). |
-| `bootNonceHash` | string | Mirror: hex-encoded SHA-256 of the per-host boot nonce minted at inspection time (D-009), which gates `GET /api/v1/boot/{ns}/{host}/{nonce}`. The plaintext lives in the Secret under key `plaintext-boot-nonce`. |
-| `bootNonceExpiresAt` | `*metav1.Time` | Mirror: when the current boot nonce stops being accepted, as stored in the Secret — mint time `+ 10m` (`auth.BootNonceLifetime`, D-009), intentionally shorter than the bearer-token lifetime because the nonce is single-use. Once consumed, it is served again only to the client that consumed it, within 2 minutes (D-031). |
-| `bootNonceConsumedAt` | `*metav1.Time` | Timestamp at which the `/boot` handler consumed the boot nonce named by `bootNonceConsumedHash` (D-010). Nil until first boot, and never cleared: a nonce minted later has a different hash, so the record does not apply to it, and that nonce's first fetch records its own consume over it. A consumed nonce is never reused — a new nonce is minted on the next re-provision cycle. |
+| `expiresAt` | `*metav1.Time` | Mirror: when the current token stops being accepted, as stored in the Secret — mint time `+ 60m` (`auth.TokenLifetime`), plus however much `--inspection-timeout` exceeds its 10-minute default; brought forward to 5 minutes after the claiming `Beskar7Machine` sees the host `Ready` (`auth.TokenReadyGrace`) or fails terminally (not while the host is in an `Error` about its BMC). |
+| `bootNonceHash` | string | Mirror: hex-encoded SHA-256 of the per-host boot nonce minted at inspection time, which gates `GET /api/v1/boot/{ns}/{host}/{nonce}`. The plaintext lives in the Secret under key `plaintext-boot-nonce`. |
+| `bootNonceExpiresAt` | `*metav1.Time` | Mirror: when the current boot nonce stops being accepted, as stored in the Secret — mint time `+ 10m` (`auth.BootNonceLifetime`), intentionally shorter than the bearer-token lifetime because the nonce is single-use. Once consumed, it is served again only to the client that consumed it, within 2 minutes. |
+| `bootNonceConsumedAt` | `*metav1.Time` | Timestamp at which the `/boot` handler consumed the boot nonce named by `bootNonceConsumedHash`. Nil until first boot, and never cleared: a nonce minted later has a different hash, so the record does not apply to it, and that nonce's first fetch records its own consume over it. A consumed nonce is never reused — a new nonce is minted on the next re-provision cycle. |
 | `bootNonceConsumedHash` | string | The SHA-256 of the nonce `bootNonceConsumedAt` records. The nonce in the Secret has been consumed only while it hashes to this value. Written with `bootNonceConsumedAt` by the `/boot` handler. Empty next to a `bootNonceConsumedAt` recorded by a release before this field existed: `/boot` then records the current nonce's consume afresh, and the controller does not reuse that nonce. |
-| `bootNonceConsumedClientHash` | string | Identifies the client address that consumed the nonce: the hex HMAC-SHA256 of the address, keyed with the nonce, so it reveals nothing about the address to anyone without the nonce. `/boot` serves a consumed nonce again only to that client, within 2 minutes of `bootNonceConsumedAt` (D-031). Written with `bootNonceConsumedAt` by the `/boot` handler. Empty next to a `bootNonceConsumedAt` recorded by a release before this field existed: the nonce is then served to nobody again. |
+| `bootNonceConsumedClientHash` | string | Identifies the client address that consumed the nonce: the hex HMAC-SHA256 of the address, keyed with the nonce, so it reveals nothing about the address to anyone without the nonce. `/boot` serves a consumed nonce again only to that client, within 2 minutes of `bootNonceConsumedAt`. Written with `bootNonceConsumedAt` by the `/boot` handler. Empty next to a `bootNonceConsumedAt` recorded by a release before this field existed: the nonce is then served to nobody again. |
 
 #### Conditions
 
@@ -213,7 +213,7 @@ Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback 
 | `HostCleaned` | `PhysicalHost` | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed` (the inspector's `/clean-failed`), `CleaningTimedOut`, `CleaningNotConfigured` (no `--cleaning-image-url`), `CleaningSkipped` (`cleaning.mode` set to `Disabled` before the wipe finished). |
 | `HardwareInventoried` | `PhysicalHost` | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut` (no report in time, for example from an inspector older than `v4.5`), `OnboardingFailed` (the controller could not boot the run, or the host was claimed during it), `ReportCleared` (a cleaning run dropped the report). Present only with `spec.inspection` set. Kept when a claim is released. |
 | `HostInspected` | `PhysicalHost` | `HostInspected` | `HostReleased` (the host went back to `Available`; the prior inspection describes a run that ended, not the hardware). |
-| `NetworkDataReady` | `PhysicalHost` | `NetworkDataAvailable` | `NetworkDataSecretNotFound`, `NetworkDataNotAuthorized` (the Secret's `network-data-host` annotation does not name the host), `NetworkDataInvalid` (no non-empty `networkData` key, or over 64 KiB). While it is not `True` for the host's current generation, no `Beskar7Machine` claims the host, and one already holding it does not boot it and waits (`WaitingForNetworkData`); when it turns `True` on an `Available` host, machines waiting for a host are woken. If the Secret breaks after the boot, the `/network-data` endpoint answers `409` and the inspector fails the deploy. Removed when the ref is unset. |
+| `NetworkDataReady` | `PhysicalHost` | `NetworkDataAvailable` | `NetworkDataSecretNotFound`, `NetworkDataNotAuthorized` (the Secret's `network-data-host` annotation does not name the host), `NetworkDataInvalid` (no non-empty `networkData` key, or over 64 KiB), `NetworkDataStale` (the Secret's `network-data-consumer` annotation names another claim than the host's current one). While it is not `True` for the host's current generation, no `Beskar7Machine` claims the host, and one already holding it does not boot it and waits (`WaitingForNetworkData`); when it turns `True` on an `Available` host, machines waiting for a host are woken. If the Secret breaks after the boot, the `/network-data` endpoint answers `409` and the inspector fails the deploy. Removed when the ref is unset. |
 
 ### Example
 
@@ -246,6 +246,41 @@ spec:
 
 ---
 
+## PhysicalHostPool
+
+A `PhysicalHostPool` lets `Beskar7Machine`s claim `PhysicalHost`s in other namespaces. It is cluster-scoped, has the short name `php` and the category `cluster-api`, and works only when the manager runs with `--enable-host-pools`. Hosts join a pool with the label `pool.beskar7.infrastructure.cluster.x-k8s.io/<pool name>`. The pool name is part of that label key, so a CEL rule limits it to 63 characters. For behaviour, rules and the install steps, see [PhysicalHostPool](physicalhostpool.md).
+
+```yaml
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: PhysicalHostPool
+```
+
+`kubectl get physicalhostpool` shows `Members`, `Available`, `Claimed` and `Age`.
+
+### `spec`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `hostNamespaces` | `[]string` | yes | Namespaces the pool takes members from. A host carrying the pool label is a member only when its namespace is listed. 1 to 32 entries, each a DNS label of at most 63 characters; a set. |
+| `namespaceSelector` | `*metav1.LabelSelector` | yes | Selects the namespaces, by their labels, whose `Beskar7Machine`s may claim members. An empty selector (`{}`) selects every namespace. |
+
+### `status`
+
+| Field | Type | Description |
+|---|---|---|
+| `members` | `int32` | Hosts that carry the pool label in `hostNamespaces`. |
+| `available` | `int32` | Members a new claim could take now: `Available`, unclaimed, and wiped on release. A host in two pools counts in both. |
+| `claimed` | `int32` | Hosts claimed through this pool (`spec.consumerPool`). |
+| `conditions` | `[]metav1.Condition` | `ClaimsValid`. |
+
+#### Conditions
+
+| Type | Set by | True reason | False reasons |
+|---|---|---|---|
+| `ClaimsValid` | `PhysicalHostPool` | `PoolClaimValid` (every claim made through the pool is still valid) | `PoolGrantRevoked` (a claimed host left the pool, or the pool no longer grants its machine's namespace; the hosts stay claimed until their machines are deleted). |
+
+---
+
 ## Beskar7Machine
 
 A `Beskar7Machine` is a CAPI infra-machine. The reconciler in `controllers/beskar7machine_controller.go` claims a `PhysicalHost`, runs the inspection workflow, validates hardware, and signals readiness.
@@ -265,7 +300,7 @@ kind: Beskar7Machine
 | `targetImageDigest` | string | one of two | Expected SHA-256 digest of the bytes at `targetImageURL`, formatted `sha256:<64-lowercase-hex>`. Validated against `^sha256:[a-f0-9]{64}$`. The inspector refuses to mount, inject user-data, or reboot on a mismatch — this is the sole integrity/authenticity anchor for the OS image. Exactly one of this and `targetImageDigestURL` must be set. |
 | `targetImageDigestURL` | string | one of two | HTTPS URL of a checksum file the controller reads to learn the digest, instead of you pasting it into `targetImageDigest`. Validated against `^https://[^\s]+$`, at most 2048 characters. The file is in `sha256sum` format (`<64 hex>  <name>` or `<64 hex> *<name>`), BSD format (`SHA256 (<name>) = <64 hex>`), or one bare 64-hex digest; the entry used is the one named like the last path segment of `targetImageURL`. The controller reads it once, before it claims a host, and pins the result in `status.targetImageDigest`. This moves the trust anchor from your manifest to whoever controls that file: point it at a versioned file that never changes (a mutable one lets machines of one `MachineDeployment` get different images). Exactly one of this and `targetImageDigest` must be set. See [Beskar7Machine → Naming the digest by URL](beskar7machine.md#naming-the-digest-by-url-targetimagedigesturl) and [Security](security/README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl-d-038). |
 | `targetDisk` | string | no | Pins the disk the inspector writes the OS image to, by kernel name (`/dev/nvme0n1`, `sda`). Validated against `^[A-Za-z0-9._:/+-]+$`. A `/dev/disk/by-id/...` or `/dev/disk/by-path/...` path fails today: the inspector has no udev, so those links don't exist in it ([#350](https://github.com/beskar7/beskar7/issues/350)). A kernel name follows the order the disks are probed in, so on a host with several disks of one kind it can name a different disk on a later boot. When set, the inspector uses exactly that device and aborts (no fallback) if it's ineligible. When empty, the inspector auto-selects the smallest eligible disk. |
-| `staticIP` | `*string` | no | Pins a static IPv4 address on the provisioning NIC instead of DHCP, using the kernel `ip=` subset `<ip>::<gw>:<mask>[:<dns>]` (e.g. `192.168.150.10::192.168.150.1:255.255.255.0`). Validated against a pattern anchored on that shape (see `api/v1beta2/beskar7machine_types.go:144`). Rendered onto the inspector's kernel cmdline as `beskar7.ip=<value>`; when unset, DHCP is used. |
+| `staticIP` | `*string` | no | Pins a static IPv4 address on the provisioning NIC instead of DHCP, using the kernel `ip=` subset `<ip>::<gw>:<mask>[:<dns>]` (e.g. `192.168.150.10::192.168.150.1:255.255.255.0`). Validated against a pattern anchored on that shape (the controller checks it again when `/boot` renders the kernel command line). Rendered onto the inspector's kernel cmdline as `beskar7.ip=<value>`; when unset, DHCP is used. |
 | `hardwareRequirements` | `*HardwareRequirements` | no | Minimum hardware. The inspection report is validated against these; failures are terminal. By default it does not steer the claim (use `hostSelector` for that); `matchAt: Claim` also skips hosts whose stored report does not meet it. |
 | `poolRef` | string | no | Claim from this `PhysicalHostPool` instead of the machine's own namespace, with no fallback. Immutable on a `Beskar7Machine` (CEL: cannot be added, removed or changed); a `Beskar7MachineTemplate` may change it. Its machines roll only when the template is rotated: ClusterClass does that, otherwise create a new template and point the MachineDeployment or KubeadmControlPlane at it. An in-place edit reaches only machines created after it. A missing pool, one that does not grant the namespace, or a manager without `--enable-host-pools` is `PhysicalHostAssociated=False/PoolNotAvailable` and a requeue. See [PhysicalHostPool](physicalhostpool.md). |
 | `hostSelector` | `*metav1.LabelSelector` | no | Restricts a fresh claim to PhysicalHosts whose labels match (`matchLabels` ANDed with `matchExpressions`), ANDed with the owning Machine's failure domain when CAPI set one. Absent or empty selects any host. A selector that cannot be parsed is terminal (`InvalidHostSelector`); no match is `PhysicalHostAssociated=False/NoMatchingPhysicalHost` and a requeue. |
@@ -289,7 +324,7 @@ If the inspection report does not meet any of these, the controller marks the ma
 |---|---|---|
 | `ready` | bool | True after the host is `Ready` and the bootstrap data has been signalled. Set in lockstep with `initialization.provisioned`. |
 | `initialization` | `Beskar7MachineInitializationStatus` | CAPI v1beta2 contract. A value type with `omitzero`, not a pointer — the whole `initialization` key is omitted from JSON until `provisioned` is set. `initialization.provisioned` is what CAPI core lifts into `Machine.status.initialization.infrastructureProvisioned`. Without this field set, CAPI v1.10+ never advances the parent `Machine` past `Pending` and the cluster never reaches `Available`. The controller writes it in lockstep with `status.ready=true`. |
-| `phase` | `*string` | One of the five strings the controller writes: `Pending`, `Inspecting`, `Provisioning` (set while the host is in `StateDeploying`, i.e. the inspector is writing the OS image, D-015), `Provisioned`, `Failed`. `Failed` (`infrav1.PhaseFailed`) is the terminal marker — see [Terminal failures](beskar7machine.md#terminal-failures). Do not filter against other values. |
+| `phase` | `*string` | One of the five strings the controller writes: `Pending`, `Inspecting`, `Provisioning` (set while the host is in `StateDeploying`, i.e. the inspector is writing the OS image), `Provisioned`, `Failed`. `Failed` (`infrav1.PhaseFailed`) is the terminal marker — see [Terminal failures](beskar7machine.md#terminal-failures). Do not filter against other values. |
 | `addresses` | `[]MachineAddress` | Copied from the claimed `PhysicalHost.Status.Addresses`. |
 | `targetImageDigest` | string | The digest the controller resolved from `spec.targetImageDigestURL` and pinned, `sha256:<64-lowercase-hex>` (validated against `^sha256:[a-f0-9]{64}$`). `/boot` renders it as `beskar7.target-digest` when `spec.targetImageDigest` is unset. Resolved once, before a host is claimed, and not changed while a host is claimed. Empty when the machine uses `spec.targetImageDigest`, and not rebuilt once the machine's host has been `Ready`. Added in `v0.10.1`: apply the CRDs before the controller. |
 | `targetImageDigestURL` | string | The `spec.targetImageDigestURL` that `status.targetImageDigest` was resolved from (at most 2048 characters). |
@@ -310,9 +345,11 @@ There is no `status.failureReason` or `status.failureMessage` — both were remo
 | Type | Set by | True reason | False / other reasons |
 |---|---|---|---|
 | `Ready` | `Beskar7Machine` (summary) | Derived from the summarized conditions; carries the reason of the one that isn't `True` when only one is at fault. | Same, `False`/`Unknown`. |
-| `InfrastructureReady` | `Beskar7Machine` | `Provisioned`: the host reached `Ready` (inspector's provisioned callback received) and `providerID` is set. | `PhysicalHostNotReady` (host claimed but not yet `Ready`); `WaitingForTargetImageDigest` (the machine names its digest by `targetImageDigestURL` and the file does not resolve yet; no host is claimed; not terminal, the controller retries every 30 seconds to 5 minutes); `WaitingForBMC` (the host cannot reach its BMC, or its credentials Secret does not authorise the BMC's address yet; not terminal, the machine carries on once the host does); `WaitingForNetworkData` (the claimed host names a network data Secret that cannot be served, `NetworkDataReady` is not `True`; the host is not booted; not terminal, the machine carries on once the Secret is fixed); `BootstrapCredentialsConflict` (a Secret the host does not own sits under its `<host>-bootstrap-token` name; not terminal, delete it and the next pass creates the host's own); terminal: `HardwareRequirementsNotMet`, `InspectionFailed`, `InspectionTimedOut`, `DeploymentTimedOut`, `DeploymentFailed`, `PhysicalHostError`, `BootstrapDataUnavailable`, `InvalidHostSelector`. |
+| `InfrastructureReady` | `Beskar7Machine` | `Provisioned`: the host reached `Ready` (inspector's provisioned callback received) and `providerID` is set. | `PhysicalHostNotReady` (host claimed but not yet `Ready`); `WaitingForTargetImageDigest` (the machine names its digest by `targetImageDigestURL` and the file does not resolve yet; no host is claimed; not terminal, the controller retries every 30 seconds to 5 minutes); `WaitingForBMC` (the host cannot reach its BMC, or its credentials Secret does not authorise the BMC's address yet; not terminal, the machine carries on once the host does); `WaitingForNetworkData` (the claimed host names a network data Secret that cannot be served, `NetworkDataReady` is not `True`; the host is not booted; not terminal, the machine carries on once the Secret is fixed); `BootstrapCredentialsConflict` (a Secret the host does not own sits under its `<host>-bootstrap-token` name; not terminal, delete it and the next pass creates the host's own); `WaitingForHostAdoption` (a host the machine's `providerID` names is still `InUse` after a `clusterctl move`; not terminal, rechecked every 30 seconds until the host reasserts `Ready`); terminal: `HardwareRequirementsNotMet`, `InspectionFailed`, `InspectionTimedOut`, `DeploymentTimedOut`, `DeploymentFailed`, `PhysicalHostError`, `BootstrapDataUnavailable`, `InvalidHostSelector`. |
 | `PhysicalHostAssociated` | `Beskar7Machine` | `PhysicalHostAssociated` | `PhysicalHostAssociationFailed`, `WaitingForPhysicalHost` (no `Available` host at all), `NoMatchingPhysicalHost` (hosts are `Available` but none satisfies `hostSelector` / the Machine's failure domain), `InvalidHostSelector` (terminal), `PoolNotAvailable` (`poolRef` names a pool that is missing, deleting, or does not grant the namespace). |
 | `BootstrapDataReady` | `Beskar7Machine` | `BootstrapDataReady` | `WaitingForBootstrapData`, `BootstrapDataUnavailable` (terminal). |
+| `PoolClaimValid` | `Beskar7Machine` | `PoolClaimValid` | `PoolGrantRevoked` (the host left the pool, or the pool no longer grants the machine's namespace; the host stays claimed and powered, but is not booted again and its callbacks are refused). Set only on a machine with `poolRef` that holds a host in another namespace. Not part of the `Ready` summary. See [PhysicalHostPool](physicalhostpool.md). |
+| `NodeProviderIDReady` | `Beskar7Machine` | `NodeProviderIDSet` | `NodeNotFound`, `NodeProviderIDMismatch`, `WorkloadClusterUnreachable`; none is terminal. Set only when the `Beskar7Cluster` has `spec.setNodeProviderID: true` and the host is `Ready`; removed when the switch is off. Not part of the `Ready` summary. See [Beskar7Machine → The controller sets it](beskar7machine.md#the-controller-sets-it-opt-in). |
 | `Paused` | `sigs.k8s.io/cluster-api/util/paused` | `Paused` | `NotPaused`. |
 
 There is no `MachineProvisionedCondition` — the dead constant (declared but never set by any reconciler) has been removed from `api/v1beta2/beskar7machine_types.go`. `Ready`, backed by `Status.Ready` and `Status.Initialization.Provisioned`, is the provisioned signal.
@@ -405,7 +442,7 @@ kind: Beskar7Cluster
 
 | Field | Type | Description |
 |---|---|---|
-| `controlPlaneEndpoint.host` | string | Optional. The endpoint in effect is `Cluster.spec.controlPlaneEndpoint` when that is set, otherwise this one; with neither, `ControlPlaneEndpointReady=False`. The controller never derives an endpoint (D-027). |
+| `controlPlaneEndpoint.host` | string | Optional. The endpoint in effect is `Cluster.spec.controlPlaneEndpoint` when that is set, otherwise this one; with neither, `ControlPlaneEndpointReady=False`. The controller never derives an endpoint. |
 | `controlPlaneEndpoint.port` | int32 | Optional. |
 | `setNodeProviderID` | bool | Optional, default `false`. Lets the controller set an empty `Node.spec.providerID` on the workload cluster with its admin kubeconfig, when the manager runs with `--enable-node-provider-id` (off by default). Mirrored onto the owner `Cluster` as the `beskar7.infrastructure.cluster.x-k8s.io/set-node-provider-id` annotation, which makes the manager's ClusterCache read this field again; the ClusterCache connects only when the `Beskar7Cluster` the `Cluster`'s `infrastructureRef` names has it `true`, and the annotation alone never connects a cluster. See [Beskar7Machine → ProviderID & Node association](beskar7machine.md#providerid--node-association). |
 
@@ -437,7 +474,7 @@ kind: Beskar7Cluster
 
 ### Webhooks
 
-`Beskar7Cluster` is the only resource with admission webhooks — a validating one and a defaulting (mutating) one, both in `api/v1beta2/webhooks/beskar7cluster_webhook.go`. The validating webhook validates `controlPlaneEndpoint.host` and `port`. The webhook ships with `failurePolicy: Fail`.
+`Beskar7Cluster` is the only resource with admission webhooks — a validating one and a defaulting (mutating) one, both in `api/v1beta2/webhooks/beskar7cluster_webhook.go`. The validating webhook requires both `controlPlaneEndpoint.host` and `port` once either is set, accepts an IP address or a DNS subdomain as the host, and accepts a port from 1 to 65535. The defaulting webhook sets `port` to `6443` when `host` is set and `port` is omitted. The webhook ships with `failurePolicy: Fail`.
 
 There are **no** webhooks for `PhysicalHost`, `Beskar7Machine`, or `Beskar7MachineTemplate`. Validation for those resources is performed by the controllers themselves and via OpenAPI schema validation.
 

@@ -44,7 +44,7 @@ spec:
 [Beskar7Cluster → Setting Node providerIDs](beskar7cluster.md#setting-node-providerids)) is a per-class choice and can
 be templated. `controlPlaneEndpoint` is precisely the field you should **not**
 template. Every cluster needs its own endpoint, and Beskar7 does not discover one (see
-[Beskar7Cluster → control-plane endpoint](beskar7cluster.md)) — setting it in the template would hand every cluster
+[Beskar7Cluster → control-plane endpoint](beskar7cluster.md#control-plane-endpoint)) — setting it in the template would hand every cluster
 in the `ClusterClass` the same endpoint. Instead, each `Cluster` supplies its own value another way: a
 `controlPlaneEndpoint` `ClusterClass` variable, patched per-Cluster into the generated `Beskar7Cluster`'s
 `spec.controlPlaneEndpoint` (see [`examples/clusterclass.yaml`](../examples/clusterclass.yaml)), or
