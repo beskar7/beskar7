@@ -16,12 +16,16 @@ Runs on every push and pull request to `main` and `develop` branches.
 **Jobs:**
 - **Lint and Code Quality**: Go linting, formatting checks, and code quality analysis
 - **Security Scanning**: dependency vulnerability scanning with OSV-Scanner (a pull request fails only on vulnerabilities it introduces)
-- **Unit Tests**: Multi-version Go testing with coverage reporting
-- **Integration Tests**: Full integration test suite
-- **Container Build**: Multi-arch Docker image building and security scanning
-- **Manifest Validation**: CRD and Kubernetes manifest validation
-- **E2E Setup Validation**: End-to-end deployment testing in kind cluster
-- **Performance Benchmarks**: Automated benchmark testing
+- **Security Scanning (full)**: on pushes, a full dependency scan that feeds the Security tab
+- **Unit Tests**: Go 1.27 with the race detector, coverage reporting to Codecov
+- **Integration Tests**: the `test/integration` suite, run on envtest
+- **Container Build and Test**: builds the manager image for `linux/amd64`
+- **Image Scan** (one job each for the manager, mock-redfish and mock-inspector images): OSV-Scanner on the built image
+- **Generate and Validate Manifests**: regenerates the manifests and fails if they differ from the committed ones, builds the kustomize overlays and produces the release manifests
+- **E2E Setup Validation**: end-to-end deployment testing in kind cluster
+- **E2E clusterctl install**: installs the provider with `clusterctl` in a kind cluster
+- **Performance Benchmarks**: runs `go test -bench`; the repository has no `Benchmark*` functions today, so the artifact it uploads has no results
+- **CI Success**: the single check that depends on the jobs above
 
 #### 2. Release Workflow (`.github/workflows/release.yml`)
 Triggered on Git tags starting with `v*`.
@@ -29,19 +33,18 @@ Triggered on Git tags starting with `v*`.
 **Jobs:**
 - **Build and Scan**: builds the three images for `linux/amd64` and scans each one; no registry or signing access
 - **Publish Images**: runs only when every scan passed, then pushes the scanned images, signs them and attests the manager SBOM
-- **Publish Helm Chart**: `helm-publish.yml`, called after the images are published
+- **Publish Helm Chart**: `helm-publish.yml`, called by `release.yml` after the images are published (it can also be run by hand with `workflow_dispatch`)
 - **Release Artifact Generation**: Kubernetes manifests and checksums
 - **GitHub Release**: Automated release creation with artifacts
 
 ### Pipeline Features
 
-Yes **Multi-arch builds** (linux/amd64, linux/arm64)
-Yes **Security scanning** with SARIF reports
-Yes **Coverage reporting** to Codecov
-Yes **Performance benchmarking**
-Yes **Helm chart automation**
-Yes **SBOM generation** for supply chain security
-Yes **Automated releases** with proper versioning
+- **Image builds** for `linux/amd64` only
+- **Security scanning** with SARIF reports
+- **Coverage reporting** to Codecov
+- **Helm chart publishing** by `helm-publish.yml`
+- **SBOM generation**: the manager image carries a signed SPDX SBOM attestation, and the SBOM is attached to the GitHub release
+- **Automated releases** from `v*` tags
 
 ## Hardware Emulation Testing Framework
 
@@ -49,22 +52,27 @@ Since real BMC hardware isn't always available, Beskar7 includes a comprehensive
 
 ### Mock Redfish Server
 
-The `MockRedfishServer` simulates realistic BMC behavior:
+The `MockRedfishServer` in `internal/redfishmock` simulates realistic BMC behavior. `NewMockRedfishServerWithHTTPTest` starts it behind an `httptest` TLS server; `NewMockRedfishServer` returns only a handler (`Handler()`), which is what `cmd/mock-redfish` serves. The default credentials are `admin` / `password123`; change them with `SetCredentials` or turn authentication off with `DisableAuth`.
 
 ```go
-// Create a Dell server emulation
-mockServer := NewMockRedfishServer(VendorDell)
+import "github.com/beskar7/beskar7/internal/redfishmock"
+
+// Create a Dell server emulation (an httptest TLS server)
+mockServer := redfishmock.NewMockRedfishServerWithHTTPTest(redfishmock.VendorDell)
 defer mockServer.Close()
 
 // Configure failure scenarios
-mockServer.SetFailureMode(FailureConfig{
-    NetworkErrors: true,
+mockServer.SetFailureMode(redfishmock.FailureConfig{
     SlowResponses: true,
 })
 
-// Use in tests
-client := createRedfishClient(mockServer.GetURL(), "admin", "password123")
-systemInfo, err := client.GetSystemInfo(ctx)
+// Point the code under test at the server's URL (the certificate is self-signed)
+url := mockServer.GetURL()
+
+// Inspect what the code under test sent
+for _, req := range mockServer.GetRequestLog() {
+    t.Logf("%s %s -> %d", req.Method, req.URL, req.Response)
+}
 ```
 
 ### Supported Vendor Emulations
@@ -95,34 +103,31 @@ systemInfo, err := client.GetSystemInfo(ctx)
 
 ### Failure Scenario Testing
 
-The emulation framework supports various failure modes:
+`FailureConfig` has seven fields. Four change the mock's behavior:
 
 ```go
-// Network connectivity failures
-failureConfig := FailureConfig{
+// Network connectivity failures: every request except the service root fails
+failureConfig := redfishmock.FailureConfig{
     NetworkErrors: true,
 }
 
-// Authentication failures
-failureConfig := FailureConfig{
+// Authentication failures: every request is rejected with 401
+failureConfig := redfishmock.FailureConfig{
     AuthFailures: true,
 }
 
 // Slow response simulation
-failureConfig := FailureConfig{
+failureConfig := redfishmock.FailureConfig{
     SlowResponses: true, // 5-second delays
 }
 
 // Power operation failures
-failureConfig := FailureConfig{
+failureConfig := redfishmock.FailureConfig{
     PowerFailures: true,
 }
-
-// Virtual media failures
-failureConfig := FailureConfig{
-    MediaFailures: true,
-}
 ```
+
+`PartialFailures`, `VendorQuirks` and `MediaFailures` are accepted but not read by the mock yet.
 
 ### envtest and the Cluster API CRDs
 
@@ -134,64 +139,28 @@ decode those objects with the module's Go types, so the two must match.
 
 ### Integration Testing
 
-Run hardware emulation tests:
+The test suites under `test/` are `contract`, `examples`, `integration`, `rbac` and `templates`. Only `test/integration` carries the `integration` build tag; the others run with the unit tests. The integration suite and the controller specs need envtest assets. Install them the way CI does and point `KUBEBUILDER_ASSETS` at them:
 
 ```bash
-# Run all emulation tests (mock BMC, no real hardware)
-go test -v -tags=integration ./test/emulation/...
+go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.20
+export KUBEBUILDER_ASSETS=$(setup-envtest use 1.31.x -p path)
 
-# Run specific vendor tests
-go test -v -tags=integration ./test/emulation/... -run TestDellEmulation
+# Integration suite (envtest, no real hardware)
+go test -v -tags=integration ./test/integration/... -timeout=30m
 
-# Run failure scenario tests
-go test -v -tags=integration ./test/emulation/... -run TestFailureScenarios
-
-# Run stress tests
-go test -v -tags=integration ./test/emulation/... -run TestStressTesting
+# Everything else, as CI runs it
+go test -v -race $(go list ./... | grep -v /test/integration)
 ```
-
-## Performance Testing & Benchmarks
-
-### Running Benchmarks
-
-```bash
-# Run all benchmarks
-go test -bench=. -benchmem ./...
-
-# Run controller benchmarks
-go test -bench=. -benchmem ./controllers/
-
-# Run Redfish client benchmarks
-go test -bench=. -benchmem ./internal/redfish/
-
-# Generate benchmark comparison
-go test -bench=. -benchmem ./... > benchmark-before.txt
-# Make changes...
-go test -bench=. -benchmem ./... > benchmark-after.txt
-benchcmp benchmark-before.txt benchmark-after.txt
-```
-
-### Performance Targets
-
-| Operation | Target | Current |
-|-----------|--------|---------|
-| Host Claim | < 100ms | Measured in CI |
-| Concurrent Claims (10) | < 500ms | Measured in CI |
-| Queue Operations | < 1ms | Measured in CI |
-| Leader Election Check | < 10ms | Measured in CI |
 
 ## Code Quality & Security
 
 ### Linting Configuration
 
-The project uses `golangci-lint` with comprehensive rules:
+The project uses `golangci-lint` v2 with the `standard` linter set (`errcheck`, `govet`, `ineffassign`, `staticcheck`, `unused`), configured in `.golangci.yml`:
 
 ```bash
-# Run linting locally
-golangci-lint run
-
-# Run with verbose output
-golangci-lint run --verbose
+# Run linting locally with the version CI pins
+make lint
 
 # Auto-fix issues where possible
 golangci-lint run --fix
@@ -253,21 +222,17 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
    # Unit tests
    make test
    
-   # Integration tests with emulation
+   # Integration tests (envtest; see Integration Testing above)
    go test -v -tags=integration ./test/integration/...
-   go test -v -tags=integration ./test/emulation/...
-   
-   # Benchmarks
-   go test -bench=. -benchmem ./...
    ```
 
 3. **Code Quality Checks**
    ```bash
    # Linting
-   golangci-lint run
+   make lint
    
-   # Security scan
-   gosec ./...
+   # Dependency scan (see Security Scanning above)
+   osv-scanner scan source -r .
    
    # Generate manifests
    make manifests
@@ -275,11 +240,8 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 
 4. **Local Container Build**
    ```bash
-   # Build container
+   # Build the manager image for linux/amd64 (IMG defaults to ghcr.io/beskar7/manager:<VERSION>)
    make docker-build
-   
-   # Test container locally
-  docker run --rm ghcr.io/beskar7/manager:${VERSION}
    ```
 
 ### Pull Request Workflow
@@ -295,8 +257,7 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
    - Code quality checks
    - Security scanning
    - Unit and integration tests
-   - Container builds
-   - Benchmark comparisons
+   - Container builds and image scans
 
 4. **Review Process** - Automated checks must pass before merge
 
@@ -322,57 +283,44 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 
 ### Complete Testing Strategy
 
-The emulation framework enables comprehensive testing without real BMCs:
+The mocks enable testing without real BMCs:
 
-1. **Unit Tests**: Test individual components with mocks
-2. **Integration Tests**: Test component interactions with emulated BMCs
-3. **Vendor-Specific Tests**: Test vendor quirks and behaviors
-4. **Failure Scenario Tests**: Test error handling and recovery
-5. **Performance Tests**: Benchmark operations under load
-6. **End-to-End Tests**: Full workflow testing in kind clusters
+1. **Unit Tests**: Test individual components with mocks (`internal/redfish/mock_client.go`)
+2. **Integration Tests**: Test component interactions against the stateful Redfish fake (`internal/redfishmock`)
+3. **Vendor-Specific Tests**: The fake emulates Dell, HPE, Lenovo and Supermicro system data and BIOS attributes
+4. **Failure Scenario Tests**: `FailureConfig` makes the fake fail, slow down or reject requests
+5. **Smoke Tests**: `make smoke` runs the layered rig against a live cluster (see [Smoke testing](smoke-testing.md))
+6. **End-to-End Tests**: Full workflow testing in kind clusters (the `E2E` CI jobs)
 
-### Example: Testing Dell-Specific Behavior
+### Example: Asserting on the requests the code sent
 
 ```go
-func TestDellKernelArgsHandling(t *testing.T) {
-    // Create Dell server emulation
-    mockServer := NewMockRedfishServer(VendorDell)
+func TestSendsRedfishRequests(t *testing.T) {
+    mockServer := redfishmock.NewMockRedfishServerWithHTTPTest(redfishmock.VendorDell)
     defer mockServer.Close()
-    
-    // Test Dell-specific BIOS attribute handling
-    client := createRedfishClient(mockServer.GetURL(), "admin", "password")
-    
-    // This would test the actual vendor-specific logic
-    err := client.SetBootParameters(ctx, []string{"config_url=http://example.com/config.yaml"})
-    assert.NoError(t, err)
-    
-    // Verify Dell uses BIOS attributes instead of UEFI boot override
-    logs := mockServer.GetRequestLog()
-    assert.Contains(t, logs, "BIOS")
-    assert.Contains(t, logs, "KernelArgs")
+
+    // Run the code under test against mockServer.GetURL() here.
+
+    for _, req := range mockServer.GetRequestLog() {
+        t.Logf("%s %s -> %d", req.Method, req.URL, req.Response)
+    }
 }
 ```
 
-### Testing Failure Scenarios
+### Example: Simulating a failing BMC
 
 ```go
-func TestNetworkFailureRecovery(t *testing.T) {
-    mockServer := NewMockRedfishServer(VendorGeneric)
+func TestPowerFailureIsReported(t *testing.T) {
+    mockServer := redfishmock.NewMockRedfishServerWithHTTPTest(redfishmock.VendorGeneric)
     defer mockServer.Close()
-    
-    // Simulate network failures
-    mockServer.SetFailureMode(FailureConfig{
-        NetworkErrors: true,
+
+    // Power operations now fail
+    mockServer.SetFailureMode(redfishmock.FailureConfig{
+        PowerFailures: true,
     })
-    
-    // Test that controller handles failures gracefully
-    reconciler := &PhysicalHostReconciler{
-        RedfishClientFactory: createMockClientFactory(mockServer),
-    }
-    
-    result, err := reconciler.Reconcile(ctx, reconcileRequest)
-    assert.Error(t, err)
-    assert.True(t, result.Requeue) // Should requeue for retry
+
+    // Run the code under test against mockServer.GetURL() and assert that it
+    // surfaces the error instead of treating the host as powered.
 }
 ```
 
@@ -380,18 +328,14 @@ func TestNetworkFailureRecovery(t *testing.T) {
 
 ### CI/CD Metrics
 
-The pipeline tracks:
-- **Build Success Rate**: Percentage of successful builds
-- **Test Coverage**: Code coverage trends over time  
-- **Performance Regression**: Benchmark comparison across releases
-- **Security Vulnerabilities**: New vulnerabilities introduced
-- **Deployment Success**: Release deployment success rate
+The pipeline reports:
+- **Test Coverage**: uploaded to Codecov on every unit-test run
+- **Security Vulnerabilities**: OSV-Scanner results, as SARIF in the Security tab and as a failing check
 
 ### Integration with External Services
 
 - **Codecov**: Code coverage reporting and trends
 - **GitHub Security**: SARIF report integration
-- **Container Registry**: Automated image scanning
 - **Dependabot**: Automated dependency updates
 
 ## Configuration & Customization
@@ -401,6 +345,8 @@ The pipeline tracks:
 Key configuration files:
 - `.github/workflows/ci.yml`: Main CI pipeline
 - `.github/workflows/release.yml`: Release automation
+- `.github/workflows/helm-publish.yml`: Helm chart publishing
+- `.github/workflows/osv-scanner-scheduled.yml`: daily scan of `main` and of the latest release images
 - `.golangci.yml`: Code quality rules
 - `Dockerfile`: Container build configuration
 
@@ -414,41 +360,38 @@ Customize emulation behavior:
 
 ### Environment Variables
 
-| Variable | Description | Default |
-|----------|-------------|---------|
+The `env` block of `ci.yml` sets:
+
+| Variable | Description | Value |
+|----------|-------------|-------|
 | `REGISTRY` | Container registry | `ghcr.io` |
-| `IMAGE_NAME` | Image repository | `${{ github.repository }}` |
-| `GO_VERSION` | Go version for builds | `1.24` |
-| `RECONCILE_TIMEOUT` | Max reconciliation duration | `2m` |
-| `STUCK_STATE_TIMEOUT` | Stuck state detection timeout | `15m` |
-| `MAX_RETRIES` | Guarded state transition retries | `3` |
-| `KUBEBUILDER_VERSION` | Kubebuilder version | `latest` |
+| `IMAGE_NAME` | Image repository | `${{ github.repository_owner }}/manager` |
+| `DOCKER_BUILD_RECORD_UPLOAD` | Whether `build-push-action` uploads a build record artifact | `"false"` |
+
+The Go version (`1.27`) is set per job in `go-version`, not through an environment variable.
 
 ## Best Practices
 
 ### Development
-- Yes Write tests first (TDD approach)
-- Yes Use emulation for development without real hardware
-- Yes Run full test suite before committing
-- Yes Keep benchmarks for performance-critical code
+- Write tests first (TDD approach)
+- Use emulation for development without real hardware
+- Run full test suite before committing
 
 ### Testing
-- Yes Test vendor-specific behaviors separately
-- Yes Include failure scenario testing
-- Yes Use realistic data in tests
-- Yes Test concurrent operations
+- Test vendor-specific behaviors separately
+- Include failure scenario testing
+- Use realistic data in tests
+- Test concurrent operations
 
 ### CI/CD
-- Yes Keep builds fast (< 10 minutes)
-- Yes Fail fast on critical errors
-- Yes Generate comprehensive reports
-- Yes Automate security scanning
+- Keep builds fast
+- Fail fast on critical errors
+- Automate security scanning
 
 ### Releases
-- Yes Use semantic versioning
-- Yes Generate detailed changelogs
-- Yes Include security assessments
-- Yes Test upgrade paths
+- Use semantic versioning
+- Keep `CHANGELOG.md` current
+- Test upgrade paths
 
 ## Troubleshooting
 
@@ -471,24 +414,17 @@ Customize emulation behavior:
    ```bash
    # Fix auto-fixable issues
    golangci-lint run --fix
-   
-   # Disable specific rules if needed
-   //nolint:gosec
    ```
+
+   Don't add a `//nolint` comment without a one-line reason.
 
 ### Emulation Issues
 
-1. **Mock Server Connection**
-   ```go
-   // Ensure TLS verification is disabled for test servers
-   client := createRedfishClient(mockServer.GetURL(), "admin", "password")
-   ```
+1. **Mock Server Connection**: the `httptest` TLS server uses a self-signed certificate, so the client in your test must skip verification or trust it. The mock answers 401 to wrong credentials; the defaults are `admin` / `password123`.
 
-2. **Vendor Behavior**
+2. **Vendor Behavior**: check which vendor the mock was created with.
    ```go
-   // Verify vendor-specific initialization
-   assert.Equal(t, VendorDell, mockServer.vendor)
-   assert.Contains(t, mockServer.biosAttributes, "KernelArgs")
-   ```
-
-This comprehensive CI/CD and testing framework enables confident development and deployment of Beskar7 without requiring access to real BMC hardware, while maintaining production-ready quality standards. 
+   if mockServer.Vendor() != redfishmock.VendorDell {
+       t.Fatalf("unexpected vendor %q", mockServer.Vendor())
+   }
+   ``` 

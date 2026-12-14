@@ -49,7 +49,7 @@ This directory contains the user-facing documentation for the Beskar7 Cluster AP
 
 ## Testing
 
-- [Smoke testing](smoke-testing.md) — five-layer end-to-end harness (`make smoke`) for verifying a build against a live kind cluster.
+- [Smoke testing](smoke-testing.md) — layered end-to-end harness (`make smoke`) for verifying a build against a live kind cluster.
 - [CI/CD and Testing](ci-cd-and-testing.md) — unit/integration/lint expectations and the release workflow.
 
 ## Examples

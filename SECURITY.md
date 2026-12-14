@@ -177,7 +177,7 @@ Context that may help when assessing a finding:
   instead; the trust anchor is then whoever controls that file, so use a versioned,
   never-overwritten one. The controller reads it once per machine, before it claims
   a host, and pins the result; see
-  [docs/security/README.md](docs/security/README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl-d-038).
+  [docs/security/README.md](docs/security/README.md#10-image-digest-from-a-checksum-url-targetimagedigesturl).
 - **RBAC** can be narrowed from cluster-wide to per-namespace with
   `--watch-namespaces` (or `--namespace` for one namespace, mutually exclusive with it);
   see [docs/security/rbac-hardening.md](docs/security/rbac-hardening.md).

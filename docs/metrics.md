@@ -14,7 +14,6 @@ The metrics provide insights into:
 - PhysicalHost provisioning success/failure rates
 - Infrastructure resource states and availability
 - Error rates and types
-- Boot configuration success rates
 - Failure domain discovery
 - Target image digest resolution (checksum file fetches)
 
@@ -27,7 +26,7 @@ These metrics track the overall performance and health of the Beskar7 controller
 #### `beskar7_controller_reconciliation_total`
 **Type:** Counter  
 **Labels:** `controller`, `outcome`, `namespace`  
-**Description:** Total number of reconciliation attempts by controller and outcome.
+**Description:** Total number of reconciliation attempts by controller and outcome. Only the Beskar7Cluster reconciler records this metric, so `controller` is always `beskar7cluster`. For the PhysicalHost and Beskar7Machine controllers, use the controller-runtime metrics (`controller_runtime_reconcile_total`, `controller_runtime_reconcile_time_seconds`).
 
 **Outcomes:**
 - `success` - Reconciliation completed successfully
@@ -38,14 +37,14 @@ These metrics track the overall performance and health of the Beskar7 controller
 #### `beskar7_controller_reconciliation_duration_seconds`
 **Type:** Histogram  
 **Labels:** `controller`, `outcome`, `namespace`  
-**Description:** Time taken to complete reconciliation operations.
+**Description:** Time taken to complete reconciliation operations. Recorded by the Beskar7Cluster reconciler only, like the counter above.
 
 #### `beskar7_controller_errors_total`
 **Type:** Counter  
 **Labels:** `controller`, `error_type`, `namespace`  
 **Description:** Total number of errors encountered by controller type.
 
-**Error Types:**
+**Error Types** (all six are defined; the PhysicalHost controller emits `validation`, `connection` and `transient`):
 - `transient` - Temporary errors that may resolve automatically
 - `permanent` - Persistent errors requiring intervention
 - `validation` - Input validation errors
@@ -62,13 +61,14 @@ These metrics track the state and health of physical hosts managed by Beskar7.
 **Labels:** `state`, `namespace`  
 **Description:** Number of PhysicalHosts in each state.
 
-**States** (match the `Status.State` strings — see `api/v1beta2/physicalhost_types.go:10-33`):
+**States** (match the `Status.State` strings — see the `State*` constants in `api/v1beta2/physicalhost_types.go`):
 - `Available`
 - `InUse`
 - `Inspecting`
 - `Deploying`
 - `Ready`
 - `Cleaning`
+- `Onboarding`
 - `Error`
 - `Enrolling` and `Unknown` — always 0: the API defines these states, but the controller never sets them
 - `""` (empty) — a host the controller has not given a state yet
@@ -81,17 +81,19 @@ These metrics track the state and health of physical hosts managed by Beskar7.
 **Operations:**
 - `power_on` - Power on operation
 - `power_off` - Power off operation
-- `power_reset` - Power reset operation
+- `power_reset` - Restart of a host that was already powered on, so the PXE boot override takes effect (cleaning and onboarding runs)
+
+`outcome` is `success` or `failed`.
 
 #### `beskar7_controller_physicalhost_redfish_connections_total`
 **Type:** Counter  
 **Labels:** `outcome`, `namespace`, `error_type`  
-**Description:** Total number of Redfish connection attempts.
+**Description:** Total number of Redfish connection attempts. `outcome` is `success` or `failed`. `error_type` is empty on `success` and `connection` on `failed`.
 
 #### `beskar7_controller_physicalhost_availability`
 **Type:** Gauge  
 **Labels:** `namespace`  
-**Description:** Availability ratio of PhysicalHosts (available/total).
+**Description:** Availability ratio of PhysicalHosts: hosts in the `Available` state divided by all PhysicalHosts in the namespace, or 0 when the namespace has none.
 
 #### `beskar7_controller_physicalhost_cleaning_total`
 **Type:** Counter  
@@ -123,7 +125,7 @@ These metrics track machine provisioning and lifecycle management.
 #### `beskar7_controller_beskar7machine_provisioning_duration_seconds`
 **Type:** Histogram  
 **Labels:** `outcome`, `namespace`  
-**Description:** Time taken to provision a Beskar7Machine from creation to ready.
+**Description:** Time taken to provision a Beskar7Machine from creation to ready. `outcome` is `success` (the machine's first transition to Ready) or `failed` (its first terminal failure).
 
 **Buckets:** 30s, 60s, 2m, 5m, 10m, 20m, 30m, 1h
 
@@ -149,7 +151,7 @@ These metrics track cluster-level operations and failure domain discovery.
 #### `beskar7_host_claim_attempts_total`
 **Type:** Counter  
 **Labels:** `namespace`, `outcome`, `conflict_reason`  
-**Description:** Host claim attempts. `conflict_reason` distinguishes a lost optimistic-locking race from an empty pool or a failure-domain mismatch, so a cluster starved of hosts looks different from one where two machines raced for the same host.
+**Description:** Host claim attempts. `outcome` is `success`, `conflict` (a lost optimistic-locking race), `no_hosts` (no host matched, including a failure-domain mismatch) or `error`. `conflict_reason` is `optimistic_lock` for a `conflict` and `none` for every other outcome, so a cluster starved of hosts (`no_hosts`) looks different from one where two machines raced for the same host (`conflict`).
 
 #### `beskar7_host_claim_duration_seconds`
 **Type:** Histogram (default buckets)  
@@ -201,7 +203,7 @@ An attempt is capped at 10 seconds and ends a few milliseconds past it, so a `ti
 
 ### Prometheus Configuration
 
-Metrics are HTTPS-only and require a Kubernetes-authenticated bearer token. The simplest path is via the Prometheus Operator's `ServiceMonitor` with a SA bound to `capb7-metrics-reader`:
+Metrics are HTTPS-only and require a Kubernetes-authenticated bearer token. The simplest path is via the Prometheus Operator's `ServiceMonitor` with a SA bound to `capb7-metrics-reader`. The Helm chart does not create a ServiceMonitor: its `monitoring.*` values are not read by any template, so create the resources below yourself:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -235,7 +237,7 @@ spec:
       scheme: https
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
       tlsConfig:
-        insecureSkipVerify: true     # cert-manager-issued cert covers the in-cluster Service DNS
+        insecureSkipVerify: true     # the metrics server generates its own self-signed certificate
       interval: 30s
 ```
 
@@ -257,7 +259,6 @@ Create dashboards to visualize:
 
 3. **Performance Dashboard**
    - Machine provisioning times
-   - Boot configuration success rates
    - Failure domain discovery
 
 ## Key Metrics for Alerting
@@ -274,7 +275,7 @@ Create dashboards to visualize:
 
 # Controller not reconciling
 - alert: Beskar7NoReconciliation
-  expr: rate(beskar7_controller_reconciliation_total[10m]) == 0
+  expr: sum(rate(controller_runtime_reconcile_total{controller=~"physicalhost|beskar7machine|beskar7cluster"}[10m])) == 0
   for: 5m
   annotations:
     summary: "Beskar7 controller not performing reconciliations"
@@ -331,14 +332,14 @@ Create dashboards to visualize:
 ### Slow Provisioning
 
 1. Examine `beskar7_controller_beskar7machine_provisioning_duration_seconds` percentiles
-2. Check for high error rates in boot configurations
-3. Monitor power operation success rates
+2. Check `beskar7_controller_physicalhost_power_operations_total` for failed power operations
+3. Check `beskar7_host_claim_attempts_total` for `no_hosts` or `conflict` outcomes
 
 ### Resource Exhaustion
 
 1. Monitor `beskar7_controller_physicalhost_availability`
 2. Check distribution of `beskar7_controller_physicalhost_states_total`
-3. Look for stuck hosts in `provisioning` or `error` states
+3. Look for stuck hosts in the `Inspecting`, `Deploying` or `Error` states
 
 ### Machines Stuck at `WaitingForTargetImageDigest`
 

@@ -11,7 +11,7 @@ The deployed roles are generated from kubebuilder markers on the controllers in 
 | Topology | When applied | Resource shape |
 |---|---|---|
 | **Cluster-wide** (default) | `watchNamespaces` is empty | 1 `ClusterRole` + 1 `ClusterRoleBinding` covering all rules. Historical behavior, kept for compatibility. |
-| **Namespace-scoped** (SEC-2) | `watchNamespaces` is a non-empty list | 1 `Role` + 1 `RoleBinding` in the operator's namespace (leader-election) + 1 `Role` + 1 `RoleBinding` in each watched namespace (the actual reconcile permissions). Nothing cluster-scoped for the manager. |
+| **Namespace-scoped** | `watchNamespaces` is a non-empty list | 1 `Role` + 1 `RoleBinding` in the operator's namespace (leader-election) + 1 `Role` + 1 `RoleBinding` in each watched namespace (the actual reconcile permissions). Nothing cluster-scoped for the manager's reconcile permissions (the metrics ClusterRoles, and the host pool ClusterRole when `hostPools.enabled`, stay cluster-scoped). |
 
 The namespace-scoped topology eliminates the cluster-wide `Secret` and `ConfigMap` access that an attacker reaching the controller's ServiceAccount could otherwise abuse. It is the recommended posture for any deployment where the manager runs alongside workloads from tenants other than the operator team.
 
@@ -28,7 +28,7 @@ metadata:
   name: capb7-manager-role
 rules:
 
-# ConfigMaps: inspection-result handoff (D-005). list+watch are required
+# ConfigMaps: inspection-result handoff. list+watch are required
 # so the controller-runtime cache can populate the ConfigMap informer used
 # by the inspection handler's CreateOrUpdate path; the handler also
 # pre-warms the informer at SetupCallbackServer time so the first POST
@@ -92,9 +92,9 @@ The Helm chart variant is identical apart from name templating; the chart does n
 
 ---
 
-## Namespace-scoped topology (SEC-2)
+## Namespace-scoped topology
 
-When `watchNamespaces` is set, the chart and kustomize variants both generate two pieces, and nothing cluster-scoped for the manager:
+When `watchNamespaces` is set, the chart and kustomize variants both generate two pieces, and no cluster-scoped role for the manager's reconcile permissions:
 
 1. **Leader-election `Role` + `RoleBinding`** in the operator's own namespace (`capb7-system` by default) covering `coordination.k8s.io/leases` (the leader-election lease) and operator-side `events` creation. The lease lives where the operator runs, regardless of which namespaces it watches.
 2. **Watch `Role` + `RoleBinding`** in each listed namespace covering everything the controller needs to reconcile a Beskar7 CR there: `Secrets`, `ConfigMaps`, `Events`, the Beskar7 CRDs, the CAPI `Machine` / `Cluster` reads.
@@ -121,7 +121,7 @@ The chart automatically:
 
 ### Activate via kustomize
 
-The kustomize equivalent is the `config/rbac/namespace-scoped/` overlay (SEC-2 PR 3). Because kustomize has no templating loop, the per-namespace `Role` + `RoleBinding` is supplied as a **template** that operators copy once per watched namespace:
+The kustomize equivalent is the `config/rbac/namespace-scoped/` overlay. Because kustomize has no templating loop, the per-namespace `Role` + `RoleBinding` is supplied as a **template** that operators copy once per watched namespace:
 
 1. **Generate one watch `Role` per watched namespace.** Copy `config/rbac/namespace-scoped/watch-role.template.yaml` to `watch-role.<namespace>.yaml`, patch both `namespace:` fields, and append the filename to `config/rbac/namespace-scoped/kustomization.yaml`'s `resources:` list. Then check where everything landed:
 
@@ -194,7 +194,7 @@ The manager pod does not need to be restarted between steps 2 and 4 — Kubernet
 ## What is intentionally absent (both topologies)
 
 - No `*` apiGroups, resources, or verbs.
-- No `secrets: create/update/patch/delete` cluster-wide. The controller writes Secrets only via `controllerutil.CreateOrUpdate` on a deterministic name (`<host>-bootstrap-token`) in the host's namespace.
+- No `secrets: create/update/patch/delete` outside the manager's own Secrets in the **namespace-scoped** topology. In the default cluster-wide topology the ClusterRole above does grant those verbs on Secrets in every namespace (the listing shows them); the controllers use them only on the deterministic per-host `<host>-bootstrap-token` Secret in the host's namespace, which they create and own. Use the namespace-scoped topology to limit that grant to the watched namespaces.
 - No write access to `cluster.x-k8s.io` resources. Beskar7 only reads CAPI Cluster and Machine.
 - No `nodes`, `pods`, `services`, `serviceaccounts`, `roles`, or `rolebindings`. The controller does not need them.
 - No `impersonate` verb on any resource.
@@ -214,9 +214,9 @@ In the **cluster-wide topology** (default), two resources have cluster-wide `lis
 - **Secrets**: required by the controller-runtime informer registered by `PhysicalHostReconciler` to trigger reconciles on credential rotation. The data path of every controller fetches Secrets by name only; the cluster-wide scope is for the watch only.
 - **ConfigMaps**: required by the controller-runtime cache to populate the informer used by the inspection HTTP handler's `CreateOrUpdate` of the per-host inspection-result ConfigMap. Without `list, watch` the reflector loops on `configmaps is forbidden` and the first POST stalls waiting for an initial sync.
 
-In the **namespace-scoped topology**, both scopes are tightened to per-namespace, and the manager holds no cluster-scoped permission at all. (Earlier releases also granted cluster-wide read on `clusterroles` and `clusterrolebindings` from a leftover kubebuilder marker that nothing used; it is gone.)
+In the **namespace-scoped topology**, both scopes are tightened to per-namespace, and the manager's reconcile permissions are all namespaced. Two sets of cluster-scoped rules remain: the metrics ClusterRoles, and, only with `hostPools.enabled`, the host pool ClusterRole (`PhysicalHostPool` objects and namespaces are cluster-scoped, so per-namespace Roles cannot grant them; see [PhysicalHostPool](../physicalhostpool.md)). (Earlier releases also granted cluster-wide read on `clusterroles` and `clusterrolebindings` from a leftover kubebuilder marker that nothing used; it is gone.)
 
-The SEC-2 closure plan (now landed across PRs #80, #82, #83, and this one): make tightening to per-namespace scope an opt-in via `watchNamespaces`, retain cluster-wide as the default for backward compatibility. See `.claude/context/PROJECT_CONTEXT.md`.
+Tightening to per-namespace scope is opt-in through `watchNamespaces`; cluster-wide stays the default for backward compatibility.
 
 ## Verification
 
