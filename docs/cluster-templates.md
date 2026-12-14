@@ -47,10 +47,11 @@ bootstrap data a Kairos cloud-config. [cluster-api-provider-kairos](https://gith
    clusterctl init --bootstrap kairos-io --control-plane kairos-io
    ```
 
-   The templates need CAPK v0.3.1 or later. v0.3.0 forms a multi-replica k0s control plane on hosts whose Machines
-   publish no addresses, as Beskar7's don't ([kairos-io/kairos#6291](https://github.com/kairos-io/kairos/issues/6291)),
-   and adds `machineTemplate.spec.infrastructureRef`, which the templates set. v0.3.1 points k0s worker tokens at
-   the control-plane endpoint ([kairos-io/kairos#6292](https://github.com/kairos-io/kairos/issues/6292)).
+   The templates need CAPK v0.3.1 or later, and the [ClusterClasses](#clusterclass) v0.3.2 or later. v0.3.0 forms a
+   multi-replica k0s control plane on hosts whose Machines publish no addresses, as Beskar7's don't
+   ([kairos-io/kairos#6291](https://github.com/kairos-io/kairos/issues/6291)), and adds
+   `machineTemplate.spec.infrastructureRef`, which the templates set. v0.3.1 points k0s worker tokens at the
+   control-plane endpoint ([kairos-io/kairos#6292](https://github.com/kairos-io/kairos/issues/6292)).
 
    Each control-plane node pushes its kubeconfig back to the management cluster, so it has to reach the management
    API server. CAPK hands nodes its own in-cluster URL (`https://10.96.0.1:443`) unless you tell it otherwise, and a
@@ -151,6 +152,10 @@ The `-clusterclass` flavors render a `Cluster` with `spec.topology`, which names
 output from `clusterclass-beskar7-kairos-<distribution>.yaml`: the `ClusterClass`, its `Beskar7ClusterTemplate`,
 `KairosControlPlaneTemplate` and `Beskar7MachineTemplate`s, and two `KairosConfigTemplate`s. Every later cluster in
 that namespace uses the class already there.
+
+The classes need CAPK v0.3.2 or later. With v0.3.1, deleting the first cluster of a class also deletes the class's
+control-plane `KairosConfigTemplate`, and every later cluster of the class waits for a control plane that never comes
+([kairos-io/kairos#6336](https://github.com/kairos-io/kairos/issues/6336)). v0.3.2 makes the class own that template.
 
 What differs between clusters is a class variable on the `Cluster`, which Cluster API patches into the objects it
 generates for that cluster:

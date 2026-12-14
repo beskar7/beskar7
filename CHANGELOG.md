@@ -32,9 +32,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `controlPlaneVIPInterface`, `image`, `poolRef`, `controlPlaneHostSelector` and `workerHostSelector` (overridable per
   MachineDeployment). Changing `image`, `poolRef` or a selector rolls the workers; CAPK replaces control-plane machines
   only on a Kubernetes version change. On a mismatch with the kubelet's version Cluster API refuses to change a
-  class cluster's `spec.topology.version` later. Needs Cluster API's `ClusterTopology` feature gate; see
+  class cluster's `spec.topology.version` later. Needs Cluster API's `ClusterTopology` feature gate and
+  cluster-api-provider-kairos v0.3.2 or later: with v0.3.1, deleting the first cluster of a class deleted the class's
+  control-plane `KairosConfigTemplate` (kairos-io/kairos#6336). See
   [Cluster templates → ClusterClass](docs/cluster-templates.md#clusterclass). CI creates a cluster from each class and
-  checks the generated objects and a template rotation.
+  checks the generated objects and a template rotation, then deletes a cluster and creates another from the same class.
 
 ## [v0.15.1] - 2026-12-12
 
