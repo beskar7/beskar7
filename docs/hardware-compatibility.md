@@ -53,26 +53,28 @@ See [Host hardware](#host-hardware-nics-and-storage) for the list.
 
 ## Vendor compatibility
 
-Beskar7 has **no vendor-specific code paths** — one code path drives every BMC
-through the small Redfish subset listed above. Any BMC that implements those
-operations to spec is expected to work.
+Beskar7 contains no code that branches on the BMC vendor, so any BMC that implements the
+operations above to spec is expected to work. That expectation is a design property, not a test
+result: the table below lists only hardware where a full run passed. Pilot on a small number of
+hosts before you commit a fleet.
 
-That expectation is a design property, not a test result. Be precise about the
-difference when planning a deployment:
+### Tested hardware
 
-| Vendor | BMC | Redfish | Expected | Validated on real hardware |
-|---|---|---|---|---|
-| Dell | iDRAC 8/9 | 1.4+ | Yes | Not yet |
-| HPE | iLO 4/5/6 | 1.2+ | Yes | Not yet |
-| Lenovo | XCC | 1.6+ | Yes | Not yet |
-| Supermicro | BMC (X12+ recommended) | 1.4+ | Yes | Not yet |
-| Generic | AMI MegaRAC | 1.4+ | Yes | Not yet |
-| Generic | Aspeed OpenBMC | 1.0+ | Varies — see below | Not yet |
+A full run: claim, PXE boot, inspection, whole-disk write, node `Ready`, and release (wipe and
+power off).
+
+| Server | BMC (firmware) | Boot (BIOS) | Boot NIC | Disk | Beskar7 | Inspector |
+|---|---|---|---|---|---|---|
+| Gigabyte MC13-LE1-000, AMD Ryzen 5 7600X | AMI MegaRAC SP-X (`13.06.16`) | UEFI, AMI Aptio (`R14`), one-time PXE override | Intel X710 10GBASE-T (`i40e`) | NVMe | `v0.15.1` | `v0.7.0` |
+
+Not tested on this hardware: Redfish virtual media.
+
+To add a row, see [Reporting real-hardware results](#reporting-real-hardware-results).
 
 ### What has actually been validated
 
-Beskar7's Redfish surface is exercised against three things today, none of which
-is a physical vendor BMC:
+Besides the hardware above, Beskar7's Redfish surface is exercised against three things that
+are not physical BMCs:
 
 - **A stateful fake** (`internal/redfishmock`) that emulates Dell/HPE/Lenovo/
   Supermicro/Generic service roots, used for claim → power → boot-override →
@@ -84,15 +86,12 @@ is a physical vendor BMC:
   end-to-end provisioning loop: claim → PXE → inspect → whole-disk write →
   callback → `Ready` node.
 
-**No physical vendor BMC has been validated.** Emulators are faithful to the
-spec, which is exactly why they cannot surface the firmware quirks real BMCs
-have. Treat the table above as "should work, unverified" and pilot on a small
-number of hosts before committing a fleet.
+Emulators are faithful to the spec, which is exactly why they cannot surface
+the firmware quirks real BMCs have.
 
 ### Reported from real hardware
 
-The first field report against a physical BMC. It was a failure rather than a
-validation, so the table above is unchanged:
+The first field report against a physical BMC was a failure:
 
 - **AMI MegaRAC SP-X** (Redfish `1.15.1`, schema bundle `2022.1`) returns
   `ComputerSystem.OperatingSystem` as a link object — `{"@odata.id": "…"}` —
@@ -104,7 +103,8 @@ validation, so the table above is unchanged:
   [#218](https://github.com/beskar7/beskar7/issues/218) by moving to a
   client that treats it as a link; a link-shaped `OperatingSystem` now has a
   regression test. Nothing about this is vendor-specific — any BMC returning the
-  property the way the spec describes would have hit it.
+  property the way the spec describes would have hit it. The same BMC family has
+  since passed a full run; see [Tested hardware](#tested-hardware).
 
 ### Known spec-conformance caveats
 
@@ -121,8 +121,8 @@ General Redfish guidance, not Beskar7 findings:
 
 ### Reporting real-hardware results
 
-Validation reports are welcome and are the fastest way to move a row from
-"Not yet" to a real result — please
+Validation reports are welcome and are the fastest way to add a row to
+[Tested hardware](#tested-hardware). Please
 [open an issue](https://github.com/beskar7/beskar7/issues) with the vendor,
 BMC model, firmware revision, and what did or did not work.
 
@@ -176,11 +176,12 @@ controller should name a driver from the table.
 
 ### What has been validated
 
-The same caveat as for BMCs applies: the inspector has been boot-tested only on
-QEMU's emulated hardware — NVMe, AHCI, PIIX, PVSCSI and MegaRAID controllers, and
-igb, e1000e, e1000, vmxnet3 and virtio NICs. The other drivers are the kernel's
-upstream drivers and **have not been validated on physical hardware**, and nor
-has firmware loading on a real card. Pilot on a few hosts first.
+The inspector has been boot-tested on QEMU's emulated hardware: NVMe, AHCI, PIIX,
+PVSCSI and MegaRAID controllers, and igb, e1000e, e1000, vmxnet3 and virtio NICs.
+On physical hardware, only `i40e` (Intel X710) and NVMe have run, on the host in
+[Tested hardware](#tested-hardware). The other drivers are the kernel's upstream
+drivers and **have not been validated on physical hardware**, and nor has
+firmware loading on a real card. Pilot on a few hosts first.
 
 ### When a driver is missing
 
