@@ -125,8 +125,10 @@ Beskar7 consists of three main controllers:
 ## Hardware Compatibility
 
 Designed for **any Redfish-compliant BMC** — one code path, no vendor-specific
-handling. Validated against emulated BMCs and the DMTF reference mockup; **no
-physical vendor BMC has been validated yet**, so pilot before committing a fleet.
+handling. A full run has passed on one physical server, an AMI MegaRAC SP-X BMC
+(see [Tested hardware](docs/hardware-compatibility.md#tested-hardware)), as well as on
+emulated BMCs and the DMTF reference mockup. Other BMCs are expected to work but are
+untested, so pilot before committing a fleet.
 
 **Details:** See [docs/hardware-compatibility.md](docs/hardware-compatibility.md)
 
