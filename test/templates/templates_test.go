@@ -49,10 +49,12 @@ var repoRoot = filepath.Join("..", "..")
 const sampleNamespace = "tmpl-test"
 
 // templates maps each shipped template to a Kubernetes version in the form its
-// distribution uses.
+// distribution's kubelet reports (docs/cluster-templates.md, The Kubernetes version).
 var templates = map[string]string{
-	"cluster-template-kairos-k0s.yaml": "v1.34.8+k0s.0",
-	"cluster-template-kairos-k3s.yaml": "v1.34.3+k3s3",
+	"cluster-template-kairos-k0s.yaml":              "v1.34.8+k0s",
+	"cluster-template-kairos-k3s.yaml":              "v1.34.3+k3s3",
+	"cluster-template-kairos-k0s-clusterclass.yaml": "v1.34.8+k0s",
+	"cluster-template-kairos-k3s-clusterclass.yaml": "v1.34.3+k3s3",
 }
 
 func sampleValues(kubernetesVersion string) map[string]string {
@@ -78,6 +80,48 @@ func readTemplate(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// classFile names the clusterclass-<name>.yaml a template's topology Cluster
+// refers to, the file clusterctl adds to the template when the namespace has no
+// class of that name; "" when the template uses no ClusterClass.
+func classFile(t *testing.T, name string) string {
+	t.Helper()
+	reader := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(readTemplate(t, name))))
+	for {
+		doc, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return ""
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		obj := &unstructured.Unstructured{}
+		if err := yaml.Unmarshal(doc, &obj.Object); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if obj.GetKind() != "Cluster" {
+			continue
+		}
+		class, found, err := unstructured.NestedString(obj.Object, "spec", "topology", "classRef", "name")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !found {
+			return ""
+		}
+		return "clusterclass-" + class + ".yaml"
+	}
+}
+
+// sources is what clusterctl reads to generate a cluster from a template: the
+// template, and the ClusterClass it refers to.
+func sources(t *testing.T, name string) []string {
+	t.Helper()
+	if class := classFile(t, name); class != "" {
+		return []string{name, class}
+	}
+	return []string{name}
 }
 
 // documentedVariables parses the variables table of docs/cluster-templates.md
@@ -116,9 +160,15 @@ func TestTemplateVariablesAreDocumented(t *testing.T) {
 	documented := documentedVariables(t)
 	proc := yamlprocessor.NewSimpleProcessor()
 	for name := range templates {
-		found, err := proc.GetVariableMap(readTemplate(t, name))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+		found := map[string]*string{}
+		for _, src := range sources(t, name) {
+			vars, err := proc.GetVariableMap(readTemplate(t, src))
+			if err != nil {
+				t.Fatalf("%s: %v", src, err)
+			}
+			for v, def := range vars {
+				found[v] = def
+			}
 		}
 		for v, def := range found {
 			want, ok := documented[v]
@@ -143,21 +193,98 @@ func TestTemplateVariablesAreDocumented(t *testing.T) {
 }
 
 func TestTemplatesDifferOnlyByDistribution(t *testing.T) {
-	// The kairos-k3s flavor is the kairos-k0s one with the distribution swapped; a
+	// Each k3s file is its k0s counterpart with the distribution swapped; a
 	// change made to one file and not the other is a bug.
-	k0s := string(readTemplate(t, "cluster-template-kairos-k0s.yaml"))
-	k3s := string(readTemplate(t, "cluster-template-kairos-k3s.yaml"))
-	want := strings.NewReplacer(
-		"distribution: k0s", "distribution: k3s",
-		"workerTokenSecretRef:", "k3sTokenSecretRef:",
-		"Kairos with k0s (the kairos-k0s flavor)", "Kairos with k3s (the kairos-k3s flavor)",
-	).Replace(k0s)
-	if want != k3s {
-		t.Error("cluster-template-kairos-k3s.yaml differs from cluster-template-kairos-k0s.yaml in more than the distribution, the token field and the title")
+	for _, tc := range []struct {
+		k0s, k3s string
+		swap     *strings.Replacer
+	}{{
+		k0s: "cluster-template-kairos-k0s.yaml",
+		k3s: "cluster-template-kairos-k3s.yaml",
+		swap: strings.NewReplacer(
+			"distribution: k0s", "distribution: k3s",
+			"workerTokenSecretRef:", "k3sTokenSecretRef:",
+			"Kairos with k0s (the kairos-k0s flavor)", "Kairos with k3s (the kairos-k3s flavor)",
+		),
+	}, {
+		k0s:  "cluster-template-kairos-k0s-clusterclass.yaml",
+		k3s:  "cluster-template-kairos-k3s-clusterclass.yaml",
+		swap: strings.NewReplacer("k0s", "k3s"),
+	}, {
+		k0s:  "clusterclass-beskar7-kairos-k0s.yaml",
+		k3s:  "clusterclass-beskar7-kairos-k3s.yaml",
+		swap: strings.NewReplacer("k0s", "k3s", "workerTokenSecretRef", "k3sTokenSecretRef"),
+	}} {
+		if tc.swap.Replace(string(readTemplate(t, tc.k0s))) != string(readTemplate(t, tc.k3s)) {
+			t.Errorf("%s differs from %s in more than the distribution, the token field and the names", tc.k3s, tc.k0s)
+		}
 	}
 }
 
+func TestEveryTemplateShips(t *testing.T) {
+	entries, err := os.ReadDir(filepath.Join(repoRoot, "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, e := range entries {
+		files = append(files, e.Name())
+	}
+
+	makefile, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^CLUSTER_TEMPLATES = ((?:.*\\\n)*.*)$`).FindSubmatch(makefile)
+	if m == nil {
+		t.Fatal("no CLUSTER_TEMPLATES in the Makefile")
+	}
+	shipped := strings.Fields(strings.ReplaceAll(string(m[1]), "\\", ""))
+	sort.Strings(shipped)
+	if strings.Join(shipped, " ") != strings.Join(files, " ") {
+		t.Errorf("Makefile CLUSTER_TEMPLATES %v is not the content of templates/ %v", shipped, files)
+	}
+
+	release, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The release checks, checksums, uploads and attaches every asset, as it
+	// does metadata.yaml.
+	want := strings.Count(string(release), "metadata.yaml")
+	referenced := map[string]bool{}
+	for _, f := range files {
+		if got := strings.Count(string(release), f); got != want {
+			t.Errorf("release.yml names %s %d times, metadata.yaml %d times", f, got, want)
+		}
+		if strings.HasPrefix(f, "cluster-template") {
+			if _, ok := templates[f]; !ok {
+				t.Errorf("%s is not in this test's templates", f)
+			}
+			if class := classFile(t, f); class != "" {
+				referenced[class] = true
+			}
+		}
+	}
+	for _, f := range files {
+		if strings.HasPrefix(f, "clusterclass-") && !referenced[f] {
+			t.Errorf("no template uses %s", f)
+		}
+	}
+}
+
+// render returns the objects clusterctl generates from a template: its own and
+// those of the ClusterClass it refers to.
 func render(t *testing.T, name, kubernetesVersion string) []*unstructured.Unstructured {
+	t.Helper()
+	var objs []*unstructured.Unstructured
+	for _, src := range sources(t, name) {
+		objs = append(objs, renderFile(t, src, kubernetesVersion)...)
+	}
+	return objs
+}
+
+func renderFile(t *testing.T, name, kubernetesVersion string) []*unstructured.Unstructured {
 	t.Helper()
 	values := sampleValues(kubernetesVersion)
 	out, err := yamlprocessor.NewSimpleProcessor().Process(readTemplate(t, name), func(v string) (string, error) {
@@ -242,7 +369,7 @@ func TestTemplatesRenderAndAreAcceptedByTheAPIServer(t *testing.T) {
 				}
 				t.Fatalf("%s: %v", what, err)
 			}
-			if err := c.Create(ctx, obj, client.DryRunAll); err != nil {
+			if err := c.Create(ctx, obj, client.DryRunAll, client.FieldValidation("Strict")); err != nil {
 				t.Errorf("%s: rejected: %v", what, err)
 			}
 		}

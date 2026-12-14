@@ -356,6 +356,10 @@ jobs:
           metadata.yaml
           cluster-template-kairos-k0s.yaml
           cluster-template-kairos-k3s.yaml
+          cluster-template-kairos-k0s-clusterclass.yaml
+          cluster-template-kairos-k3s-clusterclass.yaml
+          clusterclass-beskar7-kairos-k0s.yaml
+          clusterclass-beskar7-kairos-k3s.yaml
 
   # Job 7: End-to-End Smoke Test
   #
@@ -643,6 +647,8 @@ jobs:
         # clusterctl resolves provider and cert-manager versions through the GitHub
         # API; unauthenticated it shares the runner's 60/h limit and fails at random.
         GITHUB_TOKEN: ${{ github.token }}
+        # The ClusterClass step needs the topology controller, off by default.
+        CLUSTER_TOPOLOGY: "true"
       run: |
         # clusterctl installs cert-manager itself. Keep the version in step
         # with the sigs.k8s.io/cluster-api version in go.mod (v1beta2 API).
@@ -678,14 +684,14 @@ jobs:
             type: InfrastructureProvider
             url: ${{ github.server_url }}/${{ github.repository }}/releases/${OVERRIDE_VERSION}/infrastructure-components.yaml
           # cluster-api-provider-kairos, which the cluster templates need.
-          # The v0.3.1 pin is manual: bump it with the CAPK version the
+          # The v0.3.2 pin is manual: bump it with the CAPK version the
           # templates and docs/cluster-templates.md are written against.
           - name: kairos-io
             type: BootstrapProvider
-            url: https://github.com/kairos-io/cluster-api-provider-kairos/releases/v0.3.1/bootstrap-components.yaml
+            url: https://github.com/kairos-io/cluster-api-provider-kairos/releases/v0.3.2/bootstrap-components.yaml
           - name: kairos-io
             type: ControlPlaneProvider
-            url: https://github.com/kairos-io/cluster-api-provider-kairos/releases/v0.3.1/control-plane-components.yaml
+            url: https://github.com/kairos-io/cluster-api-provider-kairos/releases/v0.3.2/control-plane-components.yaml
         images:
           infrastructure-beskar7:
             repository: ${{ env.REGISTRY }}/${{ github.repository_owner }}
@@ -732,7 +738,7 @@ jobs:
 
         # name | flavor | Kubernetes version | control-plane replicas
         # (3 exercises the kube-vip block, 1 the single-node path)
-        for spec in "ci-k0s|kairos-k0s|v1.34.8+k0s.0|3" "ci-k3s|kairos-k3s|v1.34.3+k3s3|1"; do
+        for spec in "ci-k0s|kairos-k0s|v1.34.8+k0s|3" "ci-k3s|kairos-k3s|v1.34.3+k3s3|1"; do
           IFS='|' read -r name flavor version replicas <<< "$spec"
           kubectl create namespace "$name"
           clusterctl generate cluster "$name" --infrastructure "beskar7:${OVERRIDE_VERSION}" --flavor "$flavor" \
@@ -748,6 +754,92 @@ jobs:
           kubectl -n "$name" get beskar7cluster "$name"
           kubectl -n "$name" get machinedeployment "$name-md-0"
         done
+
+    - name: Create clusters from the ClusterClasses
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        # Nothing boots here either: no Node ever joins, so CAPI creates no
+        # worker Machine and this checks what the topology controller generates.
+        export CONTROL_PLANE_ENDPOINT_HOST=192.0.2.50
+        export CONTROL_PLANE_VIP_INTERFACE=eth0
+        export INSPECTION_IMAGE_URL=http://192.0.2.1:8090
+        export TARGET_IMAGE_URL=http://192.0.2.1:8090/kairos.raw
+        export TARGET_IMAGE_DIGEST=sha256:1111111111111111111111111111111111111111111111111111111111111111
+        export KAIROS_SSH_PUBLIC_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample ci"
+        fail=0
+        expect() {
+          if [ "$2" = "$3" ]; then echo "ok   $1: $2"; else echo "FAIL $1: got '$2', want '$3'"; fail=1; fi
+        }
+        # The generated objects of a topology Cluster, read through their references.
+        cp_template() { kubectl -n "$1" get kairoscontrolplane -l "cluster.x-k8s.io/cluster-name=$1" -o jsonpath='{.items[0].spec.machineTemplate.spec.infrastructureRef.name}'; }
+        md() { kubectl -n "$1" get machinedeployment -l "cluster.x-k8s.io/cluster-name=$1" -o jsonpath="{.items[0].spec.template.spec.$2.name}"; }
+        b7mt() { kubectl -n "$1" get beskar7machinetemplate "$2" -o jsonpath="{.spec.template.spec.$3}"; }
+
+        # name | flavor | Kubernetes version | control-plane replicas | worker token field
+        for spec in "cc-k0s|kairos-k0s-clusterclass|v1.34.8+k0s|3|workerTokenSecretRef" \
+                    "cc-k3s|kairos-k3s-clusterclass|v1.34.3+k3s3|1|k3sTokenSecretRef"; do
+          IFS='|' read -r name flavor version replicas tokenField <<< "$spec"
+          kubectl create namespace "$name"
+          clusterctl generate cluster "$name" --infrastructure "beskar7:${OVERRIDE_VERSION}" --flavor "$flavor" \
+            --target-namespace "$name" --kubernetes-version "$version" \
+            --control-plane-machine-count "$replicas" --worker-machine-count 1 \
+            --config /tmp/clusterctl.yaml > "/tmp/$name.yaml"
+          # shellcheck disable=SC2016 # a literal ${ is what we look for
+          if grep -q '\${' "/tmp/$name.yaml"; then
+            echo "unresolved clusterctl variable in the $name template:"; grep '\${' "/tmp/$name.yaml"; exit 1
+          fi
+          grep -q '^kind: ClusterClass$' "/tmp/$name.yaml" || { echo "clusterctl did not add the ClusterClass to $name"; exit 1; }
+          # The Cluster webhook refuses a class it has not reconciled yet.
+          for i in $(seq 24); do kubectl apply -f "/tmp/$name.yaml" && break; [ "$i" = 24 ] && exit 1; sleep 5; done
+          kubectl -n "$name" wait --for=condition=TopologyReconciled "cluster/$name" --timeout=180s
+
+          expect "$name endpoint" "$(kubectl -n "$name" get beskar7cluster -l "cluster.x-k8s.io/cluster-name=$name" -o jsonpath='{.items[0].spec.controlPlaneEndpoint.host}:{.items[0].spec.controlPlaneEndpoint.port}')" "192.0.2.50:6443"
+          # kube-vip on 3 replicas; a single node gets none.
+          want_vip=/; [ "$replicas" -gt 1 ] && want_vip=192.0.2.50/eth0
+          expect "$name kube-vip" "$(kubectl -n "$name" get kairoscontrolplane -l "cluster.x-k8s.io/cluster-name=$name" -o jsonpath='{.items[0].spec.ha.vip.address}/{.items[0].spec.ha.vip.interface}')" "$want_vip"
+          for t in "$(cp_template "$name")" "$(md "$name" infrastructureRef)"; do
+            expect "$name $t image" "$(b7mt "$name" "$t" targetImageURL) $(b7mt "$name" "$t" targetImageDigest)" "$TARGET_IMAGE_URL $TARGET_IMAGE_DIGEST"
+          done
+          kct=$(md "$name" bootstrap.configRef)
+          expect "$name worker bootstrap" "$(kubectl -n "$name" get kairosconfigtemplate "$kct" -o jsonpath="{.spec.template.spec.serverAddress} {.spec.template.spec.$tokenField.name}")" "https://192.0.2.50:6443 $name-worker-token"
+        done
+
+        # A variable change rotates the generated templates (a ClusterClass is
+        # the only way a poolRef change reaches existing machines).
+        name=cc-k0s
+        old_cp=$(cp_template $name); old_md=$(md $name infrastructureRef)
+        kubectl -n $name patch cluster $name --type json -p '[
+          {"op": "test", "path": "/spec/topology/variables/2/name", "value": "image"},
+          {"op": "replace", "path": "/spec/topology/variables/2/value", "value": {"url": "http://192.0.2.1:8090/kairos-v2.raw", "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}},
+          {"op": "add", "path": "/spec/topology/variables/-", "value": {"name": "poolRef", "value": "rack-b"}}]'
+        for i in $(seq 30); do
+          [ "$(cp_template $name)" != "$old_cp" ] && [ "$(md $name infrastructureRef)" != "$old_md" ] && break
+          sleep 3
+        done
+        for t in "$(cp_template $name)" "$(md $name infrastructureRef)"; do
+          expect "$name rotated $t" "$(b7mt $name "$t" targetImageURL) $(b7mt $name "$t" poolRef)" "http://192.0.2.1:8090/kairos-v2.raw rack-b"
+        done
+
+        # Deleting a cluster must leave its class usable. Every cluster of the
+        # class shares the control-plane KairosConfigTemplate, so the class has
+        # to own it, not the first cluster (kairos-io/kairos#6336).
+        name=cc-k3s
+        cpkct=beskar7-kairos-k3s-control-plane
+        class_owner() { kubectl -n $name get kairosconfigtemplate $cpkct -o jsonpath='{.metadata.ownerReferences[?(@.kind=="ClusterClass")].name}'; }
+        for i in $(seq 30); do [ -n "$(class_owner)" ] && break; sleep 2; done
+        expect "$cpkct owner" "$(class_owner)" "beskar7-kairos-k3s"
+        kubectl -n $name delete cluster $name --timeout=300s
+        clusterctl generate cluster $name-b --infrastructure "beskar7:${OVERRIDE_VERSION}" --flavor kairos-k3s-clusterclass \
+          --target-namespace $name --kubernetes-version v1.34.3+k3s3 \
+          --control-plane-machine-count 1 --worker-machine-count 1 \
+          --config /tmp/clusterctl.yaml > "/tmp/$name-b.yaml"
+        kubectl apply -f "/tmp/$name-b.yaml"
+        kubectl -n $name wait --for=condition=TopologyReconciled "cluster/$name-b" --timeout=180s
+        cp_machine() { kubectl -n $name get machine -l "cluster.x-k8s.io/cluster-name=$name-b,cluster.x-k8s.io/control-plane" -o name; }
+        for i in $(seq 40); do [ -n "$(cp_machine)" ] && break; sleep 3; done
+        expect "$name-b control-plane Machine created" "$([ -n "$(cp_machine)" ] && echo yes)" "yes"
+        exit $fail
 
     - name: Run make smoke
       run: make smoke
