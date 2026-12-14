@@ -20,7 +20,7 @@ For the full field reference, see [API Reference: Beskar7Cluster](api-reference.
 spec:
   controlPlaneEndpoint:
     host: "10.0.1.10"   # optional; see "Control-plane endpoint" below
-    port: 6443          # required if host is set
+    port: 6443          # optional: defaulted to 6443 when host is set
   setNodeProviderID: false  # optional, off by default; see "Setting Node providerIDs" below
 ```
 
@@ -36,7 +36,7 @@ spec:
 
 The controller never writes `Cluster.spec` or `Beskar7Cluster.spec` — an operator or a `ClusterClass` patch supplies the value (see [Using it from a ClusterClass](#using-it-from-a-clusterclass) below, or [`examples/clusterclass.yaml`](../examples/clusterclass.yaml)).
 
-Once the endpoint is populated, the controller sets `Status.Ready=true` AND `Status.Initialization.Provisioned=true` together. The second field is the CAPI v1beta2 contract: CAPI core lifts it into `Cluster.status.initialization.infrastructureProvisioned`, which the KubeadmConfig + Machine controllers gate on. Without it the bootstrap data secret is never generated and downstream Machine reconcile stalls — this was the gap fixed in v0.4.0-alpha.4.
+Once the endpoint is populated, the controller sets `Status.Ready=true` AND `Status.Initialization.Provisioned=true` together. The second field is the CAPI v1beta2 contract: CAPI core lifts it into `Cluster.status.initialization.infrastructureProvisioned`, which the KubeadmConfig + Machine controllers gate on. Without it the bootstrap data secret is never generated and downstream Machine reconcile stalls.
 
 When no endpoint is set anywhere, `ControlPlaneEndpointReady` is `False` with reason `ControlPlaneEndpointNotSet` and a message naming exactly what to set. There is no requeue timer for this case: the reconciler watches `Cluster`, so setting the endpoint on either object wakes it immediately instead of waiting on a poll.
 
@@ -78,7 +78,7 @@ Native `metav1.Condition` (`status.conditions[]`) — no `severity` field, and a
 
 ## Webhook
 
-`Beskar7Cluster` has a validating webhook that checks `controlPlaneEndpoint.host` (IP or hostname) and `port` (1–65535). The webhook ships with `failurePolicy: Fail`, so a Pods/Beskar7Cluster admission attempt without a healthy webhook service is rejected.
+`Beskar7Cluster` has a validating webhook for `controlPlaneEndpoint`. Once either `host` or `port` is set, both are required; `host` must be an IP address or a DNS subdomain (RFC 1123), and `port` must be from 1 to 65535. The webhook ships with `failurePolicy: Fail`, so while its Service is unhealthy, creating or updating a `Beskar7Cluster` is rejected.
 
 There is also a defaulting (mutating) webhook: when `controlPlaneEndpoint.host` is set but `port` is `0`, it sets `port` to `6443`. The other CRDs (`PhysicalHost`, `Beskar7Machine`, `Beskar7MachineTemplate`) have no webhooks at all.
 

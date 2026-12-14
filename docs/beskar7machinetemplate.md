@@ -146,6 +146,8 @@ spec:
 
 Because there is no immutability webhook, editing a template's `template.spec` is silently allowed by the API server. CAPI's behavior is to keep existing `Beskar7Machine` objects unchanged but use the new template for any future replicas. If you want strict separation, version the template's name (`worker-template-v1`, `worker-template-v2`) and update the consuming `MachineDeployment` / `KubeadmControlPlane` to reference the new name.
 
+`spec.template.spec.poolRef` is the one field a template may change although a `Beskar7Machine` cannot (the immutability rule is on the machine only). Machines already created keep the pool they have; machines roll to the new value only when the template is rotated, as ClusterClass does, so an in-place edit reaches only machines created after it. See [PhysicalHostPool](physicalhostpool.md).
+
 ## Print columns
 
 `kubectl get beskar7machinetemplate` shows the standard `kubectl` columns (no custom print columns are defined).

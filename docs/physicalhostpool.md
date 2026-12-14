@@ -126,7 +126,7 @@ namespace does nothing.
 - once the machine has a `providerID` it never claims a second host: if the
   host it names is gone, it waits with `WaitingForPhysicalHost`
 
-**Claim validity (SEC-12).** A `consumerRef` in another namespace than the
+**Claim validity.** A `consumerRef` in another namespace than the
 host's is valid only while all of these hold:
 
 - the host is a member of the pool in `consumerPool` (membership in any other
