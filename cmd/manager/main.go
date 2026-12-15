@@ -272,6 +272,7 @@ func main() {
 		bmcProxy:                parsedBMCProxy,
 		enableNodeProviderID:    enableNodeProviderID,
 		enableHostPools:         enableHostPools,
+		watchNamespaces:         watchNamespaces,
 		inspectionTimeout:       inspectionTimeout,
 		deploymentTimeout:       deploymentTimeout,
 		maxConcurrentReconciles: maxConcurrentReconciles,
@@ -478,6 +479,7 @@ func setupControllers(mgr ctrl.Manager, cfg managerConfig) error {
 		MaxConcurrentReconciles: cfg.maxConcurrentReconciles,
 		RedfishClientFactory:    redfishFactory,
 		HostPools:               cfg.hostPools(),
+		WatchNamespaces:         cfg.watchNamespaces,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create controller %s: %w", "Beskar7Machine", err)
 	}

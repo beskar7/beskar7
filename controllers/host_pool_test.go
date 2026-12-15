@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
@@ -826,4 +828,62 @@ func mustGetHost(t *testing.T, c client.Client, name string) *infrav1.PhysicalHo
 		t.Fatal(err)
 	}
 	return host
+}
+
+// A cache scoped to --watch-namespaces fails an untyped List for any other namespace, so a Namespace event outside
+// the set must be dropped before the map function lists.
+func TestNamespaceWatchSkipsNamespacesOutsideTheCacheScope(t *testing.T) {
+	ctx := context.Background()
+	const unwatched = "monitoring"
+	watched := testPoolMachine(poolTestMachine, poolTestTenantNamespace, poolTestPool)
+	listed := map[string]int{}
+	c := fake.NewClientBuilder().WithScheme(newSchemeForTest(t)).WithObjects(watched).
+		WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			lo := &client.ListOptions{}
+			lo.ApplyOptions(opts)
+			listed[lo.Namespace]++
+			if lo.Namespace == unwatched {
+				return fmt.Errorf("unable to list: %v because of unknown namespace for the cache", lo.Namespace)
+			}
+			return cl.List(ctx, list, opts...)
+		}}).Build()
+
+	var errorLogs int
+	r := newPoolTestReconciler(c)
+	r.Log = funcr.New(func(_, _ string) { errorLogs++ }, funcr.Options{Verbosity: 0})
+	r.WatchNamespaces = []string{poolTestTenantNamespace}
+
+	pred := r.poolNamespaceWatchPredicate()
+	deliver := func(name string) []ctrl.Request {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		if !pred.Create(event.CreateEvent{Object: ns}) {
+			return nil
+		}
+		return r.namespaceToPoolBeskar7Machines(ctx, ns)
+	}
+
+	if reqs := deliver(unwatched); len(reqs) != 0 {
+		t.Fatalf("unwatched namespace produced requests: %v", reqs)
+	}
+	if listed[unwatched] != 0 || errorLogs != 0 {
+		t.Fatalf("unwatched namespace was listed %d times with %d log lines, want 0 and 0", listed[unwatched], errorLogs)
+	}
+	reqs := deliver(poolTestTenantNamespace)
+	if len(reqs) != 1 || reqs[0].NamespacedName != client.ObjectKeyFromObject(watched) {
+		t.Fatalf("watched namespace requests = %v, want only %s", reqs, client.ObjectKeyFromObject(watched))
+	}
+
+	// A real List failure for a watched namespace is still reported.
+	r.WatchNamespaces = []string{unwatched}
+	if reqs := deliver(unwatched); len(reqs) != 0 || errorLogs != 1 {
+		t.Fatalf("watched namespace List failure: requests=%v log lines=%d, want none and 1", reqs, errorLogs)
+	}
+}
+
+func TestNamespaceWatchUnscopedPassesEveryNamespace(t *testing.T) {
+	r := newPoolTestReconciler(newPoolTestClient(t))
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "anything"}}
+	if !r.poolNamespaceWatchPredicate().Create(event.CreateEvent{Object: ns}) {
+		t.Fatal("an unscoped reconciler dropped a Namespace event")
+	}
 }

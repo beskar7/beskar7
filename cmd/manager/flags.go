@@ -194,6 +194,8 @@ type managerConfig struct {
 	enableNodeProviderID bool
 	// enableHostPools is --enable-host-pools; without it no claim crosses a namespace.
 	enableHostPools bool
+	// watchNamespaces is the resolved --namespace/--watch-namespaces set the cache is scoped to; empty means all.
+	watchNamespaces []string
 
 	bootstrapURLBase  string
 	inspectionPort    int

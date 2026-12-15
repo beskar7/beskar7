@@ -156,6 +156,10 @@ type Beskar7MachineReconciler struct {
 	ChecksumRootCAs *x509.CertPool
 	// HostPools is --enable-host-pools: claims through a PhysicalHostPool and its watches.
 	HostPools bool
+	// WatchNamespaces is the namespace set the manager cache is scoped to (--namespace, --watch-namespaces); empty
+	// means every namespace. The cache fails an untyped List for a namespace outside the set, so the cluster-scoped
+	// Namespace watch must drop those events before it lists their machines.
+	WatchNamespaces []string
 	// APIReader reads a just-claimed host the cache may not have seen yet.
 	APIReader client.Reader
 
@@ -564,7 +568,7 @@ func (r *Beskar7MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// A pool or namespace label change can grant a waiting machine or revoke a held claim.
 		b = b.Watches(&infrav1.PhysicalHostPool{}, handler.EnqueueRequestsFromMapFunc(r.poolToBeskar7Machines)).
 			Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.namespaceToPoolBeskar7Machines),
-				builder.WithPredicates(predicate.LabelChangedPredicate{}))
+				builder.WithPredicates(r.poolNamespaceWatchPredicate()))
 	}
 	return b.
 		Watches(
