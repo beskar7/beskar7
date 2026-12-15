@@ -498,6 +498,26 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 		Expect(runCredentials(key).tokenValid(time.Now())).To(BeFalse())
 	})
 
+	It("keeps the run booting through a transient BMC error and boots it once the BMC answers", func() {
+		bmc.ShouldFail["SetBootSourcePXE"] = &schemas.Error{HTTPReturnedStatusCode: http.StatusServiceUnavailable}
+		r := newReconciler()
+		key := pendingHost(r, "pxe-transient")
+
+		reconcile(r, key)
+		reconcile(r, key)
+		host := getPhysicalHost(key)
+		Expect(host.Status.State).To(Equal(infrav1.StateOnboarding))
+		Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
+		Expect(host.OnboardingStartedAt()).To(BeNil())
+		Expect(conditions.GetReason(host, infrav1.RedfishConnectionReadyCondition)).To(Equal(infrav1.BMCUnreachableReason))
+
+		delete(bmc.ShouldFail, "SetBootSourcePXE")
+		host = reconcileUntil(r, key, powered)
+		Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
+		Expect(bmc.SetBootSourcePXECalled).To(BeTrue())
+		Expect(conditions.IsTrue(host, infrav1.RedfishConnectionReadyCondition)).To(BeTrue())
+	})
+
 	It("clears the boot override and forces the host off when the BMC errors on the power-on", func() {
 		bmc.PowerState = schemas.OnPowerState
 		bmc.ShouldFail["Reset"] = errors.New("reset accepted, then the BMC answered 500")

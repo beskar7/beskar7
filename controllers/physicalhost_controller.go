@@ -505,6 +505,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		if mayStartOnboarding(physicalHost) {
 			return r.startOnboarding(ctx, logger, physicalHost)
 		}
+		clearOnboardingWait(physicalHost)
 	}
 
 	logger.Info("Reconciliation complete", "state", physicalHost.Status.State, "ready", physicalHost.Status.Ready)

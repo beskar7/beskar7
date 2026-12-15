@@ -19,11 +19,14 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
@@ -39,6 +42,8 @@ const (
 	onboardingSlotTTL = time.Minute
 	// onboardingSlotWaitRequeue is how often a host waiting for a free slot is looked at.
 	onboardingSlotWaitRequeue = onboardingPollInterval
+	// onboardingWaitMessage is status.inspection.message while a host waits for a free slot.
+	onboardingWaitMessage = "Waiting for a free onboarding slot"
 )
 
 // onboardingSlots holds the hosts this process started a run on that the cache may not show as Onboarding yet.
@@ -67,7 +72,7 @@ func (s *onboardingSlots) reserve(p slotCountParams) (int, bool) {
 	running := 0
 	for i := range p.Hosts {
 		cachedStates[p.Hosts[i].UID] = p.Hosts[i].Status.State
-		if p.Hosts[i].Status.State == infrav1.StateOnboarding {
+		if holdsOnboardingSlot(&p.Hosts[i]) {
 			running++
 		}
 	}
@@ -86,6 +91,20 @@ func (s *onboardingSlots) reserve(p slotCountParams) (int, bool) {
 	}
 	s.recent[p.Host.UID] = p.Now
 	return running, true
+}
+
+// holdsOnboardingSlot reports whether host's run counts against the cap: Onboarding, not paused, and its BMC not
+// known to be down, since a run held through an outage or a pause boots nothing.
+func holdsOnboardingSlot(host *infrav1.PhysicalHost) bool {
+	return host.Status.State == infrav1.StateOnboarding && !isPaused(host) &&
+		!conditions.IsFalse(host, infrav1.RedfishConnectionReadyCondition)
+}
+
+// clearOnboardingWait removes the wait message from a host that no longer wants a run.
+func clearOnboardingWait(host *infrav1.PhysicalHost) {
+	if host.Status.Inspection != nil && strings.HasPrefix(host.Status.Inspection.Message, onboardingWaitMessage) {
+		host.Status.Inspection.Message = ""
+	}
 }
 
 // release frees the slot of a host whose run did not start.
@@ -112,8 +131,12 @@ func (r *PhysicalHostReconciler) startOnboarding(ctx context.Context, logger log
 		SlotMaxAge: onboardingSlotTTL,
 	})
 	if !ok {
-		host.EnsureInspectionStatus().Message = fmt.Sprintf("Waiting for a free onboarding slot (%d/%d running)",
-			running, r.MaxConcurrentHostInspections)
+		status := host.EnsureInspectionStatus()
+		if !strings.HasPrefix(status.Message, onboardingWaitMessage) {
+			r.onboardingEvent(host, corev1.EventTypeNormal, eventOnboardingWaiting,
+				fmt.Sprintf("%s: %d of %d runs in progress", onboardingWaitMessage, running, r.MaxConcurrentHostInspections))
+		}
+		status.Message = fmt.Sprintf("%s (%d/%d running)", onboardingWaitMessage, running, r.MaxConcurrentHostInspections)
 		logger.V(1).Info("Onboarding cap reached; waiting", "running", running, "max", r.MaxConcurrentHostInspections)
 		return ctrl.Result{RequeueAfter: onboardingSlotWaitRequeue}, nil
 	}

@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
 // Onboarding run of an unclaimed host: Available -> Onboarding -> Available.
@@ -45,6 +46,8 @@ const (
 	eventOnboardingFailed   = "OnboardingFailed"
 
 	eventOnboardingRequestIgnored = "OnboardingRequestIgnored"
+	// eventOnboardingWaiting marks a host that wants a run and waits for a free slot under the cap.
+	eventOnboardingWaiting = "OnboardingWaiting"
 
 	// eventActionOnboard is the action of every onboarding event.
 	eventActionOnboard = "Onboard"
@@ -256,9 +259,16 @@ func (r *PhysicalHostReconciler) powerOnForOnboarding(ctx context.Context, pass 
 	}
 	setBootstrapMirror(host, creds)
 	if err := pass.Redfish.SetBootSourcePXE(ctx); err != nil {
+		if internalredfish.IsTransientConnectionError(err) {
+			return r.retryTransientRedfishFailure(logger, host, err), nil
+		}
 		return r.failOnboarding(ctx, pass, fmt.Sprintf("Cannot set a one-time PXE boot: %v", err))
 	}
 	if err := r.powerOnForRun(ctx, pass); err != nil {
+		// A passing BMC fault keeps the run Booting; the next pass boots it again.
+		if internalredfish.IsTransientConnectionError(err) {
+			return r.retryTransientRedfishFailure(logger, host, err), nil
+		}
 		// The BMC may have acted despite the error, and the boot override is set.
 		if offErr := r.powerOffAfterRun(ctx, pass); offErr != nil {
 			logger.Info("Could not force the host off after a failed power-on; continuing", "err", offErr.Error())

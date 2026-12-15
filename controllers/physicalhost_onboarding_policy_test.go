@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -169,6 +170,57 @@ var _ = Describe("Onboarding policy and the onboarding cap (spec.inspection.poli
 
 		host = reconcileUntil(r, waiting, infrav1.StateOnboarding)
 		Expect(host.ObservedInspectionRequest()).To(Equal("1"))
+	})
+
+	It("emits OnboardingWaiting once when a host starts waiting for a slot", func() {
+		r := newReconciler(1)
+		recorder := &captureRecorder{}
+		r.Recorder = recorder
+		first := createHost(policyHostSpec(ns.Name, "event-first", infrav1.OnboardingPolicyOnRegistration))
+		waiting := createHost(policyHostSpec(ns.Name, "event-second", infrav1.OnboardingPolicyOnRegistration))
+		reconcileUntil(r, first, infrav1.StateOnboarding)
+
+		reconcileTimes(r, waiting, 3)
+		events := recorder.withReason(eventOnboardingWaiting)
+		Expect(events).To(HaveLen(1), "the event is emitted when the host starts waiting, not on every pass")
+		Expect(events[0].Note).To(Equal("Waiting for a free onboarding slot: 1 of 1 runs in progress"))
+		Expect(events[0].Action).To(Equal(eventActionOnboard))
+	})
+
+	It("clears the wait message once the host no longer wants a run", func() {
+		r := newReconciler(1)
+		first := createHost(policyHostSpec(ns.Name, "wait-first", infrav1.OnboardingPolicyOnRegistration))
+		waiting := createHost(policyHostSpec(ns.Name, "wait-second", infrav1.OnboardingPolicyOnRegistration))
+		reconcileUntil(r, first, infrav1.StateOnboarding)
+		Expect(reconcileTimes(r, waiting, 2).Status.Inspection.Message).To(HavePrefix(onboardingWaitMessage))
+
+		editHostSpec(waiting, func(h *infrav1.PhysicalHost) { h.Spec.Inspection.Policy = infrav1.OnboardingPolicyOnDemand })
+		host := reconcileTimes(r, waiting, 1)
+		Expect(host.Status.State).To(Equal(infrav1.StateAvailable))
+		Expect(host.Status.Inspection.Message).To(BeEmpty())
+	})
+
+	It("does not count a run held by a BMC outage or a pause against the cap", func() {
+		r := newReconciler(1)
+		first := createHost(policyHostSpec(ns.Name, "held-first", infrav1.OnboardingPolicyOnRegistration))
+		second := createHost(policyHostSpec(ns.Name, "held-second", infrav1.OnboardingPolicyOnRegistration))
+		third := createHost(policyHostSpec(ns.Name, "held-third", infrav1.OnboardingPolicyOnRegistration))
+		reconcileUntil(r, first, infrav1.StateOnboarding)
+		Expect(reconcileTimes(r, second, 2).Status.State).To(Equal(infrav1.StateAvailable))
+
+		By("losing the first run's BMC")
+		current := getPhysicalHost(first)
+		down := current.DeepCopy()
+		setFalse(down, infrav1.RedfishConnectionReadyCondition, infrav1.RedfishConnectionFailedReason, "connection refused")
+		Expect(k8sClient.Status().Patch(ctx, down, client.MergeFrom(current))).To(Succeed())
+		reconcileUntil(r, second, infrav1.StateOnboarding)
+		Expect(reconcileTimes(r, third, 2).Status.State).To(Equal(infrav1.StateAvailable))
+
+		By("pausing the second run")
+		editHostSpec(second, func(h *infrav1.PhysicalHost) {
+			h.Annotations = map[string]string{clusterv1.PausedAnnotation: ""}
+		})
+		reconcileUntil(r, third, infrav1.StateOnboarding)
 	})
 
 	It("holds the cap when the cache has not seen the runs it just started", func() {
