@@ -1154,8 +1154,10 @@ The inspector MUST:
       committed at this point, so the only question is whether the controller has
       been told, and the call is idempotent (§4.4): the inspector SHOULD retry a
       transport-level failure or a transient status (`408`, `429`, `5xx`) with
-      bounded backoff (the reference inspector makes 5 attempts of up to 30 s each,
-      0.5 s, 1 s, 2 s and 4 s apart — about 2.5 minutes at worst). Any other status,
+      bounded backoff (the reference inspector makes up to 12 attempts of up to 30 s
+      each, waiting 0.5 s before the first retry and doubling the wait up to 8 s, and
+      it starts a retry only if that attempt can end within 150 s of the first one
+      starting — 2.5 minutes at worst). Any other status,
       such as a `401`/`403` from a token that expired during a long deploy (§3), or a
       call still failing once the retries are exhausted, is fatal: the inspector MUST
       NOT proceed to `reboot(2)`, and it stops with the disk as it is (step 8 does not
