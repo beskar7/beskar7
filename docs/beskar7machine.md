@@ -49,7 +49,7 @@ spec:
   targetImageLayout: Generic
 ```
 
-**Pick an image whose kernel can drive the host's NICs and disk controller.** Cloud images are built for virtual machines, and some ship a smaller kernel. Debian's `genericcloud` image runs the `cloud` kernel, which leaves out most drivers for physical NICs, Intel's `e1000e` among them. The machine still reaches `Provisioned`, because the inspector reports before the OS boots, but on a NIC the kernel can't drive the interface never appears: the network data has nothing to configure and the host can't be reached. On bare metal, use Debian's `generic` image, which has the full kernel.
+**Pick an image whose kernel can drive the host's NICs and disk controller.** Cloud images are built for virtual machines, and some ship a smaller kernel. Debian's `genericcloud` image runs the `cloud` kernel, which leaves out most drivers for physical NICs, Intel's `e1000e` among them. The machine still reaches `Provisioned`, because the inspector reports before the OS boots, but on a NIC the kernel can't drive the interface never appears: the network data has nothing to configure and the host can't be reached. Without a driver for the disk controller it is worse: the kernel can't find its root disk, and the boot stops before cloud-init runs. On bare metal, use Debian's `generic` image, which has the full kernel.
 
 `targetImageLayout` cannot be changed once the `Beskar7Machine` exists (unset and `Kairos` count as the same value).
 
