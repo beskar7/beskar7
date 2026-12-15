@@ -299,6 +299,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	// Cleaning is entered, and its reports applied, before anything can make the host Available.
 	r.startCleaningOnRelease(logger, physicalHost)
 	forgetCleaningOnClaim(physicalHost)
+	forgetBootOnClaim(physicalHost)
 	r.applyCleaningRequest(logger, physicalHost)
 	r.applyCleanFailedRequestAnnotation(ctx, logger, physicalHost)
 	r.applyCleanedRequestAnnotation(ctx, logger, physicalHost)

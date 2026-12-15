@@ -148,6 +148,7 @@ func markOnboardingStarted(host *infrav1.PhysicalHost, runID string) {
 	status.CompletedAt = nil
 	status.Message = onboardingPendingMessage
 	setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.OnboardingInProgressReason, onboardingPendingMessage)
+	startBootClock(host)
 	setFalse(host, infrav1.HostAvailableCondition, infrav1.OnboardingInProgressReason,
 		"Inspecting the host before it is Available again")
 }
@@ -260,14 +261,14 @@ func (r *PhysicalHostReconciler) powerOnForOnboarding(ctx context.Context, pass 
 	setBootstrapMirror(host, creds)
 	if err := pass.Redfish.SetBootSourcePXE(ctx); err != nil {
 		if internalredfish.IsTransientConnectionError(err) {
-			return r.retryTransientRedfishFailure(logger, host, err), nil
+			return r.retryOnboardingBoot(ctx, pass, err)
 		}
 		return r.failOnboarding(ctx, pass, fmt.Sprintf("Cannot set a one-time PXE boot: %v", err))
 	}
 	if err := r.powerOnForRun(ctx, pass); err != nil {
 		// A passing BMC fault keeps the run Booting; the next pass boots it again.
 		if internalredfish.IsTransientConnectionError(err) {
-			return r.retryTransientRedfishFailure(logger, host, err), nil
+			return r.retryOnboardingBoot(ctx, pass, err)
 		}
 		// The BMC may have acted despite the error, and the boot override is set.
 		if offErr := r.powerOffAfterRun(ctx, pass); offErr != nil {
@@ -279,10 +280,35 @@ func (r *PhysicalHostReconciler) powerOnForOnboarding(ctx context.Context, pass 
 	status := host.EnsureInspectionStatus()
 	status.StartedAt = &now
 	status.Message = onboardingBootingMessage
+	markInspectorBooted(host)
 	setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.OnboardingInProgressReason, onboardingBootingMessage)
 	logger.Info("Booted the onboarding run", "runID", host.InspectionRunID())
 	r.onboardingEvent(host, corev1.EventTypeNormal, eventOnboardingBooted, onboardingBootingMessage)
 	return ctrl.Result{RequeueAfter: onboardingPollInterval}, nil
+}
+
+// retryOnboardingBoot retries a boot the BMC refused with a transient error, until the onboarding timeout
+// has passed since the run started; then it ends the run as Timeout.
+func (r *PhysicalHostReconciler) retryOnboardingBoot(ctx context.Context, pass hostRunPass, bootErr error) (ctrl.Result, error) {
+	host, logger := pass.Host, pass.Logger
+	timeout := r.onboardingTimeout()
+	if !bootTimedOut(host, bootErr, timeout) {
+		return r.retryTransientRedfishFailure(logger, host, bootErr), nil
+	}
+	r.powerOffAfterRefusedBoot(ctx, pass)
+	if err := r.retireInspectCredentials(ctx, logger, host); err != nil {
+		return ctrl.Result{}, err
+	}
+	msg := endBootClock(host, bootErr, timeout)
+	markOnboardingEnded(host, infrav1.InspectionPhaseTimeout, msg)
+	setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.OnboardingTimedOutReason, "%s", msg)
+	setFalse(host, infrav1.RedfishConnectionReadyCondition, infrav1.BMCUnreachableReason,
+		"BMC unreachable (%s)", describeBootFailure(bootErr))
+	leaveOnboarding(host)
+	logger.Info("Onboarding run timed out before the boot went through; host is Available",
+		"timeout", timeout, "cause", bootErr.Error())
+	r.onboardingEvent(host, corev1.EventTypeWarning, eventOnboardingTimedOut, msg)
+	return ctrl.Result{RequeueAfter: onboardingIdleRequeue}, nil
 }
 
 // watchOnboardingRun ends a booted run that has not reported within the onboarding timeout.
@@ -378,6 +404,7 @@ func markOnboardingEnded(host *infrav1.PhysicalHost, phase infrav1.InspectionPha
 	status.Phase = phase
 	status.CompletedAt = &now
 	status.Message = msg
+	stopBootClock(host)
 }
 
 // leaveOnboarding makes the host Available.

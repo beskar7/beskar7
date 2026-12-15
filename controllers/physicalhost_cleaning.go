@@ -166,6 +166,7 @@ func enterCleaning(host *infrav1.PhysicalHost) {
 	host.SetCleaningStartedAt(nil)
 	setFalse(host, infrav1.HostCleanedCondition, infrav1.CleaningPendingReason, "Waiting to boot the cleaning run")
 	setFalse(host, infrav1.HostAvailableCondition, infrav1.HostCleaningReason, "Wiping the disks before the host is Available again")
+	startBootClock(host)
 }
 
 // startCleaningOnRelease moves a released host to Cleaning before the BMC is tried, so an outage cannot skip it.
@@ -197,6 +198,7 @@ type cleaningFailure struct {
 // failCleaning holds host in Error and retires the run's credentials.
 func (r *PhysicalHostReconciler) failCleaning(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost, failure cleaningFailure) {
 	logger.Info("Cleaning run failed; holding the host in Error", "reason", failure.Reason, "message", failure.Message)
+	stopBootClock(host)
 	internalmetrics.RecordPhysicalHostCleaning(host.Namespace, failure.Outcome, cleaningElapsed(host))
 	host.SetCleaningStartedAt(nil)
 	r.updateStatus(host, infrav1.StateError, false, failure.Message)
@@ -256,18 +258,38 @@ func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass hostR
 	setBootstrapMirror(host, creds)
 
 	if err := pass.Redfish.SetBootSourcePXE(ctx); err != nil {
-		return ctrl.Result{}, fmt.Errorf("set a one-time PXE boot for the cleaning run: %w", err)
+		return r.retryCleaningBoot(ctx, pass, fmt.Errorf("set a one-time PXE boot for the cleaning run: %w", err))
 	}
 	if err := r.powerOnForRun(ctx, pass); err != nil {
-		return ctrl.Result{}, err
+		return r.retryCleaningBoot(ctx, pass, err)
 	}
 
 	now := metav1.Now()
 	host.SetCleaningStartedAt(&now)
+	markInspectorBooted(host)
 	setFalse(host, infrav1.HostCleanedCondition, infrav1.CleaningInProgressReason, "Booted the inspector in clean mode")
 	logger.Info("Booted the cleaning run")
 	r.event(host, corev1.EventTypeNormal, eventCleaningBooted, "Booted the inspector in clean mode")
 	return ctrl.Result{RequeueAfter: cleaningPollInterval}, nil
+}
+
+// retryCleaningBoot returns a failed boot for the workqueue to retry, until the cleaning timeout has passed
+// since the run started; then it holds the host in Error.
+func (r *PhysicalHostReconciler) retryCleaningBoot(ctx context.Context, pass hostRunPass, bootErr error) (ctrl.Result, error) {
+	host := pass.Host
+	timeout := r.CleaningTimeout
+	if !bootTimedOut(host, bootErr, timeout) {
+		return ctrl.Result{}, bootErr
+	}
+	r.powerOffAfterRefusedBoot(ctx, pass)
+	msg := endBootClock(host, bootErr, timeout)
+	pass.Logger.Info("Cleaning run timed out before the boot went through", "timeout", timeout, "cause", bootErr.Error())
+	r.failCleaning(ctx, pass.Logger, host, cleaningFailure{
+		Reason:  infrav1.CleaningTimedOutReason,
+		Message: msg,
+		Outcome: internalmetrics.CleaningOutcomeTimedOut,
+	})
+	return ctrl.Result{RequeueAfter: cleaningIdleRequeue}, nil
 }
 
 // watchCleaningRun fails a booted run that has not reported within the cleaning timeout.
@@ -330,6 +352,7 @@ func (r *PhysicalHostReconciler) skipCleaning(ctx context.Context, pass hostRunP
 // releaseUncleaned makes a host Available without a wipe and records that in HostCleaned.
 func releaseUncleaned(host *infrav1.PhysicalHost) {
 	host.SetCleaningStartedAt(nil)
+	stopBootClock(host)
 	host.Status.State = infrav1.StateAvailable
 	host.Status.Ready = true
 	host.Status.ErrorMessage = ""

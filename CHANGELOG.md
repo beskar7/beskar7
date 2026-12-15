@@ -66,6 +66,11 @@ renders the same `/boot` script as before, so any `v4.x` inspector keeps working
 - `cmd/mock-inspector --mode=inspect --api-base=<url>` plays an onboarding run's inspector, and the smoke test has a
   layer `3b` for it.
 - `HardwareInventoried=False`, `ReportCleared` when a cleaning run drops an inventoried report.
+- **Boot timeout for onboarding and cleaning runs (#460).** A new `PhysicalHost` condition, `InspectorBooted`, is
+  `False` (`BootPending`) from the start of an onboarding or cleaning run until the BMC accepts its boot. A BMC that
+  keeps refusing the boot no longer holds the host forever: once `--onboarding-timeout` or `--cleaning-timeout` has
+  passed since the run started, the run ends as if it never reported (`InspectorBooted=False`, `BootTimedOut`), and
+  the controller tries once to force the host off. A BMC that does not answer at all is still waited out.
 - **Ship `clusterctl` workload cluster templates (#355).** Releases attach the flavors `kairos-k0s` and `kairos-k3s`
   (`cluster-template-kairos-k0s.yaml`, `cluster-template-kairos-k3s.yaml`) next to `infrastructure-components.yaml`,
   so `clusterctl generate cluster --infrastructure beskar7 --flavor kairos-k0s` renders a cluster with a Kairos

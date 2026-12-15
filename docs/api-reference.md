@@ -206,6 +206,7 @@ Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback 
 - `NetworkDataReady`: while `spec.networkDataSecretRef` is set.
 - `HostCleaned`: from the release of a host with `spec.cleaning.mode: Metadata` until its next claim.
 - `HardwareInventoried`: once an onboarding run starts on a host with `spec.inspection` set; removed when `spec.inspection` is.
+- `InspectorBooted`: once an onboarding or cleaning run starts; removed when a run ends before its boot for any reason but the boot timeout, and on a claim.
 
 | Type | Set by | True reason | False reasons |
 |---|---|---|---|
@@ -213,6 +214,7 @@ Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback 
 | `HostAvailable` | `PhysicalHost` | `HostAvailable` | `HostClaimed` (a consumer holds the host: `spec.consumerRef` is set; the condition returns to `True` once the claim is released. It follows the claim only: BMC health is `RedfishConnectionReady`), `HostCleaning` (released and being wiped), `CleaningFailed` / `CleaningTimedOut` (held after a failed wipe), `OnboardingInProgress` (in an onboarding run). |
 | `HostCleaned` | `PhysicalHost` | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed` (the inspector's `/clean-failed`), `CleaningTimedOut`, `CleaningNotConfigured` (no `--cleaning-image-url`), `CleaningSkipped` (`cleaning.mode` set to `Disabled` before the wipe finished). |
 | `HardwareInventoried` | `PhysicalHost` | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut` (no report in time, for example from an inspector older than `v4.5`), `OnboardingFailed` (the controller could not boot the run, or the host was claimed during it), `ReportCleared` (a cleaning run dropped the report). Present only with `spec.inspection` set. Kept when a claim is released. |
+| `InspectorBooted` | `PhysicalHost` | `Booted` | `BootPending` (the run has started and its boot has not gone through; the `lastTransitionTime` is the run's start, and the run ends once `--onboarding-timeout` or `--cleaning-timeout` has passed since then), `BootTimedOut` (the BMC kept refusing the boot for that long). |
 | `HostInspected` | `PhysicalHost` | `HostInspected` | `HostReleased` (the host went back to `Available`; the prior inspection describes a run that ended, not the hardware). |
 | `NetworkDataReady` | `PhysicalHost` | `NetworkDataAvailable` | `NetworkDataSecretNotFound`, `NetworkDataNotAuthorized` (the Secret's `network-data-host` annotation does not name the host), `NetworkDataInvalid` (no non-empty `networkData` key, or over 64 KiB), `NetworkDataStale` (the Secret's `network-data-consumer` annotation names another claim than the host's current one). While it is not `True` for the host's current generation, no `Beskar7Machine` claims the host, and one already holding it does not boot it and waits (`WaitingForNetworkData`); when it turns `True` on an `Available` host, machines waiting for a host are woken. If the Secret breaks after the boot, the `/network-data` endpoint answers `409` and the inspector fails the deploy. Removed when the ref is unset. |
 
