@@ -452,6 +452,21 @@ func (r *Beskar7MachineReconciler) poolToBeskar7Machines(ctx context.Context, ob
 	return machineRequests(list.Items)
 }
 
+// poolNamespaceWatchPredicate passes a Namespace event only when its labels changed and the manager cache serves it.
+func (r *Beskar7MachineReconciler) poolNamespaceWatchPredicate() predicate.Predicate {
+	return predicate.And[client.Object](
+		predicate.LabelChangedPredicate{},
+		predicate.NewPredicateFuncs(func(obj client.Object) bool {
+			return r.watchesNamespace(obj.GetName())
+		}),
+	)
+}
+
+// watchesNamespace reports whether the manager cache serves the namespace.
+func (r *Beskar7MachineReconciler) watchesNamespace(name string) bool {
+	return len(r.WatchNamespaces) == 0 || slices.Contains(r.WatchNamespaces, name)
+}
+
 // namespaceToPoolBeskar7Machines maps a namespace to its machines that claim through a pool.
 func (r *Beskar7MachineReconciler) namespaceToPoolBeskar7Machines(ctx context.Context, obj client.Object) []reconcile.Request {
 	list := &infrav1.Beskar7MachineList{}

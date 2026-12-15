@@ -68,6 +68,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **No more `unknown namespace for the cache` errors with host pools and a namespace scope.** With both
+  `--enable-host-pools` and `--watch-namespaces` (or `--namespace`) set, the Beskar7Machine controller logged one
+  error per namespace outside the watched set at startup and whenever such a namespace's labels changed. Namespace
+  events for namespaces the cache does not serve are now dropped before any machines are listed. Nothing was
+  functionally affected; only the log noise is gone.
 - **A terminal bootstrap data failure is kept.** `BootstrapDataUnavailable` and `BootstrapFormatUnsupported` marked
   the machine `Failed`, and the same pass went on into the host state machine, which overwrote the phase. The machine
   now stops at the failure. The bootstrap data Secret is checked only until the machine is provisioned
