@@ -261,10 +261,15 @@ func (s hostSearch) claimSelector(placement labels.Selector) (labels.Selector, e
 // since the claim before it may have come from another namespace; the mode alone
 // says nothing about a release that already happened.
 func (s hostSearch) claimable(host *infrav1.PhysicalHost) bool {
-	if host.Spec.ConsumerRef != nil || awaitsOnboardingReport(host) {
+	if !hostFree(host) {
 		return false
 	}
 	return s.pool == "" || conditions.IsTrue(host, infrav1.HostCleanedCondition)
+}
+
+// hostFree reports whether no claim holds host and nothing keeps it from being claimed.
+func hostFree(host *infrav1.PhysicalHost) bool {
+	return host.Spec.ConsumerRef == nil && !awaitsOnboardingReport(host)
 }
 
 // unwiped reports whether a free host is skipped by a pool search for want of a wipe.
