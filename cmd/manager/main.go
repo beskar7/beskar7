@@ -163,7 +163,7 @@ func main() {
 		controllers.DefaultMaxConcurrentHostInspections,
 		"How many onboarding runs (PhysicalHost spec.inspection) may boot the inspector at once, "+
 			"on request or with policy OnRegistration. A host over the cap waits Available until a "+
-			"run ends. Zero means no cap; below zero uses the default.")
+			"run ends. Zero means no cap; below zero is an error.")
 	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", controllers.DefaultMaxConcurrentReconciles,
 		"Number of concurrent reconcile workers per controller. The default (1) matches "+
 			"controller-runtime and preserves historical behaviour. Raise it when a fleet is "+
@@ -265,12 +265,6 @@ func main() {
 		setupLog.Info("--max-concurrent-reconciles below 1; using the default",
 			"requested", maxConcurrentReconciles, "effective", controllers.DefaultMaxConcurrentReconciles)
 		maxConcurrentReconciles = controllers.DefaultMaxConcurrentReconciles
-	}
-
-	if maxConcurrentHostInspections < 0 {
-		setupLog.Info("--max-concurrent-host-inspections below 0; using the default",
-			"requested", maxConcurrentHostInspections, "effective", controllers.DefaultMaxConcurrentHostInspections)
-		maxConcurrentHostInspections = controllers.DefaultMaxConcurrentHostInspections
 	}
 
 	cfg := managerConfig{

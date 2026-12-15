@@ -226,6 +226,9 @@ func (c managerConfig) hostPools() bool {
 // fails at startup with a message naming both flags instead of producing a
 // process that looks healthy and misbehaves.
 func (c managerConfig) validate() error {
+	if c.maxConcurrentHostInspections < 0 {
+		return fmt.Errorf("--max-concurrent-host-inspections=%d is below 0: use 0 for no cap", c.maxConcurrentHostInspections)
+	}
 	if c.controllers != controllersNone {
 		return nil
 	}

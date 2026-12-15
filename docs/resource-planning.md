@@ -78,7 +78,7 @@ args:
 - --deployment-timeout=20m            # default 20m: how long a host may stay Deploying
 - --cleaning-timeout=20m              # default 20m; must stay below 30m
 - --onboarding-timeout=10m            # default 10m
-- --max-concurrent-host-inspections=5 # default 5: onboarding runs at once; 0 = no cap
+- --max-concurrent-host-inspections=5 # default 5: onboarding runs at once; 0 = no cap, below 0 = error
 - --max-concurrent-reconciles=4       # default 1; raise for larger fleets
 # Scope informers to specific namespaces. Empty (default) watches all.
 # --namespace=<ns> is the single-namespace form (mutually exclusive with
