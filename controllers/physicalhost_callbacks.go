@@ -375,9 +375,14 @@ func (r *PhysicalHostReconciler) applyCleaningRequest(logger logr.Logger, host *
 		return
 	}
 	host.SetObservedCleaningRequest(request)
-	if request == "" || !cleaningHeld(host) || !cleaningEnabled(host) {
-		logger.Info("Recorded spec.cleaning.request without a new run: the host is not held after a failed cleaning run",
-			"request", request, "state", host.Status.State)
+	if request == "" {
+		logger.Info("Recorded a cleared spec.cleaning.request")
+		return
+	}
+	if blocker := cleaningRequestBlocker(host); blocker != "" {
+		logger.Info("Ignoring spec.cleaning.request", "request", request, "reason", blocker, "state", host.Status.State)
+		r.event(host, corev1.EventTypeWarning, eventCleaningRequestIgnored,
+			fmt.Sprintf("Ignored spec.cleaning.request %q: %s (%s)", request, blocker, describeState(host)))
 		return
 	}
 	logger.Info("Retrying the cleaning run as requested by spec.cleaning.request", "request", request)
