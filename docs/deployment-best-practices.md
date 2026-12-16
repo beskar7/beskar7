@@ -222,11 +222,11 @@ helm repo add beskar7 https://beskar7.github.io/beskar7
 helm repo update
 
 # Install with production values. The chart version is the release without the
-# leading v (0.15.1 for v0.15.1); `helm search repo beskar7 --versions` lists them.
+# leading v (0.16.0 for v0.16.0); `helm search repo beskar7 --versions` lists them.
 helm install beskar7 beskar7/beskar7 \
   --namespace capb7-system \
   --create-namespace \
-  --version 0.15.1 \
+  --version 0.16.0 \
   --values values-production.yaml
 
 # Verify installation
@@ -446,7 +446,7 @@ Your Helm values file (`values-production.yaml`) is the configuration of the con
 helm install beskar7 beskar7/beskar7 \
   --namespace capb7-system \
   --create-namespace \
-  --version 0.15.1 \
+  --version 0.16.0 \
   --values values-production.yaml
 
 # Restore the Secrets first, then the resources
