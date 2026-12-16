@@ -763,6 +763,42 @@ jobs:
           kubectl -n "$name" get machinedeployment "$name-md-0"
         done
 
+        # The default template: kubeadm on a cloud image (no --flavor).
+        export SSH_PUBLIC_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample ci"
+        name=ci-kubeadm
+        kubectl create namespace "$name"
+        clusterctl generate cluster "$name" --infrastructure "beskar7:${OVERRIDE_VERSION}" \
+          --target-namespace "$name" --kubernetes-version v1.34.3 \
+          --control-plane-machine-count 3 --worker-machine-count 1 \
+          --config /tmp/clusterctl.yaml > "/tmp/$name.yaml"
+        # shellcheck disable=SC2016 # a literal ${ is what we look for
+        if grep -q '\${' "/tmp/$name.yaml"; then
+          echo "unresolved clusterctl variable in the $name template:"; grep '\${' "/tmp/$name.yaml"; exit 1
+        fi
+        kubectl apply -f "/tmp/$name.yaml"
+        kubectl -n "$name" get kubeadmcontrolplane "$name-control-plane"
+        kubectl -n "$name" get beskar7cluster "$name"
+        kubectl -n "$name" get machinedeployment "$name-md-0"
+        # The first control-plane Machine's bootstrap data must be what the config
+        # drive takes: cloud-config, rendered by cloud-init's jinja, reading the
+        # node name and provider ID from the drive's meta-data. Nothing is printed:
+        # the data holds the cluster's CA key.
+        secret=
+        for i in $(seq 60); do
+          # No Machine yet makes the jsonpath fail; keep waiting.
+          secret=$(kubectl -n "$name" get machine -l cluster.x-k8s.io/control-plane -o jsonpath='{.items[0].spec.bootstrap.dataSecretName}' 2>/dev/null || true)
+          [ -n "$secret" ] && break
+          sleep 5
+        done
+        [ -n "$secret" ] || { echo "the first control-plane Machine got no bootstrap data"; exit 1; }
+        [ "$(kubectl -n "$name" get secret "$secret" -o jsonpath='{.data.format}' | base64 -d)" = cloud-config ] || { echo "bootstrap data is not cloud-config"; exit 1; }
+        kubectl -n "$name" get secret "$secret" -o jsonpath='{.data.value}' | base64 -d > "/tmp/$name-bootstrap"
+        for want in '## template: jinja' '{{ ds.meta_data.local_hostname }}' '{{ ds.meta_data.provider_id }}' '/etc/kubernetes/manifests/kube-vip.yaml'; do
+          grep -qF "$want" "/tmp/$name-bootstrap" || { echo "bootstrap data lacks: $want"; exit 1; }
+          echo "ok   bootstrap data has: $want"
+        done
+        rm -f "/tmp/$name-bootstrap"
+
     - name: Create clusters from the ClusterClasses
       env:
         GITHUB_TOKEN: ${{ github.token }}
