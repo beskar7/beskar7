@@ -255,20 +255,26 @@ func (s hostSearch) claimSelector(placement labels.Selector) (labels.Selector, e
 	return placement.Add(*req), nil
 }
 
-// claimable reports whether a free host in the search may be claimed. A pool
+// claimable reports whether a free host in the search may be claimed. A host with
+// onboarding policy OnRegistration needs an applied onboarding report first. A pool
 // claim takes only a host whose last release ended in a wipe (HostCleaned=True),
 // since the claim before it may have come from another namespace; the mode alone
 // says nothing about a release that already happened.
 func (s hostSearch) claimable(host *infrav1.PhysicalHost) bool {
-	if host.Spec.ConsumerRef != nil {
+	if !hostFree(host) {
 		return false
 	}
 	return s.pool == "" || conditions.IsTrue(host, infrav1.HostCleanedCondition)
 }
 
-// unwiped reports whether a free host is skipped by a pool search only for want of a wipe.
+// hostFree reports whether no claim holds host and nothing keeps it from being claimed.
+func hostFree(host *infrav1.PhysicalHost) bool {
+	return host.Spec.ConsumerRef == nil && !awaitsOnboardingReport(host)
+}
+
+// unwiped reports whether a free host is skipped by a pool search for want of a wipe.
 func (s hostSearch) unwiped(host *infrav1.PhysicalHost) bool {
-	return s.pool != "" && host.Spec.ConsumerRef == nil && !s.claimable(host)
+	return s.pool != "" && host.Spec.ConsumerRef == nil && !conditions.IsTrue(host, infrav1.HostCleanedCondition)
 }
 
 // claimSearch returns where b7machine may claim a host, or ok=false when its

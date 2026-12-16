@@ -197,6 +197,15 @@ func TestManagerConfigValidate(t *testing.T) {
 			cfg:     managerConfig{controllers: controllersNone, enableHostPools: true},
 			wantErr: "--enable-host-pools contradicts --controllers=none",
 		},
+		{
+			name: "--max-concurrent-host-inspections=0 means no cap",
+			cfg:  managerConfig{controllers: controllersAll, enableLeaderElection: true},
+		},
+		{
+			name:    "rejects a negative --max-concurrent-host-inspections",
+			cfg:     managerConfig{controllers: controllersAll, enableLeaderElection: true, maxConcurrentHostInspections: -1},
+			wantErr: "--max-concurrent-host-inspections=-1 is below 0",
+		},
 	}
 
 	for _, tc := range cases {

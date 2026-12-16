@@ -20,6 +20,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// OnboardingPolicy selects when a host is onboarded.
+// +kubebuilder:validation:Enum=OnDemand;OnRegistration
+type OnboardingPolicy string
+
+const (
+	// OnboardingPolicyOnDemand onboards the host only when spec.inspection.request changes.
+	OnboardingPolicyOnDemand OnboardingPolicy = "OnDemand"
+	// OnboardingPolicyOnRegistration onboards the host on its own once it is Available with no onboarding run.
+	OnboardingPolicyOnRegistration OnboardingPolicy = "OnRegistration"
+)
+
 // InspectionSpec configures onboarding: inspecting an Available, unclaimed host
 // before any claim, so its report is there when a machine with
 // hardwareRequirements `matchAt: Claim` looks for a host.
@@ -40,10 +51,23 @@ type InspectionSpec struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Request string `json:"request,omitempty"`
+
+	// Policy selects when the host is onboarded. OnDemand (the default) runs
+	// only on a new request. OnRegistration also starts one run on its own once
+	// the host is Available, unclaimed and has no onboarding run in
+	// status.inspection.runID: when it is registered, when the policy is set,
+	// and again after a cleaning run drops its report. A run that times out or
+	// fails is not retried on its own. An OnRegistration host is claimable only
+	// once a run has applied its report (HardwareInventoried=True). Runs wait
+	// for a free slot under the manager's --max-concurrent-host-inspections cap.
+	// +kubebuilder:default=OnDemand
+	// +optional
+	Policy OnboardingPolicy `json:"policy,omitempty"`
 }
 
 // InspectionStatus is the state of a host's onboarding runs. It describes the
-// host, not a claim, so releasing a claim leaves it as it is.
+// host, not a claim, so releasing a claim leaves it as it is; only a cleaning
+// run clears its runID.
 type InspectionStatus struct {
 	// Phase is the phase of the last onboarding run: Booting while the host
 	// boots the inspector and the controller waits for its report, then
@@ -73,7 +97,8 @@ type InspectionStatus struct {
 
 	// RunID identifies the last onboarding run. The controller sets a new one
 	// when a run starts, and the run's callback credentials are bound to it.
-	// It is a label, not a secret.
+	// A cleaning run clears it together with the report, so a host with policy
+	// OnRegistration is onboarded again. It is a label, not a secret.
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
@@ -107,6 +132,14 @@ func (h *PhysicalHost) InspectionImageURL() string {
 		return ""
 	}
 	return h.Spec.Inspection.ImageURL
+}
+
+// OnboardingPolicy returns spec.inspection.policy, or OnDemand when unset.
+func (h *PhysicalHost) OnboardingPolicy() OnboardingPolicy {
+	if h.Spec.Inspection == nil || h.Spec.Inspection.Policy == "" {
+		return OnboardingPolicyOnDemand
+	}
+	return h.Spec.Inspection.Policy
 }
 
 // InspectionRequest returns spec.inspection.request.

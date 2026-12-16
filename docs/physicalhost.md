@@ -123,7 +123,7 @@ Without `--cleaning-image-url` (chart value `cleaning.imageURL`), hosts that opt
 
 ## Onboarding
 
-Onboarding inspects an `Available`, unclaimed host through its BMC before any claim, so its report is on `status.inspectionReport` when a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` looks for a host, and asset tooling can read it from the `PhysicalHost`. Set `spec.inspection` and a new `request` to start one run:
+Onboarding inspects an `Available`, unclaimed host through its BMC before any claim, so its report is on `status.inspectionReport` when a `Beskar7Machine` with `hardwareRequirements.matchAt: Claim` looks for a host, and asset tooling can read it from the `PhysicalHost`. Set `spec.inspection` and a new `request` to start one run, or set `policy: OnRegistration` ([Onboarding policy](#onboarding-policy)):
 
 ```yaml
 spec:
@@ -137,13 +137,34 @@ spec:
 3. `/boot` renders the inspector from the run's image URL with `beskar7.mode=inspect` and none of a claim's parameters. The inspector posts its report to `/inspection` with the run's token, the only route that token opens, and powers off (contract §9.4).
 4. The controller applies the report to `status.inspectionReport` (`HardwareInventoried=True`, `InventoryComplete`, phase `Complete`), clears the boot override, forces the host off (the inspector ignores ACPI), removes the run's token and nonce from the Secret and makes the host `Available`. A report is applied at most 2 minutes after the run's token expired, so nothing signed with it counts once the run is over. The claim's own `inspectionPhase` and `HostInspected` are left alone.
 
-A run that reports nothing within `--onboarding-timeout` (default `10m`, chart value `onboarding.timeout`) is ended the same way without a report: phase `Timeout`, `HardwareInventoried=False`, `OnboardingTimedOut`. An inspector older than contract `v4.5` never reports in inspect mode, so its run always ends here. If the BMC refuses the PXE boot or the power-on, the run ends at once with phase `Failed` and `OnboardingFailed`; after a refused power-on the controller still clears the boot override and tries to force the host off, since the BMC may have acted despite the error. A report already on the host stays in every case. Set a new `request` to try again; the controller never retries by itself.
+A run that reports nothing within `--onboarding-timeout` (default `10m`, chart value `onboarding.timeout`) is ended the same way without a report: phase `Timeout`, `HardwareInventoried=False`, `OnboardingTimedOut`. An inspector older than contract `v4.5` never reports in inspect mode, so its run always ends here. If the BMC refuses the PXE boot or the power-on, the run ends at once with phase `Failed` and `OnboardingFailed`. A passing fault is not a refusal: on a connection error, a timeout or HTTP `502`, `503` or `504` the run stays `Booting`, `RedfishConnectionReady=False` (`BMCUnreachable`) says why, and the controller tries the same boot again every 15 seconds, with no limit, as for any BMC outage. After a refused power-on the controller still clears the boot override and tries to force the host off, since the BMC may have acted despite the error. A report already on the host stays in every case. Set a new `request` to try again; the controller never retries by itself.
 
 `request` acts only on an `Available`, unclaimed host. On a claimed host, a host that is `Cleaning` or held after a failed wipe, or during a run, a new value is recorded in `status.inspection.observedRequest`, `status.inspection.message` says why, the controller emits an `OnboardingRequestIgnored` Warning event with the reason and the host's state (again if the status write conflicts), and it never starts a run later. The controller reads `request` once the host's BMC answers.
 
 A run is held through a BMC outage: the host stays `Onboarding`, and the first report that arrives meanwhile is applied (a run takes one report; any later one is refused), but the host goes back to `Available` only once the controller has forced it off. Removing `spec.inspection` during a run ends it the same way and removes `HardwareInventoried`. A host claimed during a run, which the write in step 1 rules out except by hand, gets no power action: the run ends `Failed` and the claim takes the host. A paused host (`cluster.x-k8s.io/paused`) starts no run, and a run in progress waits, its timeout checked once it is unpaused.
 
-A cleaning run drops the report it wipes the disks under, which sets `HardwareInventoried=False`, `ReportCleared`.
+A cleaning run drops the report it wipes the disks under, which sets `HardwareInventoried=False`, `ReportCleared`, and clears `status.inspection.runID`. It keeps `status.inspection.observedRequest`, so a `request` set earlier does not start a run.
+
+### Onboarding policy
+
+`spec.inspection.policy` says when a host is onboarded. `OnDemand`, the default, runs only on a new `request`, as above. `OnRegistration` also starts one run on its own once the host is `Available` and unclaimed and `status.inspection.runID` is empty:
+
+```yaml
+spec:
+  inspection:
+    imageURL: http://images.example.com/inspector
+    policy: OnRegistration   # onboard on its own; default OnDemand
+```
+
+So an `OnRegistration` host is onboarded when it is registered, when an existing host gets the policy and has no run yet, and again after each cleaning run, since that clears `runID`. A run that ends `Timeout` or `Failed` keeps its `runID`, so it is not retried on its own; set a new `request` to try again.
+
+An `OnRegistration` host is claimable only once an onboarding run has applied its report (`HardwareInventoried=True`). Before its run, during it, after a cleaning run, and after a run that ends `Timeout` or `Failed`, claims skip it. A waiting `Beskar7Machine` says why in its `PhysicalHostAssociated` condition (`... skipped because they wait for their onboarding run`, or `... because their onboarding run did not report`) and is woken as soon as the host is `Available` again. After a failed run, fix the cause and set a new `request`, or set `policy: OnDemand` to use the host without a report. With the cap, hosts become claimable only as fast as their runs go through; keep `OnDemand` for hosts that must be claimable at once.
+
+### Onboarding cap
+
+`--max-concurrent-host-inspections` (default `5`, chart value `onboarding.maxConcurrent`) caps how many onboarding runs are in progress at once, so registering many hosts together does not boot them all into the inspector at the same time. It counts every run, on `request` or by policy, across all the hosts the manager watches. A run held by a BMC outage (`RedfishConnectionReady=False`) or a pause boots nothing, so it does not count until its BMC answers or the pause ends; the count can then go over the cap for a while. Cleaning runs are not counted. `0` means no cap; a value below `0` stops the manager at startup.
+
+A host over the cap stays `Available` and waits: its `request` is not used up, `status.inspection.message` says `Waiting for a free onboarding slot (N/N running)`, a `Normal` event `OnboardingWaiting` (action `Onboard`) is emitted once when it starts waiting, and the controller looks at it again every 30 seconds. The count comes from the controller's cache plus the runs the manager has just started that the cache does not show yet, so it needs no extra API calls. A run the manager started is counted that way for up to a minute, so the count is exact, with any `--max-concurrent-reconciles`, as long as the cache catches up within a minute. After a manager restart it is rebuilt from the cache.
 
 `clusterctl move` drops `status`, and with it `status.inspection.observedRequest`, so a host whose `spec.inspection.request` is set runs once more on the target, as soon as it is `Available` and its BMC answers. The run writes no disk, so this is harmless; clear `request` before the move if you don't want it.
 

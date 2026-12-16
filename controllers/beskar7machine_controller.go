@@ -627,7 +627,7 @@ func hostBecameClaimable() predicate.Funcs {
 // findAndClaimOrGetAssociatedHost would take.
 func hostClaimable(o client.Object) bool {
 	h, ok := o.(*infrav1.PhysicalHost)
-	return ok && h.Status.State == infrav1.StateAvailable && h.Spec.ConsumerRef == nil && !hostWaitingForNetworkData(h)
+	return ok && h.Status.State == infrav1.StateAvailable && hostFree(h) && !hostWaitingForNetworkData(h)
 }
 
 // AvailablePhysicalHostToWaitingBeskar7Machines maps a PhysicalHost that has

@@ -362,6 +362,62 @@ var _ = Describe("Claim-time hardware matching (hardwareRequirements.matchAt: Cl
 		Expect(consumerOf(c, "b-short")).To(BeFalse())
 	})
 
+	// onRegistrationHost is an Available host with policy OnRegistration after an onboarding run that ended in phase;
+	// an empty phase means no run yet.
+	onRegistrationHost := func(name string, phase infrav1.InspectionPhase) *infrav1.PhysicalHost {
+		h := host(name, "", nil)
+		h.Spec.Inspection = &infrav1.InspectionSpec{
+			ImageURL: "http://boot/inspector",
+			Policy:   infrav1.OnboardingPolicyOnRegistration,
+		}
+		if phase == "" {
+			return h
+		}
+		h.Status.Inspection = &infrav1.InspectionStatus{Phase: phase, RunID: "run-1"}
+		if phase == infrav1.InspectionPhaseComplete {
+			h.Status.InspectionReport = goodReport()
+			setTrue(h, infrav1.HardwareInventoriedCondition, infrav1.InventoryCompleteReason)
+			return h
+		}
+		setFalse(h, infrav1.HardwareInventoriedCondition, infrav1.OnboardingTimedOutReason, "no report")
+		return h
+	}
+
+	waitMessage := func(c client.Client) string {
+		r := reconcilerFor(c)
+		b7m := machineWith(nil)
+		_, err := r.reconcileNormal(context.Background(), r.Log, b7m, &clusterv1.Machine{Spec: clusterv1.MachineSpec{ClusterName: "fake-cluster"}})
+		Expect(err).NotTo(HaveOccurred())
+		cond := conditions.Get(b7m, infrav1.PhysicalHostAssociatedCondition)
+		Expect(cond.Reason).To(Equal(infrav1.WaitingForPhysicalHostReason))
+		return cond.Message
+	}
+
+	It("does not claim a host due for onboarding, and names it in the wait", func() {
+		c := newClientWith(onRegistrationHost("a-due", ""))
+
+		Expect(waitMessage(c)).To(ContainSubstring("1 Available PhysicalHost(s) skipped because they wait for their onboarding run"))
+		Expect(consumerOf(c, "a-due")).To(BeFalse())
+	})
+
+	It("does not claim a host whose onboarding run timed out, and names it in the wait", func() {
+		c := newClientWith(onRegistrationHost("a-timed-out", infrav1.InspectionPhaseTimeout))
+
+		Expect(waitMessage(c)).To(ContainSubstring("1 Available PhysicalHost(s) skipped because their onboarding run did not report"))
+		Expect(consumerOf(c, "a-timed-out")).To(BeFalse())
+	})
+
+	It("claims a host with policy OnRegistration once its onboarding run has applied its report", func() {
+		c := newClientWith(onRegistrationHost("a-onboarded", infrav1.InspectionPhaseComplete))
+		r := reconcilerFor(c)
+
+		got, _, err := r.findAndClaimOrGetAssociatedHost(context.Background(), r.Log, machineWith(nil), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).NotTo(BeNil())
+		Expect(got.Name).To(Equal("a-onboarded"))
+		Expect(consumerOf(c, "a-onboarded")).To(BeTrue())
+	})
+
 	It("names the hardware constraint even when the inventory is empty", func() {
 		r := reconcilerFor(newClientWith())
 		b7m := machineWith(claimReqs(infrav1.HardwareMatchAtClaim))

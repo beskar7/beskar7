@@ -312,3 +312,32 @@ func TestHostClaimableIgnoresCleaningStates(t *testing.T) {
 		t.Fatal("cleaned Available host is not claimable, want claimable")
 	}
 }
+
+// TestHostBecameClaimableOnOnboarding proves an Available host wakes waiting machines when it stops awaiting an
+// onboarding report: its policy goes back to OnDemand, or its run applies a report.
+func TestHostBecameClaimableOnOnboarding(t *testing.T) {
+	awaiting := &infrav1.PhysicalHost{
+		ObjectMeta: metav1.ObjectMeta{Name: "h", Namespace: "default"},
+		Spec: infrav1.PhysicalHostSpec{
+			Inspection: &infrav1.InspectionSpec{
+				ImageURL: "http://boot/inspector",
+				Policy:   infrav1.OnboardingPolicyOnRegistration,
+			},
+		},
+		Status: infrav1.PhysicalHostStatus{State: infrav1.StateAvailable},
+	}
+	onDemand := awaiting.DeepCopy()
+	onDemand.Spec.Inspection.Policy = infrav1.OnboardingPolicyOnDemand
+	inventoried := awaiting.DeepCopy()
+	setTrue(inventoried, infrav1.HardwareInventoriedCondition, infrav1.InventoryCompleteReason)
+
+	p := hostBecameClaimable()
+	if p.Create(event.CreateEvent{Object: awaiting}) {
+		t.Fatal("a host awaiting its onboarding report wakes waiting machines, want not")
+	}
+	for name, host := range map[string]*infrav1.PhysicalHost{"policy OnDemand": onDemand, "report applied": inventoried} {
+		if !p.Update(event.UpdateEvent{ObjectOld: awaiting, ObjectNew: host}) {
+			t.Fatalf("%s: the host does not wake waiting machines, want it to", name)
+		}
+	}
+}

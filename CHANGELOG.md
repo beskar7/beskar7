@@ -18,6 +18,24 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   network yourself; see [Cluster templates](docs/cluster-templates.md). New variables `SSH_PUBLIC_KEY`, `POD_CIDR`,
   `SERVICE_CIDR` and `KUBE_VIP_IMAGE`. CI renders and applies it and checks the first control-plane Machine's bootstrap
   data.
+- **Onboarding policy (#290).** `PhysicalHost.spec.inspection.policy: OnRegistration` starts one onboarding run on its
+  own once the host is `Available` with no run in `status.inspection.runID`, and again after each cleaning run, which
+  now clears `runID`. Such a host is claimable only once a run has applied its report (`HardwareInventoried=True`); a
+  waiting `Beskar7Machine` says why. A run that ends `Timeout` or `Failed` is not retried on its own. `OnDemand`, the
+  default, keeps today's behaviour.
+- **`--max-concurrent-host-inspections` (#290)** caps the onboarding runs in progress at once (default `5`, `0` means
+  no cap, chart value `onboarding.maxConcurrent`). A host over the cap stays `Available` and waits, with an
+  `OnboardingWaiting` event when it starts waiting. A run held by a BMC
+  outage or a pause does not count.
+- **A passing BMC fault no longer fails an onboarding run (#290).** A connection error, a timeout or HTTP 502, 503 or
+  504 on the run's PXE boot or power-on keeps the run `Booting` with `RedfishConnectionReady=False`, and the boot is
+  tried again every 15 seconds. Any other BMC error still ends the run `Failed`.
+
+### Changed
+
+- **The onboarding cap holds back `spec.inspection.request` runs too (#290).** With the default of 5, a new request on
+  a sixth host waits for a free slot instead of starting at once; it is not used up while it waits. Set
+  `onboarding.maxConcurrent: 0` to keep the old behaviour.
 
 ## [v0.16.0] - 2026-12-15
 

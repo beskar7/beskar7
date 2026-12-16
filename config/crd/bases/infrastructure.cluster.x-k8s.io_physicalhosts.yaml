@@ -90,6 +90,12 @@ spec:
                   imageURL:
                     pattern: ^https?://[^\s]+$
                     type: string
+                  policy:
+                    default: OnDemand
+                    enum:
+                    - OnDemand
+                    - OnRegistration
+                    type: string
                   request:
                     maxLength: 253
                     type: string

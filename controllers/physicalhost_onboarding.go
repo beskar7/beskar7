@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
 // Onboarding run of an unclaimed host: Available -> Onboarding -> Available.
@@ -45,6 +46,8 @@ const (
 	eventOnboardingFailed   = "OnboardingFailed"
 
 	eventOnboardingRequestIgnored = "OnboardingRequestIgnored"
+	// eventOnboardingWaiting marks a host that wants a run and waits for a free slot under the cap.
+	eventOnboardingWaiting = "OnboardingWaiting"
 
 	// eventActionOnboard is the action of every onboarding event.
 	eventActionOnboard = "Onboard"
@@ -67,10 +70,21 @@ func onboardingRequested(host *infrav1.PhysicalHost) bool {
 	return request != "" && request != host.ObservedInspectionRequest()
 }
 
-// mayStartOnboarding reports whether a new request starts a run on host: it is Available, unclaimed and not deleted.
+// autoOnboardingDue reports whether host has policy OnRegistration and no onboarding run in status.inspection.runID.
+func autoOnboardingDue(host *infrav1.PhysicalHost) bool {
+	return host.OnboardingPolicy() == infrav1.OnboardingPolicyOnRegistration && host.InspectionRunID() == ""
+}
+
+// awaitsOnboardingReport reports whether host has policy OnRegistration and no applied onboarding report.
+func awaitsOnboardingReport(host *infrav1.PhysicalHost) bool {
+	return host.OnboardingPolicy() == infrav1.OnboardingPolicyOnRegistration &&
+		!conditions.IsTrue(host, infrav1.HardwareInventoriedCondition)
+}
+
+// mayStartOnboarding reports whether host starts a run now: Available, unclaimed, not deleted, and requested or due.
 func mayStartOnboarding(host *infrav1.PhysicalHost) bool {
 	return host.DeletionTimestamp.IsZero() && host.Spec.ConsumerRef == nil &&
-		host.Status.State == infrav1.StateAvailable && onboardingRequested(host)
+		host.Status.State == infrav1.StateAvailable && (onboardingRequested(host) || autoOnboardingDue(host))
 }
 
 // onboardingBlocker returns why a new request cannot start a run on host, or "" when it may.
@@ -245,9 +259,16 @@ func (r *PhysicalHostReconciler) powerOnForOnboarding(ctx context.Context, pass 
 	}
 	setBootstrapMirror(host, creds)
 	if err := pass.Redfish.SetBootSourcePXE(ctx); err != nil {
+		if internalredfish.IsTransientConnectionError(err) {
+			return r.retryTransientRedfishFailure(logger, host, err), nil
+		}
 		return r.failOnboarding(ctx, pass, fmt.Sprintf("Cannot set a one-time PXE boot: %v", err))
 	}
 	if err := r.powerOnForRun(ctx, pass); err != nil {
+		// A passing BMC fault keeps the run Booting; the next pass boots it again.
+		if internalredfish.IsTransientConnectionError(err) {
+			return r.retryTransientRedfishFailure(logger, host, err), nil
+		}
 		// The BMC may have acted despite the error, and the boot override is set.
 		if offErr := r.powerOffAfterRun(ctx, pass); offErr != nil {
 			logger.Info("Could not force the host off after a failed power-on; continuing", "err", offErr.Error())

@@ -149,13 +149,17 @@ func (r *PhysicalHostReconciler) hostReadBehind(ctx context.Context, host *infra
 }
 
 // enterCleaning puts host at the start of a cleaning run and drops its inspection report: the claim run's
-// inspector was the claimant's choice, and the next claim may come through a pool (matchAt: Claim).
+// inspector was the claimant's choice, and the next claim may come through a pool (matchAt: Claim). It also
+// clears the onboarding run ID, so policy OnRegistration onboards the host again; observedRequest stays.
 func enterCleaning(host *infrav1.PhysicalHost) {
 	if host.Status.InspectionReport != nil && conditions.Get(host, infrav1.HardwareInventoriedCondition) != nil {
 		setFalse(host, infrav1.HardwareInventoriedCondition, infrav1.ReportClearedReason,
 			"The cleaning run dropped the inspection report")
 	}
 	host.Status.InspectionReport = nil
+	if host.Status.Inspection != nil {
+		host.Status.Inspection.RunID = ""
+	}
 	host.Status.State = infrav1.StateCleaning
 	host.Status.Ready = false
 	host.Status.ErrorMessage = ""
