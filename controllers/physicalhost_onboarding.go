@@ -288,7 +288,7 @@ func (r *PhysicalHostReconciler) powerOnForOnboarding(ctx context.Context, pass 
 }
 
 // retryOnboardingBoot retries a boot the BMC refused with a transient error, until the onboarding timeout
-// has passed since the run started; then it ends the run as Timeout.
+// has passed on the run's boot clock; then it ends the run as Timeout.
 func (r *PhysicalHostReconciler) retryOnboardingBoot(ctx context.Context, pass hostRunPass, bootErr error) (ctrl.Result, error) {
 	host, logger := pass.Host, pass.Logger
 	timeout := r.onboardingTimeout()

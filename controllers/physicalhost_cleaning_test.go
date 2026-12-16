@@ -448,6 +448,27 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
 			Expect(conditions.IsTrue(host, infrav1.InspectorBootedCondition)).To(BeTrue())
 		})
+
+		It("gives a cleaning run that waited out an unreachable BMC the whole timeout again", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := releasedHost("clean-boot-after-outage", infrav1.CleaningModeMetadata)
+			reconcileFailing(r, key)
+			ageBootClock(key, 2*time.Minute)
+
+			By("removing the boot clock while the BMC does not answer")
+			r.RedfishClientFactory = (&bmcGate{reachable: false}).factory()
+			reconcile(r, key)
+			Expect(conditions.Get(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeNil())
+
+			By("retrying a boot the BMC refuses once it is back, on a fresh clock")
+			r.RedfishClientFactory = fixedBMC(bmc)
+			reconcileFailing(r, key)
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second))
+		})
 	})
 
 	It("makes the host Available without a wipe when the owner sets spec.cleaning.mode Disabled mid-run", func() {

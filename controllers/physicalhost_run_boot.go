@@ -30,7 +30,8 @@ import (
 	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
-// Boot clock of an onboarding or cleaning run: the lastTransitionTime of InspectorBooted=False.
+// Boot clock of an onboarding or cleaning run: the lastTransitionTime of InspectorBooted=False. It starts with
+// the run and starts again at the first refused boot after an outage of the BMC.
 
 const (
 	bootPendingMessage = "Waiting for the BMC to boot the inspector"
@@ -49,7 +50,7 @@ func markInspectorBooted(host *infrav1.PhysicalHost) {
 	setTrue(host, infrav1.InspectorBootedCondition, infrav1.InspectorBootedReason)
 }
 
-// stopBootClock removes InspectorBooted from a run that ends before its boot went through, for any other reason.
+// stopBootClock removes a pending InspectorBooted, when the run ends before its boot or waits out a BMC outage.
 func stopBootClock(host *infrav1.PhysicalHost) {
 	if bootPending(host) != nil {
 		conditions.Delete(host, infrav1.InspectorBootedCondition)
@@ -73,10 +74,10 @@ func bootPending(host *infrav1.PhysicalHost) *metav1.Condition {
 	return c
 }
 
-// bootTimedOut records a failed boot attempt and reports whether timeout has passed since the run started.
+// bootTimedOut records a failed boot attempt and reports whether timeout has passed on the run's boot clock.
 func bootTimedOut(host *infrav1.PhysicalHost, err error, timeout time.Duration) bool {
 	if bootPending(host) == nil {
-		// A run started before the condition existed counts from its first failed attempt.
+		// A run after a BMC outage, or started before the condition existed, counts from its first failed attempt.
 		startBootClock(host)
 	}
 	setFalse(host, infrav1.InspectorBootedCondition, infrav1.BootPendingReason, bootRefusedMessage)

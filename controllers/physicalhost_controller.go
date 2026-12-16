@@ -373,6 +373,8 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		internalmetrics.RecordError("physicalhost", physicalHost.Namespace, internalmetrics.ErrorTypeConnection)
 		if internalredfish.IsTransientConnectionError(err) {
 			r.applyRunAnnotations(ctx, logger, physicalHost)
+			// Time the BMC does not answer does not count against the run's boot.
+			stopBootClock(physicalHost)
 			return r.retryTransientRedfishFailure(logger, physicalHost, err), nil
 		}
 		r.applyRunAnnotations(ctx, logger, physicalHost)
@@ -399,6 +401,8 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		// the same network-level failure as above, retried the same way.
 		if internalredfish.IsTransientConnectionError(err) {
 			r.applyRunAnnotations(ctx, logger, physicalHost)
+			// Time the BMC does not answer does not count against the run's boot.
+			stopBootClock(physicalHost)
 			return r.retryTransientRedfishFailure(logger, physicalHost, err), nil
 		}
 		r.applyRunAnnotations(ctx, logger, physicalHost)

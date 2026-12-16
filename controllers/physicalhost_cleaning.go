@@ -274,7 +274,7 @@ func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass hostR
 }
 
 // retryCleaningBoot returns a failed boot for the workqueue to retry, until the cleaning timeout has passed
-// since the run started; then it holds the host in Error.
+// on the run's boot clock; then it holds the host in Error.
 func (r *PhysicalHostReconciler) retryCleaningBoot(ctx context.Context, pass hostRunPass, bootErr error) (ctrl.Result, error) {
 	host := pass.Host
 	timeout := r.CleaningTimeout

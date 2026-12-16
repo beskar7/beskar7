@@ -674,7 +674,8 @@ const (
 const (
 	// InspectorBootedCondition reports whether the BMC accepted the run's boot.
 	// While it is False with BootPendingReason, its lastTransitionTime is when
-	// the run started, and the run ends once its timeout has passed since then.
+	// the run started, or the first refused boot after a BMC outage, and the run
+	// ends once its timeout has passed since then.
 	InspectorBootedCondition = "InspectorBooted"
 
 	// InspectorBootedReason marks InspectorBooted=True: the power-on went through.

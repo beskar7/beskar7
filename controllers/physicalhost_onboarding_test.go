@@ -578,16 +578,29 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootTimedOutReason))
 		})
 
-		It("gives a run that waited out an unreachable BMC a fresh boot attempt", func() {
+		It("gives a run that waited out an unreachable BMC the whole timeout again", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = unavailable
 			r := newReconciler()
 			key := pendingHost(r, "boot-after-outage")
-			r.RedfishClientFactory = failingBMC(refusedConnection(fixtureOnboardingAddress))
 			reconcile(r, key)
 			ageBootClock(key, 2*time.Minute)
 
+			By("removing the boot clock while the BMC does not answer")
+			r.RedfishClientFactory = failingBMC(refusedConnection(fixtureOnboardingAddress))
+			reconcile(r, key)
+			Expect(conditions.Get(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeNil())
+
+			By("retrying a boot the BMC refuses once it is back, on a fresh clock")
 			r.RedfishClientFactory = fixedBMC(bmc)
-			host := reconcileUntil(r, key, powered)
+			reconcile(r, key)
+			host := getPhysicalHost(key)
 			Expect(host.Status.State).To(Equal(infrav1.StateOnboarding))
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second))
+
+			delete(bmc.ShouldFail, "SetBootSourcePXE")
+			host = reconcileUntil(r, key, powered)
 			Expect(conditions.IsTrue(host, infrav1.InspectorBootedCondition)).To(BeTrue())
 		})
 
