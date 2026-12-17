@@ -42,6 +42,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **The onboarding cap holds back `spec.inspection.request` runs too (#290).** With the default of 5, a new request on
   a sixth host waits for a free slot instead of starting at once; it is not used up while it waits. Set
   `onboarding.maxConcurrent: 0` to keep the old behaviour.
+- **A cleaning boot refused with a passing BMC fault is retried every 15 seconds.** On a connection error, a timeout
+  or HTTP 502, 503 or 504 on the PXE boot or power-on, the cleaning run is retried like any BMC outage, with
+  `RedfishConnectionReady=False` (`BMCUnreachable`), instead of with a delay that grew to 30 minutes. A long
+  `--cleaning-timeout` now ends the run on time. Any other BMC error keeps the growing delay.
 
 ## [v0.16.0] - 2026-12-15
 

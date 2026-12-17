@@ -33,6 +33,7 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
 	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
 // Cleaning run of a released host: released -> Cleaning -> Available, or -> Error (held).
@@ -273,12 +274,15 @@ func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass hostR
 	return ctrl.Result{RequeueAfter: cleaningPollInterval}, nil
 }
 
-// retryCleaningBoot returns a failed boot for the workqueue to retry, until the cleaning timeout has passed
-// on the run's boot clock; then it holds the host in Error.
+// retryCleaningBoot retries a failed boot until the cleaning timeout has passed on the run's boot clock; then it
+// holds the host in Error. A transient error is retried at the flat BMC interval, any other by the workqueue.
 func (r *PhysicalHostReconciler) retryCleaningBoot(ctx context.Context, pass hostRunPass, bootErr error) (ctrl.Result, error) {
 	host := pass.Host
 	timeout := r.CleaningTimeout
 	if !bootTimedOut(host, bootErr, timeout) {
+		if internalredfish.IsTransientConnectionError(bootErr) {
+			return r.retryTransientRedfishFailure(pass.Logger, host, bootErr), nil
+		}
 		return ctrl.Result{}, bootErr
 	}
 	r.powerOffAfterRefusedBoot(ctx, pass)
