@@ -133,7 +133,7 @@ and `clusterclass`), or the `Kairos` ones.
 | `CONTROL_PLANE_ENDPOINT_PORT` | `6443` | all | Port of the Kubernetes API. |
 | `CONTROL_PLANE_VIP_INTERFACE` | required | all | Interface kube-vip announces the VIP on, identical on every control-plane host (check with `ip link` on the image). The Kairos templates ignore it with one replica, but still require it. |
 | `INSPECTION_IMAGE_URL` | required | all | Base URL of the inspection image (`vmlinuz` and `initrd.img`). |
-| `TARGET_IMAGE_URL` | required | all | URL of the raw image for the target disk: a kubeadm cloud image or a Kairos image. |
+| `TARGET_IMAGE_URL` | required | all | URL of the raw image for the target disk: a kubeadm cloud image or a Kairos image. `http(s)://`, or `oci://` with an inspector at contract `v5.2` or later. |
 | `TARGET_IMAGE_DIGEST` | required | all | `sha256:<hex>` digest of that image. |
 | `SSH_PUBLIC_KEY` | required | kubeadm | SSH public key for the `capb7` user, which has passwordless sudo. |
 | `POD_CIDR` | `10.244.0.0/16` | kubeadm | Pod network. It must not overlap the hosts' network or `SERVICE_CIDR`. |

@@ -37,6 +37,8 @@ import (
 const (
 	contractV45 = "v4.5"
 	contractV5  = "v5"
+
+	ociTestImageURL = "oci://registry.example.invalid:5000/images/kairos:v1"
 )
 
 func TestRecordableContractVersion(t *testing.T) {
@@ -63,39 +65,69 @@ func TestRecordableContractVersion(t *testing.T) {
 	}
 }
 
-func TestReportSupportsGenericLayout(t *testing.T) {
+func TestInspectorRequirement_MetBy(t *testing.T) {
+	generic := infrav1.Beskar7MachineSpec{TargetImageLayout: infrav1.TargetImageLayoutGeneric}
+	oci := infrav1.Beskar7MachineSpec{TargetImageURL: ociTestImageURL}
+	ociGeneric := infrav1.Beskar7MachineSpec{
+		TargetImageURL:    ociTestImageURL,
+		TargetImageLayout: infrav1.TargetImageLayoutGeneric,
+	}
 	cases := map[string]struct {
-		report *infrav1.InspectionReport
-		want   bool
+		version string
+		generic bool
+		oci     bool
 	}{
-		"no report":                  {},
-		"report without the version": {report: &infrav1.InspectionReport{}},
-		"v4.5":                       {report: &infrav1.InspectionReport{ContractVersion: contractV45}},
-		"v5":                         {report: &infrav1.InspectionReport{ContractVersion: contractV5}, want: true},
-		"v5.1":                       {report: &infrav1.InspectionReport{ContractVersion: "v5.1"}, want: true},
-		"v6":                         {report: &infrav1.InspectionReport{ContractVersion: "v6"}, want: true},
-		"unparsable":                 {report: &infrav1.InspectionReport{ContractVersion: "five"}},
+		"not declared": {},
+		"unparsable":   {version: "five"},
+		"v4.5":         {version: contractV45},
+		"v4.9":         {version: "v4.9"},
+		"v5":           {version: contractV5, generic: true},
+		"v5.1":         {version: "v5.1", generic: true},
+		"v5.1.9":       {version: "v5.1.9", generic: true},
+		"v5.2":         {version: contractV52, generic: true, oci: true},
+		"v5.2.1":       {version: "v5.2.1", generic: true, oci: true},
+		"v5.10":        {version: "v5.10", generic: true, oci: true},
+		"v6":           {version: "v6", generic: true, oci: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			NewWithT(t).Expect(reportSupportsGenericLayout(tc.report)).To(Equal(tc.want))
+			g := NewWithT(t)
+			report := &infrav1.InspectionReport{ContractVersion: tc.version}
+			g.Expect(requirementMet(t, &generic, report)).To(Equal(tc.generic), "Generic")
+			g.Expect(requirementMet(t, &oci, report)).To(Equal(tc.oci), "oci")
+			g.Expect(requirementMet(t, &ociGeneric, report)).To(Equal(tc.oci), "oci with Generic")
 		})
 	}
+
+	g := NewWithT(t)
+	g.Expect(requirementMet(t, &generic, nil)).To(BeFalse(), "no report")
+	_, needed := inspectorRequirementOf(&infrav1.Beskar7MachineSpec{TargetImageURL: goldenBootTargetImageURL})
+	g.Expect(needed).To(BeFalse(), "a Kairos machine on an http image takes any inspector")
 }
 
-func TestGenericBootstrapAllowed_NeedsThisRunsReport(t *testing.T) {
+// requirementMet resolves the requirement of spec, which must have one, against report.
+func requirementMet(t *testing.T, spec *infrav1.Beskar7MachineSpec, report *infrav1.InspectionReport) bool {
+	t.Helper()
+	requirement, needed := inspectorRequirementOf(spec)
+	NewWithT(t).Expect(needed).To(BeTrue())
+	return requirement.metBy(report)
+}
+
+func TestInspectorContractAllowsBootstrap_NeedsThisRunsReport(t *testing.T) {
 	g := NewWithT(t)
+	spec := &infrav1.Beskar7MachineSpec{TargetImageLayout: infrav1.TargetImageLayoutGeneric}
 	host := &infrav1.PhysicalHost{}
 	host.Status.InspectionReport = &infrav1.InspectionReport{ContractVersion: contractV5}
 
 	host.Status.InspectionPhase = infrav1.InspectionPhaseBooting
-	g.Expect(genericBootstrapAllowed(host)).To(BeFalse(), "a report from before this run's boot must not open /bootstrap")
+	g.Expect(inspectorContractAllowsBootstrap(spec, host)).
+		To(BeFalse(), "a report from before this run's boot must not open /bootstrap")
 
 	host.Status.InspectionPhase = infrav1.InspectionPhaseComplete
-	g.Expect(genericBootstrapAllowed(host)).To(BeTrue())
+	g.Expect(inspectorContractAllowsBootstrap(spec, host)).To(BeTrue())
 
 	host.Status.InspectionReport.ContractVersion = contractV45
-	g.Expect(genericBootstrapAllowed(host)).To(BeFalse())
+	g.Expect(inspectorContractAllowsBootstrap(spec, host)).To(BeFalse())
 }
 
 func TestBuildInspectionReport_RecordsOnlyAWellFormedContractVersion(t *testing.T) {
@@ -120,6 +152,29 @@ func TestValidateInspectionReport_FailsAGenericMachineOnAnOldInspector(t *testin
 			g.Expect(isTerminallyFailed(b7m)).To(BeTrue())
 			g.Expect(b7m.Status.Conditions).To(ContainElement(HaveField("Reason", infrav1.InspectorContractUnsupportedReason)))
 		})
+	}
+}
+
+func TestValidateInspectionReport_FailsAnOCIMachineOnAnOldInspector(t *testing.T) {
+	for _, layout := range []infrav1.TargetImageLayout{infrav1.TargetImageLayoutKairos, infrav1.TargetImageLayoutGeneric} {
+		for _, version := range []string{"", contractV45, contractV5, "v5.1"} {
+			t.Run(string(layout)+" contractVersion "+version, func(t *testing.T) {
+				g := NewWithT(t)
+				b7m, _ := layoutTestMachines(layout)
+				b7m.Spec.TargetImageURL = ociTestImageURL
+				host := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: "oci-host", Namespace: b7m.Namespace}}
+				host.Status.InspectionReport = &infrav1.InspectionReport{ContractVersion: version}
+
+				result, err := (&Beskar7MachineReconciler{}).validateInspectionReport(t.Context(), ctrl.Log, b7m, host)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(result.IsZero()).To(BeTrue())
+				g.Expect(isTerminallyFailed(b7m)).To(BeTrue())
+				g.Expect(b7m.Status.Conditions).To(ContainElement(And(
+					HaveField("Reason", infrav1.InspectorContractUnsupportedReason),
+					HaveField("Message", ContainSubstring("oci:// targetImageURL needs an inspector at contract v5.2")),
+				)))
+			})
+		}
 	}
 }
 
@@ -213,6 +268,33 @@ var _ = Describe("Bootstrap GET handler, Generic layout gate (contract v5 §4.3)
 	It("serves a Generic machine once this run's report declared v5", func() {
 		setLayout(infrav1.TargetImageLayoutGeneric)
 		setReport(infrav1.InspectionPhaseComplete, contractV5)
+		w := serve()
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).To(ContainSubstring(gateMarker))
+	})
+
+	// setOCIImage points the machine at an OCI image, which targetImageURL allows in place.
+	setOCIImage := func() {
+		fresh := &infrav1.Beskar7Machine{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(b7m), fresh)).To(Succeed())
+		fresh.Spec.TargetImageURL = ociTestImageURL
+		Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
+	}
+
+	It("holds an OCI machine until the host has a report", func() {
+		setOCIImage()
+		Expect(serve().Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("never serves an OCI machine to an inspector that declared less than v5.2", func() {
+		setOCIImage()
+		setReport(infrav1.InspectionPhaseComplete, contractV5)
+		Expect(serve().Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("serves an OCI machine once this run's report declared v5.2", func() {
+		setOCIImage()
+		setReport(infrav1.InspectionPhaseComplete, contractV52)
 		w := serve()
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(w.Body.String()).To(ContainSubstring(gateMarker))
