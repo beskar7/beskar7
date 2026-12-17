@@ -300,7 +300,13 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	r.startCleaningOnRelease(logger, physicalHost)
 	forgetCleaningOnClaim(physicalHost)
 	forgetBootOnClaim(physicalHost)
-	r.applyCleaningRequest(logger, physicalHost)
+	retried, err := r.applyCleaningRequest(ctx, logger, physicalHost)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if retried {
+		return ctrl.Result{RequeueAfter: requeueShortly}, nil
+	}
 	r.applyCleanFailedRequestAnnotation(ctx, logger, physicalHost)
 	r.applyCleanedRequestAnnotation(ctx, logger, physicalHost)
 
