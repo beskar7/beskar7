@@ -49,9 +49,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
-- **A cleaning run retried after a boot timeout gets the whole `--cleaning-timeout` again.** A new
+- **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
   `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
-  `CleaningTimedOut` on its second refused boot. The retry now saves its new boot clock first and boots one pass later.
+  `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
+  such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
+  now saves its new boot clock first and boots one pass later.
 
 ## [v0.16.0] - 2026-12-15
 

@@ -31,7 +31,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/cluster-api/util/conditions"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // adoptProvisionedClaim recognises a host that already reached Ready under its
@@ -389,10 +388,8 @@ func (r *PhysicalHostReconciler) applyCleaningRequest(ctx context.Context, logge
 		return false, nil
 	}
 	enterCleaning(host)
-	// Saved on its own, since the patch helper would keep the failed run's boot clock.
-	if err := r.Status().Patch(ctx, host, client.MergeFrom(base)); err != nil {
-		base.DeepCopyInto(host)
-		return false, fmt.Errorf("record the retried cleaning run: %w", err)
+	if err := r.saveCleaningRun(ctx, host, base); err != nil {
+		return false, err
 	}
 	logger.Info("Retrying the cleaning run as requested by spec.cleaning.request", "request", request)
 	r.event(host, corev1.EventTypeNormal, eventCleaningStarted,

@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
@@ -170,15 +171,32 @@ func enterCleaning(host *infrav1.PhysicalHost) {
 	startBootClock(host)
 }
 
-// startCleaningOnRelease moves a released host to Cleaning before the BMC is tried, so an outage cannot skip it.
-func (r *PhysicalHostReconciler) startCleaningOnRelease(logger logr.Logger, host *infrav1.PhysicalHost) {
+// saveCleaningRun saves the cleaning run started on host since base, since the patch helper would keep an earlier
+// run's boot clock; on error it resets host to base.
+func (r *PhysicalHostReconciler) saveCleaningRun(ctx context.Context, host, base *infrav1.PhysicalHost) error {
+	if err := r.Status().Patch(ctx, host, client.MergeFrom(base)); err != nil {
+		base.DeepCopyInto(host)
+		return fmt.Errorf("save the new cleaning run: %w", err)
+	}
+	return nil
+}
+
+// startCleaningOnRelease moves a released host to Cleaning before the BMC is tried, so an outage cannot skip it. It
+// reports whether it started a run, which boots on the next pass.
+func (r *PhysicalHostReconciler) startCleaningOnRelease(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) (bool, error) {
 	if !releasedForCleaning(host, r.HostPools) {
-		return
+		return false, nil
+	}
+	base := host.DeepCopy()
+	previousState := host.Status.State
+	enterCleaning(host)
+	if err := r.saveCleaningRun(ctx, host, base); err != nil {
+		return false, err
 	}
 	logger.Info("Unclaimed host with spec.cleaning.mode Metadata; wiping its disks before it is Available",
-		"previousState", host.Status.State)
-	enterCleaning(host)
+		"previousState", previousState)
 	r.event(host, corev1.EventTypeNormal, eventCleaningStarted, "Cleaning the host's disks before it is Available")
+	return true, nil
 }
 
 // forgetCleaningOnClaim removes HostCleaned from a claimed host, since it describes a run that served an earlier claim.

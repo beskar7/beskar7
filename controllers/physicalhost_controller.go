@@ -297,7 +297,13 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	r.adoptProvisionedClaim(ctx, logger, physicalHost)
 
 	// Cleaning is entered, and its reports applied, before anything can make the host Available.
-	r.startCleaningOnRelease(logger, physicalHost)
+	started, err := r.startCleaningOnRelease(ctx, logger, physicalHost)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if started {
+		return ctrl.Result{RequeueAfter: requeueShortly}, nil
+	}
 	forgetCleaningOnClaim(physicalHost)
 	forgetBootOnClaim(physicalHost)
 	retried, err := r.applyCleaningRequest(ctx, logger, physicalHost)

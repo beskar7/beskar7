@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
@@ -112,10 +114,21 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		return key
 	}
 
-	// bootedHost is a released host taken through the pass that boots its
-	// cleaning run.
+	// startCleaning runs the pass that starts a cleaning run, which saves the run and boots nothing.
+	startCleaning := func(r *PhysicalHostReconciler, key client.ObjectKey) {
+		bmc.SetBootSourcePXECalled = false
+		Expect(reconcile(r, key).RequeueAfter).To(Equal(requeueShortly))
+		host := getPhysicalHost(key)
+		Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+		Expect(host.CleaningStartedAt()).To(BeNil())
+		Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+		Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+	}
+
+	// bootedHost is a released host taken through the passes that start and boot its cleaning run.
 	bootedHost := func(r *PhysicalHostReconciler, name string) client.ObjectKey {
 		key := releasedHost(name, infrav1.CleaningModeMetadata)
+		startCleaning(r, key)
 		reconcile(r, key)
 		Expect(getPhysicalHost(key).CleaningStartedAt()).NotTo(BeNil())
 		return key
@@ -126,6 +139,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		key := releasedHost("clean-boot", infrav1.CleaningModeMetadata)
 		claimToken := callbackTokenOf(key)
 
+		startCleaning(r, key)
 		result := reconcile(r, key)
 
 		host := getPhysicalHost(key)
@@ -161,6 +175,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 	// bound to, and the host stayed Cleaning).
 	It("boots the run once when the next pass reads the host from a cache that has not seen the boot", func() {
 		key := releasedHost("clean-lagging", infrav1.CleaningModeMetadata)
+		startCleaning(newReconciler(), key)
 		view := &staleHostView{namespace: ns.Name}
 		view.catchUp()
 		reconcile(newReconciler(), key)
@@ -236,6 +251,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		r := newReconciler()
 		key := releasedHost("clean-forged", infrav1.CleaningModeMetadata)
 		claimCreds := readBootstrapCredentials(getCredentialSecret(key))
+		startCleaning(r, key)
 		reconcile(r, key)
 
 		current := getPhysicalHost(key)
@@ -413,6 +429,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
 			r := newReconciler()
 			key := releasedHost("clean-boot-retry", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
 
 			reconcileFailing(r, key)
 			started := bootClock(key)
@@ -429,6 +446,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			bmc.ShouldFail["SetBootSourcePXE"] = &schemas.Error{HTTPReturnedStatusCode: http.StatusServiceUnavailable}
 			r := newReconciler()
 			key := releasedHost("clean-boot-transient", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
 
 			Expect(reconcile(r, key).RequeueAfter).To(Equal(r.transientRetryInterval()),
 				"a transient error must not reach the workqueue's rate limiter")
@@ -451,6 +469,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
 			r := newReconciler()
 			key := releasedHost("clean-boot-refused", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
 			reconcileFailing(r, key)
 			ageBootClock(key, 2*time.Minute)
 
@@ -477,6 +496,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
 			r := newReconciler()
 			key := releasedHost("clean-boot-retry-clock", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
 			reconcileFailing(r, key)
 			ageBootClock(key, 2*time.Minute)
 			reconcile(r, key)
@@ -497,10 +517,84 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
 		})
 
+		// timedOutHost is a released host whose cleaning run timed out on refused boots and is held in Error.
+		timedOutHost := func(r *PhysicalHostReconciler, name string) client.ObjectKey {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			key := releasedHost(name, infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
+			reconcileFailing(r, key)
+			ageBootClock(key, 2*time.Minute)
+			reconcile(r, key)
+			Expect(getPhysicalHost(key).Status.State).To(Equal(infrav1.StateError))
+			return key
+		}
+
+		It("gives a pool member wiped again after a boot timeout the whole timeout again", func() {
+			r := newReconciler()
+			r.HostPools = true
+			key := timedOutHost(r, "clean-pool-retry-clock")
+
+			By("releasing the held host without a wipe")
+			editHostSpec(key, func(h *infrav1.PhysicalHost) {
+				h.Spec.Cleaning = &infrav1.CleaningSpec{Mode: infrav1.CleaningModeDisabled}
+			})
+			reconcile(r, key)
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateAvailable))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootTimedOutReason))
+
+			By("wiping it as a pool member on a fresh clock")
+			editHostSpec(key, func(h *infrav1.PhysicalHost) {
+				h.Spec.Cleaning = &infrav1.CleaningSpec{Mode: infrav1.CleaningModeMetadata}
+				h.Labels = map[string]string{poolLabelKey("shared"): ""}
+			})
+			startCleaning(r, key)
+			Expect(time.Since(bootClock(key))).To(BeNumerically("<", time.Minute), "the new run starts a fresh clock")
+
+			reconcileFailing(r, key)
+			reconcileFailing(r, key)
+			host = getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+		})
+
+		It("retries the cleaning run on the next pass when saving it fails", func() {
+			r := newReconciler()
+			key := timedOutHost(r, "clean-save-fails")
+			base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			var saveFailed atomic.Bool
+			r.Client = interceptor.NewClient(base, interceptor.Funcs{
+				SubResourcePatch: func(ctx context.Context, c client.Client, subResource string, obj client.Object,
+					patch client.Patch, opts ...client.SubResourcePatchOption) error {
+					if saveFailed.CompareAndSwap(false, true) {
+						return errors.New("the API server is unavailable")
+					}
+					return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
+				},
+			})
+
+			By("leaving the host held when the new run cannot be saved")
+			setCleaningRequest(key, "retry-1")
+			_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).To(MatchError(ContainSubstring("save the new cleaning run")))
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateError))
+			Expect(host.ObservedCleaningRequest()).NotTo(Equal("retry-1"))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootTimedOutReason))
+
+			By("starting the run on a fresh clock on the next pass")
+			startCleaning(r, key)
+			Expect(time.Since(bootClock(key))).To(BeNumerically("<", time.Minute), "the retry starts a fresh clock")
+			reconcileFailing(r, key)
+			Expect(getPhysicalHost(key).Status.State).To(Equal(infrav1.StateCleaning))
+		})
+
 		It("gives a cleaning run that waited out an unreachable BMC the whole timeout again", func() {
 			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
 			r := newReconciler()
 			key := releasedHost("clean-boot-after-outage", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
 			reconcileFailing(r, key)
 			ageBootClock(key, 2*time.Minute)
 
@@ -562,6 +656,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		r := newReconciler()
 		r.CleaningImageURL = ""
 		key := releasedHost("clean-unconfigured", infrav1.CleaningModeMetadata)
+		startCleaning(r, key)
 
 		reconcile(r, key)
 
@@ -576,6 +671,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		r.RedfishClientFactory = (&bmcGate{reachable: false}).factory()
 		r.TransientRetryInterval = time.Second
 		key := releasedHost("clean-bmc-down", infrav1.CleaningModeMetadata)
+		startCleaning(r, key)
 
 		reconcile(r, key)
 		host := getPhysicalHost(key)
@@ -602,7 +698,9 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		Expect(k8sClient.Create(ctx, host)).To(Succeed())
 		key := client.ObjectKeyFromObject(host)
 
-		reconcile(newReconciler(), key)
+		r := newReconciler()
+		startCleaning(r, key)
+		reconcile(r, key)
 
 		moved := getPhysicalHost(key)
 		Expect(moved.Status.State).To(Equal(infrav1.StateCleaning))
@@ -657,7 +755,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		return key
 	}
 
-	// cleanUntilAvailable takes a released host through its cleaning run to Available.
+	// cleanUntilAvailable takes a host whose cleaning run started through the run to Available.
 	cleanUntilAvailable := func(r *PhysicalHostReconciler, key client.ObjectKey) *infrav1.PhysicalHost {
 		reconcile(r, key)
 		bindCleaningReport(key, CleanedRequestAnnotation, cleanedRequestValue)
@@ -689,6 +787,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		r := newReconciler()
 		key := onboardedReleasedHost("clean-on-demand", infrav1.OnboardingPolicyOnDemand)
 
+		startCleaning(r, key)
 		cleanUntilAvailable(r, key)
 		reconcile(r, key)
 		reconcile(r, key)
@@ -722,6 +821,7 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		r := newReconciler()
 		r.HostPools = true
 		key := availableWithMetadata(r, "clean-later", "shared")
+		startCleaning(r, key)
 		reconcile(r, key)
 
 		host := getPhysicalHost(key)
