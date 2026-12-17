@@ -28,11 +28,16 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
 
-// genericLayoutMinContractMajor is the first inspector contract major that writes the Generic config drive.
-const genericLayoutMinContractMajor = 5
+// reportContractVersionPattern is the contractVersion form a report may declare (contract §6.1).
+// It captures the major and minor numbers.
+var reportContractVersionPattern = regexp.MustCompile(`^v([0-9]{1,4})(?:\.([0-9]{1,4})(?:\.[0-9]{1,4})?)?$`)
 
-// reportContractVersionPattern is the contractVersion form a report may declare (contract §6.1), major captured.
-var reportContractVersionPattern = regexp.MustCompile(`^v([0-9]{1,4})(\.[0-9]{1,4}){0,2}$`)
+var (
+	// genericLayoutMinContract is the first inspector contract that writes the Generic config drive (§9.5).
+	genericLayoutMinContract = contractVersion{major: 5}
+	// ociTargetImageMinContract is the first inspector contract that writes an image from an OCI registry (§8.3).
+	ociTargetImageMinContract = contractVersion{major: 5, minor: 2}
+)
 
 // recordableContractVersion is the report's contractVersion when it has the §6.1 form, else "", so status never
 // carries a value its CRD pattern refuses.
@@ -68,32 +73,82 @@ func (r *PhysicalHostReconciler) patchLegacyContractVersion(ctx context.Context,
 	return nil
 }
 
-// contractMajor is the major number of a contractVersion, false when the value does not parse.
-func contractMajor(version string) (int, bool) {
+// contractVersion is the comparable part of a contractVersion; a patch number never changes the wire.
+type contractVersion struct {
+	major int
+	minor int
+}
+
+// parseContractVersion reads a declared contractVersion, false when it does not parse.
+func parseContractVersion(version string) (contractVersion, bool) {
 	m := reportContractVersionPattern.FindStringSubmatch(version)
 	if m == nil {
-		return 0, false
+		return contractVersion{}, false
 	}
 	major, err := strconv.Atoi(m[1])
 	if err != nil {
-		return 0, false
+		return contractVersion{}, false
 	}
-	return major, true
+	if m[2] == "" {
+		return contractVersion{major: major}, true
+	}
+	minor, err := strconv.Atoi(m[2])
+	if err != nil {
+		return contractVersion{}, false
+	}
+	return contractVersion{major: major, minor: minor}, true
 }
 
-// reportSupportsGenericLayout reports whether the inspector that sent report can write the config drive (§9.5).
-func reportSupportsGenericLayout(report *infrav1.InspectionReport) bool {
+// atLeast reports whether v is oldest or later.
+func (v contractVersion) atLeast(oldest contractVersion) bool {
+	if v.major != oldest.major {
+		return v.major > oldest.major
+	}
+	return v.minor >= oldest.minor
+}
+
+// String renders v the way the contract names its versions: v5, v5.2.
+func (v contractVersion) String() string {
+	if v.minor == 0 {
+		return fmt.Sprintf("v%d", v.major)
+	}
+	return fmt.Sprintf("v%d.%d", v.major, v.minor)
+}
+
+// inspectorRequirement is the oldest inspector contract a machine can be deployed with, and what asks for it.
+type inspectorRequirement struct {
+	feature string
+	min     contractVersion
+}
+
+// inspectorRequirementOf returns what spec needs from the inspector, false when any inspector will do.
+func inspectorRequirementOf(spec *infrav1.Beskar7MachineSpec) (inspectorRequirement, bool) {
+	// The OCI source needs the newer contract, so it covers a Generic machine too.
+	if spec.HasOCITargetImage() {
+		return inspectorRequirement{feature: "an oci:// targetImageURL", min: ociTargetImageMinContract}, true
+	}
+	if spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric {
+		return inspectorRequirement{feature: "targetImageLayout Generic", min: genericLayoutMinContract}, true
+	}
+	return inspectorRequirement{}, false
+}
+
+// metBy reports whether the inspector that sent report is new enough.
+func (q inspectorRequirement) metBy(report *infrav1.InspectionReport) bool {
 	if report == nil {
 		return false
 	}
-	major, ok := contractMajor(report.ContractVersion)
-	return ok && major >= genericLayoutMinContractMajor
+	version, ok := parseContractVersion(report.ContractVersion)
+	return ok && version.atLeast(q.min)
 }
 
-// genericBootstrapAllowed reports whether the host holds this run's report from a Generic-capable inspector (§4.3).
-func genericBootstrapAllowed(host *infrav1.PhysicalHost) bool {
-	if host.Status.InspectionPhase != infrav1.InspectionPhaseComplete {
-		return false
+// inspectorContractAllowsBootstrap reports whether /bootstrap may be served to the host for spec: when spec needs
+// a newer inspector, only once this run's report declared one (§4.3).
+func inspectorContractAllowsBootstrap(spec *infrav1.Beskar7MachineSpec, host *infrav1.PhysicalHost) bool {
+	requirement, needed := inspectorRequirementOf(spec)
+	if !needed {
+		return true
 	}
-	return reportSupportsGenericLayout(host.Status.InspectionReport)
+	return host.Status.InspectionPhase == infrav1.InspectionPhaseComplete &&
+		requirement.metBy(host.Status.InspectionReport)
 }

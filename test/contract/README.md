@@ -1,4 +1,4 @@
-# Inspector contract fixtures (contract: v5)
+# Inspector contract fixtures (contract: v5.2)
 
 This directory holds the **canonical golden fixtures** for the controller ↔
 inspector wire contract — the inbound inspection-report body and the outbound
@@ -95,6 +95,15 @@ asserts the controller's Generic render matches it byte for byte, and
 fixture only by the target URL and the layout params, so the two fixtures
 cannot drift apart.
 
+## `golden_oci_boot_cmdline.txt` (contract v5.2, OCI image source)
+
+The byte-exact `/boot` script for a machine whose `spec.targetImageURL` is an
+`oci://` reference: the inputs of `golden_boot_cmdline.txt` with only the target
+changed. `beskar7.target-digest` is the manifest digest there (§8.3), which the
+script does not show. The inspector's cmdline parser must accept it.
+`TestBuildBootIPXEScript_GoldenOCICmdline` (`controllers/contract_test.go`) pins
+the controller's render to it byte for byte.
+
 ## `golden_config_drive_artifact.json` (contract v5, Generic layout)
 
 A language-neutral descriptor of the `CIDATA` config drive the inspector adds
@@ -132,7 +141,7 @@ on `401`, and fails the deploy on `409`.
 ## `VERSION`
 
 A one-line plain-text marker: the contract version this checkout implements
-(currently `v5`). It is the root of truth for the version: beskar7 pins a
+(currently `v5.2`). It is the root of truth for the version: beskar7 pins a
 Go const to it (`contract.Version`, `version.go` in this directory), and
 `beskar7-inspector` pins its own Rust `CONTRACT_VERSION` to a vendored copy of
 the same bytes. `TestContractVersion` (`version_test.go`) is the intra-repo

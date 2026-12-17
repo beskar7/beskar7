@@ -136,10 +136,11 @@ const (
 	// machine's bootstrap data Secret names a format other than cloud-config,
 	// which its config drive cannot place. The bootstrap config has to change.
 	BootstrapFormatUnsupportedReason string = "BootstrapFormatUnsupported"
-	// InspectorContractUnsupportedReason (terminal) indicates that a Generic
-	// machine's inspection report declared no contractVersion, or one below v5:
-	// that inspector cannot write the config drive, so the host is not deployed
-	// and /bootstrap is never served for the run. Upgrade the inspector image.
+	// InspectorContractUnsupportedReason (terminal) indicates that the machine
+	// needs a newer inspector than the one whose report it got: v5 for
+	// targetImageLayout Generic, v5.2 for an oci:// targetImageURL. The host is
+	// not deployed and /bootstrap is never served for the run. Upgrade the
+	// inspector image.
 	InspectorContractUnsupportedReason string = "InspectorContractUnsupported"
 	// InvalidMachineHostnameReason (terminal) indicates that a Generic machine's
 	// owner Machine name is not a single DNS label, so it cannot be the Node's hostname.
@@ -205,10 +206,11 @@ const (
 // Beskar7MachineSpec defines the desired state of Beskar7Machine.
 // Simplified for iPXE + inspection workflow.
 //
-// The rule below also runs where this spec is embedded, in
+// The rules below also run where this spec is embedded, in
 // Beskar7MachineTemplate (spec.template.spec). The poolRef rules sit on
 // Beskar7Machine.Spec instead, so a template stays editable for ClusterClass.
 // +kubebuilder:validation:XValidation:rule="has(self.targetImageDigest) != has(self.targetImageDigestURL)",message="set exactly one of targetImageDigest and targetImageDigestURL"
+// +kubebuilder:validation:XValidation:rule="!self.targetImageURL.startsWith('oci://') || !has(self.targetImageDigestURL)",message="targetImageDigestURL cannot be used with an oci:// targetImageURL: set targetImageDigest to the manifest digest"
 type Beskar7MachineSpec struct {
 	// ProviderID is the unique identifier as specified by the cloud provider.
 	// Format b7://<namespace>/<physicalhost-name>; set once the host is
@@ -236,8 +238,14 @@ type Beskar7MachineSpec struct {
 	// (digest pinning, not TLS — see contract §8.1). Plain HTTP is permitted
 	// because the digest is the sole integrity and authenticity anchor for the
 	// OS image.
+	//
+	// An oci://<registry>/<repository>[:<tag>] URL names a raw disk image stored
+	// as a chunked OCI artifact (contract v5.2 §8.3). TargetImageDigest is then the
+	// digest of the image's manifest, and is what selects it: the tag is
+	// informational and is never resolved. The registry must allow anonymous
+	// pulls. It needs an inspector at contract v5.2 or later.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Pattern="^https?://[^\\s]+$"
+	// +kubebuilder:validation:Pattern="^(https?://[^\\s]+|oci://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?)$"
 	TargetImageURL string `json:"targetImageURL"`
 
 	// TargetImageDigest is the expected SHA-256 digest of the bytes at
@@ -247,6 +255,7 @@ type Beskar7MachineSpec struct {
 	// the sole integrity and authenticity anchor for the OS image — the image
 	// is fetched over plain HTTP and there is no signature; the operator must
 	// compute this digest over the exact, pinned artifact served at TargetImageURL.
+	// For an oci:// TargetImageURL it is the digest of the image's manifest.
 	//
 	// Exactly one of TargetImageDigest and TargetImageDigestURL must be set.
 	// +optional

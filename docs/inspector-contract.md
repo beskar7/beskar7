@@ -1,6 +1,6 @@
 # Beskar7 Controller ↔ Inspector Contract
 
-**Contract version: `v5`**
+**Contract version: `v5.2`**
 
 > The wire contract was **frozen** as of `v0.4.0`. Within a major line, changes
 > MUST be additive and backward-compatible, as specified in
@@ -19,6 +19,17 @@ ramdisk (`beskar7-inspector`). Both repositories pin to a contract version; a
 change to the wire format, auth, endpoints, or cmdline parameters is a contract
 version bump and requires updating this document and the golden fixture
 (see [Versioning and anti-drift](#10-versioning-and-anti-drift)).
+
+> **v5.2 in one line:** `beskar7.target` may be an `oci://` reference to a raw
+> disk image stored in chunks in an OCI registry (§8.3, #372), so a host downloads
+> only the parts of the disk that hold data. `beskar7.target-digest` is then the
+> digest of the image's manifest. Additive: an `http(s)` image is rendered and
+> written as before. An older inspector refuses the scheme before it writes
+> anything, and the controller does not let it get that far: a machine with an
+> `oci://` image is served `/bootstrap` only after a report that declared
+> `contractVersion` `v5.2` or later (§4.3), and fails with
+> `InspectorContractUnsupported` when the report declares less (§6). **No
+> endpoint, cmdline parameter or §6 field added.**
 
 > **v5 in one line:** adds the `Generic` image layout, for cloud images that
 > are not Kairos (Ubuntu, Debian, RHEL-like; #330). A machine with
@@ -472,7 +483,10 @@ gatewayed winner on a multi-NIC host (§8.2).
   bearer token to 5 minutes (§3, D-036); the next poll then gets `401` and the
   inspector aborts (§9.2), with the disk untouched. If `beskar7.timeout` comes
   first, it ends the run the same way. #369 would make the cut immediate. A
-  `Kairos` machine is not gated.
+  `Kairos` machine on an `http(s)` image is not gated.
+- **Image source gate** (v5.2): a machine with an `oci://` `spec.targetImageURL`,
+  in either layout, is gated the same way on a `contractVersion` of `v5.2` or
+  later.
 
 ### 4.4 `POST /api/v1/provisioned/{namespace}/{hostName}` — provisioning-complete signal
 
@@ -699,8 +713,8 @@ these from `/proc/cmdline`.
 | `beskar7.namespace` | yes | PhysicalHost namespace (used in the endpoint paths). |
 | `beskar7.host` | yes | PhysicalHost name. |
 | `beskar7.token` | yes | The per-host bearer token (43-char `base64url`, no padding). Secret. |
-| `beskar7.target` | yes, except with `beskar7.mode` | `Beskar7Machine.Spec.TargetImageURL`, the **whole-disk raw image** the inspector writes to the target disk: a Kairos image, or with `beskar7.layout=generic` a cloud image (v5). MUST be an `http://` or `https://` URL; plain HTTP is permitted (integrity comes from `beskar7.target-digest`, not TLS, see §8.1). Non-secret. |
-| `beskar7.target-digest` | yes, except with `beskar7.mode` | `Beskar7Machine.Spec.TargetImageDigest` (or, when the machine sets `Spec.TargetImageDigestURL`, the `Status.TargetImageDigest` the controller pinned from it, D-038; the inspector cannot tell) — the expected SHA-256 of the bytes at `beskar7.target`, matching `^sha256:[0-9a-f]{64}$`. The inspector MUST verify the written image against this digest and MUST refuse to **boot** (mount/inject/reboot) a non-matching image (§8.1). Non-secret; it is the sole integrity **and authenticity** anchor for the OS image. |
+| `beskar7.target` | yes, except with `beskar7.mode` | `Beskar7Machine.Spec.TargetImageURL`, the **whole-disk raw image** the inspector writes to the target disk: a Kairos image, or with `beskar7.layout=generic` a cloud image (v5). MUST be an `http://` or `https://` URL, or *(v5.2)* an `oci://<registry>/<repository>[:<tag>]` reference (§8.3); plain HTTP is permitted (integrity comes from `beskar7.target-digest`, not TLS, see §8.1). Non-secret. |
+| `beskar7.target-digest` | yes, except with `beskar7.mode` | `Beskar7Machine.Spec.TargetImageDigest` (or, when the machine sets `Spec.TargetImageDigestURL`, the `Status.TargetImageDigest` the controller pinned from it, D-038; the inspector cannot tell) — the expected SHA-256 of the bytes at `beskar7.target`, or of the image's manifest for an `oci://` one (§8.3), matching `^sha256:[0-9a-f]{64}$`. The inspector MUST verify the written image against this digest and MUST refuse to **boot** (mount/inject/reboot) a non-matching image (§8.1). Non-secret; it is the sole integrity **and authenticity** anchor for the OS image. |
 | `beskar7.provider-id` | yes (v4.2), except with `beskar7.mode` | `b7://{PhysicalHost.Namespace}/{PhysicalHost.Name}` — the exact string `providerID(ph.Namespace, ph.Name)` computes, which is also the value stamped onto `Beskar7Machine.Spec.ProviderID` once the host is ready. **Always rendered** (the controller always knows the host's identity); there is no omitted form, unlike the bracketed optional params below. The inspector MUST write it verbatim (no trailing newline, mode `0600`, root-owned) to `/oem/beskar7/provider-id` on the `COS_OEM` partition during the same mount session as `99_beskar7.yaml` (§9.1 step 5.4). This is the P2 mechanism that lets a *shared* bootstrap template produce a *per-host* kubelet `--provider-id`, so the workload Node's `ProviderID` matches its Machine's without a hand-authored-per-host config — required for templated `MachineDeployment` pools and multi-replica control planes (see D-014/D-017, `docs/beskar7machine.md`). Anchored server-side by `validateProviderID` (`^b7://[a-z0-9.-]+/[a-z0-9.-]+$`, SEC-7 defence-in-depth — the value is controller-computed from already-validated k8s object names, so this guard cannot fail in production). Non-secret. |
 | `beskar7.ca` | yes | Base64-encoded PEM of the CA the inspector uses to verify the callback's TLS cert. **Inline only.** `/boot` sources it from the manager's callback cert dir (`ca.crt` if present — cert-manager and the chart's self-signed path both provide it — else the self-signed `tls.crt`). Bounded by kernel cmdline length (~2–4 KiB): a single self-signed/issuer cert fits; a full multi-cert chain may not. A `beskar7.ca-url` fetch variant for chain delivery is deferred to a later contract version. See §8. Note: this CA verifies **only** the callback endpoints (`/inspection`, `/bootstrap`); it does NOT verify `beskar7.target` (§8.1). |
 | `beskar7.layout` | no (v5) | How the per-host data lands on the target disk. **Absent** means `kairos`: the `COS_OEM` inject of §9.1 step 5. `generic` means the `CIDATA` config drive of §9.5. Rendered right after `beskar7.ca`, and only as `generic` (from `Beskar7Machine.Spec.TargetImageLayout: Generic`); the controller never renders `kairos`, which the inspector MUST accept as the same as absent. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A `v4.x` inspector ignores the parameter, which is why `/bootstrap` gates a `Generic` machine on the reported `contractVersion` (§4.3). Not rendered with `beskar7.mode`. Non-secret. |
@@ -794,9 +808,14 @@ a report without it, or with a version below `v5`, comes from an inspector
 that cannot write the config drive (§9.5), so the controller fails the machine
 terminally with `InfrastructureReady=False`, reason
 `InspectorContractUnsupported`, instead of moving the host to `Deploying`,
-and `/bootstrap` never serves that run (§4.3). The version compared is the
-major number after `v`; a value that does not parse counts as absent. A
-`Kairos` machine ignores the field.
+and `/bootstrap` never serves that run (§4.3). The major and minor numbers are
+compared; a value that does not parse counts as absent. A `Kairos` machine on an
+`http(s)` image ignores the field.
+
+**`contractVersion` and `oci://` images (v5.2).** A machine with an `oci://`
+`spec.targetImageURL` needs a report that declares `v5.2` or later, in either
+layout. The controller fails it with the same `InspectorContractUnsupported`
+otherwise.
 
 > **Implementation status (v4.5):** `InspectionReportRequest` decodes the four
 > fields, and the golden report carries them. The controller records all four
@@ -930,7 +949,7 @@ security:
   artifact served at `beskar7.target` (a pinned, immutable image; never a mutable
   `latest`-style URL whose bytes can change out from under the digest).
 - **Scheme and redirects.** `beskar7.target` MUST be an `http://` or `https://`
-  URL. The inspector MUST reject any other scheme (`file://`, `unix://`, etc.) and
+  URL, or *(v5.2)* an `oci://` reference, which §8.3 covers. The inspector MUST reject any other scheme (`file://`, `unix://`, etc.) and
   MUST NOT follow a redirect that changes scheme or host to a non-`http(s)` target;
   the digest gate MUST hold across any redirect that is followed. This prevents a
   plain-HTTP MITM from redirecting the fetch to a local path or an internal address
@@ -1030,6 +1049,79 @@ configure networking itself, in Phase 1, **before** the inspection POST:
 
 Deferred (§11): VLAN-tagged provisioning networks.
 
+### 8.3 OCI image source (v5.2)
+
+With `beskar7.target=oci://<registry>[:<port>]/<repository>[:<tag>]` the image is
+a raw disk stored in chunks as an OCI artifact. The trust model is §8.1's: the
+manifest is pinned by `beskar7.target-digest`, the manifest pins every blob by
+digest, and neither TLS nor the registry is trusted. Where this section and §8.1
+differ, this one applies to an `oci://` image.
+
+**The artifact.** It is an OCI image manifest
+(`application/vnd.oci.image.manifest.v1+json`). The format is the one KubeSwift's
+`swiftctl image publish` writes, with its media types:
+
+| Part | Type | Meaning |
+|---|---|---|
+| `artifactType` | `application/vnd.kubeswift.vmimage.v1` | Marks the manifest as a disk image. |
+| config | `application/vnd.kubeswift.vmimage.config.v1+json` | JSON: `totalSize` (disk bytes), `chunkSize` (informational), `format` (`raw`), `osType` (optional, informational). |
+| layer | `application/vnd.kubeswift.vmdisk.chunk.v1` | Uncompressed bytes of one range of the disk. The `kubeswift.io/chunk-offset` annotation holds its byte offset as a decimal string. |
+
+Layer order has no meaning. A range no layer covers is all zeros. An all-zero disk
+has only the `application/vnd.oci.empty.v1+json` placeholder layer, which carries
+no data.
+
+**Resolving it.** The inspector MUST:
+
+1. Fetch the manifest by `beskar7.target-digest`, never by tag. The tag is
+   informational. A digest inside the reference is not allowed.
+2. Check that the manifest bytes hash to `beskar7.target-digest` before it parses
+   them, and refuse a manifest over 4 MiB, an image index, and any other
+   `artifactType`, config or layer type.
+3. Fetch the config, at most 64 KiB, and check its size and digest.
+4. Refuse the image, **before it writes anything**, unless `format` is `raw`,
+   `totalSize` is above zero and no larger than the target disk, and every chunk
+   has a valid offset, ends within `totalSize` and overlaps no other chunk.
+   `totalSize` and every offset MUST be multiples of 512.
+
+`totalSize`, capped by the disk, is the size bound for an `oci://` image. The build
+default of §8.1 does not apply.
+
+**Writing it.** The inspector MUST:
+
+1. Stream each chunk to its offset on the target disk and check its size and
+   SHA-256 against the layer descriptor. It MUST NOT hold a whole chunk in memory.
+2. Make every range up to `totalSize` that no chunk covers read as zeros
+   (`BLKZEROOUT`, for example). The disk can hold a previous tenant's data, which
+   would otherwise end up inside the new OS, an old join secret included.
+3. Abort on any mismatch, short read or failed write, as after a digest mismatch
+   in §8.1: no mount, no inject, no reboot.
+
+Once every chunk is verified and every gap is zeroed, the digest check of §9.1
+step 5.2 has passed, and the run continues from there in either layout.
+
+**Talking to the registry.**
+
+- The registry MUST allow anonymous pulls. On a `401` with a `Bearer` challenge the
+  inspector MUST support the anonymous token flow: get a token from the challenge's
+  `realm`, which MUST be an `http(s)` URL, and repeat the request with it. No
+  credentials are ever sent.
+- The reference does not say whether the registry speaks TLS. The inspector tries
+  `https` first, unverified like every image fetch (§8.1), and then `http` if the
+  connection or the handshake fails. It MUST NOT fall back because of an HTTP
+  status. An attacker who forces the fallback gains nothing the digests do not
+  already stop.
+- Registries redirect blobs to other hosts. The inspector MUST follow redirects to
+  `http(s)` URLs, with a small fixed limit, and MUST NOT send the registry token to
+  another host.
+- The inspector MAY retry the download of one blob a bounded number of times within
+  the run. It writes the same bytes to the same offset, so this is not the
+  provisioning retry §12 rules out.
+
+**Controller side.** `/boot` renders the reference as given, after checking it
+against the form above. The CRD refuses `oci://` together with
+`spec.targetImageDigestURL`. `spec.inspectionImageURL` stays `http(s)` only.
+
 ---
 
 ## 9. Inspector required behavior (client contract)
@@ -1088,7 +1180,9 @@ The inspector MUST:
    report's summed `disks[].sizeGB` (§6.1). Whether the image fits is settled by the
    write: it is capped at the selected disk's capacity (§8.1), so an image too large
    for the disk aborts there as a size-limit breach, which the inspector reports
-   through `/provision-failed` (§4.5) with the reason `image too large`. The
+   through `/provision-failed` (§4.5) with the reason `image too large`. *(v5.2)* An
+   `oci://` image declares its size, so the same refusal comes before the write
+   (§8.3). The
    inspector MUST log (non-secret) which disk it chose and why, and MUST refuse to
    provision if no disk qualifies.
 3. `POST` the report to `{api}/api/v1/inspection/{ns}/{host}` with the bearer
@@ -1101,7 +1195,8 @@ The inspector MUST:
 5. *(Phase 2)* Deploy the OS to the selected disk. *(v5)* With
    `beskar7.layout=generic`, the per-host data goes to a `CIDATA` config drive
    instead of `COS_OEM`: steps 1, 2, 6 and 7 apply as written, and §9.5
-   replaces steps 3, 4, 5 and 8.
+   replaces steps 3, 4, 5 and 8. *(v5.2)* For an `oci://` image §8.3 replaces
+   steps 1 and 2, in either layout.
    1. Stream `beskar7.target` (scheme/redirect-restricted per §8.1) directly to the
       selected target disk, computing its SHA-256 incrementally and enforcing the
       §8.1 maximum-size bound. The inspector MUST NOT buffer the whole image in
@@ -1454,6 +1549,11 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
     pins the render to it byte for byte, and
     `TestGoldenGenericBootCmdline_MatchesProvisioningRender` (`test/contract/`)
     checks it differs from the provisioning fixture only by the layout params.
+  - [`test/contract/golden_oci_boot_cmdline.txt`](../test/contract/golden_oci_boot_cmdline.txt)
+    (v5.2): the byte-exact `/boot` render for an `oci://` image, the inputs of
+    `golden_boot_cmdline.txt` with an `oci://` target.
+    `TestBuildBootIPXEScript_GoldenOCICmdline` (`controllers/contract_test.go`)
+    pins the render to it byte for byte.
   - [`test/contract/golden_config_drive_artifact.json`](../test/contract/golden_config_drive_artifact.json)
     (v5): the `CIDATA` config drive of §9.5 (placement, size, filesystem,
     partition types, mount options, the three files and the `meta-data` keys).
@@ -1503,6 +1603,7 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
 | **v4.5** | **Inspect mode for onboarding (#284, #286). Additive; no endpoint added.** `beskar7.mode=inspect` (§5): a boot carrying it has none of a claim's parameters (§4.1) and targets an unclaimed host in an onboarding run, and the inspector runs Phase 1 only: network, probe, `POST /inspection`, power off. It never calls `/bootstrap`, `/network-data`, `/provisioned`, `/provision-failed`, `/cleaned` or `/clean-failed`, and never touches a disk (§9.4). `beskar7.target`, `beskar7.target-digest` and `beskar7.provider-id` are required only without `beskar7.mode`. The §6 report gains four optional fields on every run: `contractVersion`, `systemUUID` (SMBIOS Type 1), `bootMACAddress` (the provisioning NIC, one of `nics[]`) and `targetDisk` (the §9.1 step 2 selection, one of `disks[]`); the golden report carries them. New fixture `test/contract/golden_inspect_boot_cmdline.txt`. An older inspector never reports in inspect mode (a v4.3 one fails `MissingRequired`, a v4.4 one refuses the mode), so the onboarding timeout ends the run. **Controller side**: `InspectionReportRequest` decodes the four fields (this change); the controller records them on the `PhysicalHost` (#364), mints the onboarding run's credentials and renders and runs the inspect boot (#289). Inspector side: `CONTRACT_VERSION="v4.5"`, beskar7-inspector#66. |
 | **v4.6** | **Kernel consoles (#343). §6 report schema unchanged; both cmdline golden fixtures gain `loglevel=5`. Additive; no endpoint added.** `/boot` renders `loglevel=5` (§5) on every boot, so the kernel's print of its command line, token included, stays off every console, then one `console=` (§5) per entry of the optional `PhysicalHost.spec.inspector.console` on a claim's, a cleaning and an inspect boot, after every other parameter, in the order given. It is the kernel's own parameter, so the inspector does not parse it and ignores it as an unknown key (§14); it only decides which devices the kernel lists in `/sys/class/tty/console/active`, where the kernel and the inspector write their console output. **Controller side**: `PhysicalHost.spec.inspector.console`, `validateConsole` and the render in `controllers/boot_handler.go`. Inspector side: no code change, only `CONTRACT_VERSION="v4.6"`. |
 | **v5** | **`Generic` image layout (#330). Major: a `v4.x` inspector cannot serve a `Generic` machine, and the controller refuses to let it try. No endpoint and no §6 field added; existing golden fixtures unchanged.** `Beskar7Machine.Spec.TargetImageLayout` (`Kairos` default, `Generic`). A `Generic` machine renders `beskar7.layout=generic beskar7.hostname=<owner Machine>` after `beskar7.ca` (§4.1, §5); a `Kairos` one renders exactly the `v4.6` script. With `generic` the inspector adds an 8 MiB vfat `CIDATA` partition at the end of the target disk and writes `user-data`, `meta-data` (`instance-id`, `provider-id`, `local-hostname`) and `network-config` to it, instead of the `COS_OEM` inject (§9.5). The controller records the report's `contractVersion` on the host (#364), fails a `Generic` machine whose report declares less than `v5` with `InspectorContractUnsupported` (§6), and serves `/bootstrap` for a `Generic` machine only after a `v5` report (§4.3). The controller also refuses a `Generic` machine whose bootstrap Secret's `format` is not `cloud-config` (or absent), with `BootstrapFormatUnsupported`, and one whose owner `Machine` name is not a single DNS label, with `InvalidMachineHostname` (§9.5); its Node gets the `ProviderID` from the template or from the opt-in #297 (§9.5). New fixtures `test/contract/golden_generic_boot_cmdline.txt` and `test/contract/golden_config_drive_artifact.json`. **Controller side**: the spec and fixtures came first (#376); the `TargetImageLayout` API, the `Generic` render, the `/bootstrap` gate, `InspectorContractUnsupported`, `BootstrapFormatUnsupported` and `InvalidMachineHostname` landed with #330's implementation PR. Inspector side: `CONTRACT_VERSION="v5"`, the config drive. A `v5` controller keeps serving `v4.x` inspectors for `Kairos` machines. |
+| **v5.2** | **OCI image source (#372). Additive; no endpoint, cmdline parameter or §6 field added; existing golden fixtures unchanged.** `beskar7.target` may be `oci://<registry>/<repository>[:<tag>]`, with `beskar7.target-digest` the manifest digest (§5). The inspector resolves the manifest by digest, writes each chunk at its offset, verifies it, and zeroes every range the image does not carry (§8.3). Anonymous registries only. The controller compares the major and minor of the report's `contractVersion`: a machine with an `oci://` image on an inspector below `v5.2` fails with `InspectorContractUnsupported` (§6) and is never served `/bootstrap` (§4.3), in either layout. New fixture `test/contract/golden_oci_boot_cmdline.txt`. **Controller side**: the `targetImageURL` pattern and the `targetImageDigestURL` rule in `api/v1beta2`, `controllers/target_image_oci.go`, `controllers/inspector_contract.go`. Inspector side: `CONTRACT_VERSION="v5.2"`, the registry client and the chunked write. |
 
 ### 10.2 Clarifications (no version bump)
 
@@ -1678,6 +1779,8 @@ change. These are not new contract versions.
   `Generic` layout writes the per-host data to a cloud-init NoCloud config
   drive instead of `COS_OEM` (§9.5). Still open: Ignition images (Flatcar),
   and image formats other than raw (`qcow2`).
+- **OCI image source** (v5.2, §8.3): still open are registries that need
+  credentials, and resolving a tag to a digest on the controller.
 - **CAPI-bootstrap → Kairos-config format mapping** (closed, D-014): the
   controller's `/bootstrap` endpoint and the inspector's `COS_OEM` inject are
   **byte-verbatim** — Beskar7 never inspects or transcodes the CAPI bootstrap
@@ -1812,3 +1915,6 @@ the v4.1 inspector treats that 404 as "unavailable, fall back to the timeout" (�
   after a report that declared `contractVersion` `v5` or later (§4.3), and since the inspector never
   writes the disk before `/bootstrap` answers `200`, an older inspector polls until the failure's
   token cut (D-036) answers `401`, or its own timeout comes first, and leaves the disk as it was. Within `v5.x` the additive rules above apply unchanged.
+- **v5.2 is additive although an older inspector cannot serve it.** The `oci://` scheme (§8.3) is
+  opt-in and nothing else changes. An older inspector refuses a scheme it does not know before it
+  writes, and the controller's gate (§4.3) keeps the machine from getting there.

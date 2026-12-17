@@ -8,6 +8,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Added
 
+- **Target images from an OCI registry (#372, contract `v5.2`).** `Beskar7Machine.spec.targetImageURL` takes
+  `oci://<registry>/<repository>[:<tag>]` for a raw disk image published with KubeSwift's `swiftctl image publish`, in
+  both layouts. `targetImageDigest` is then the manifest digest and the tag is informational. Empty parts of the disk
+  are not stored or downloaded. The registry must allow anonymous pulls, and `targetImageDigestURL` cannot be used. It
+  needs an inspector at contract `v5.2`: with an older one the machine fails with `InspectorContractUnsupported` before
+  anything is written. `http(s)` images work as before with any inspector. The Kairos ClusterClasses' `image.url`
+  variable takes `oci://` too. See
+  [Images from an OCI registry](docs/beskar7machine.md#images-from-an-oci-registry-oci).
 - **A default cluster template: kubeadm on a cloud image (#418).** Releases attach `cluster-template.yaml`, so
   `clusterctl generate cluster --infrastructure beskar7` without `--flavor` renders a cluster with a
   `KubeadmControlPlane` and a worker `MachineDeployment` on hosts with `targetImageLayout: Generic`; until now
