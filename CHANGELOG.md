@@ -26,12 +26,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `SERVICE_CIDR` and `KUBE_VIP_IMAGE`. CI renders and applies it and checks the first control-plane Machine's bootstrap
   data.
 - **A kubeadm ClusterClass (#418).** Releases attach `clusterclass-beskar7.yaml` and the flavor `clusterclass`
-  (`cluster-template-clusterclass.yaml`). The class `beskar7` generates what the default template renders and takes
-  the Kairos classes' variables: `controlPlaneEndpoint`, `controlPlaneVIPInterface` (required here), `image`,
-  `poolRef` and the host selectors. Unlike with the Kairos classes, an `image`, `poolRef` or host selector change
-  rolls the control plane too: the `KubeadmControlPlane` replaces its machines one at a time. A test keeps the class
-  and the default template in step, and CI creates a cluster from the class, checks what a variable change rotates,
-  and deletes and recreates it.
+  (`cluster-template-clusterclass.yaml`). The class `beskar7` generates what the default template renders and takes the
+  Kairos classes' variables: `controlPlaneEndpoint`, `controlPlaneVIPInterface` (required here), `image`, `poolRef` and
+  the host selectors; `KUBE_VIP_IMAGE` is set per class, when clusterctl renders it. Unlike with the Kairos classes, an
+  `image`, `poolRef` or host selector change rolls the control plane too: the `KubeadmControlPlane` replaces its
+  machines one at a time. A test keeps the class and the default template in step, and CI creates a cluster from the
+  class, checks what a variable change rotates, and deletes and recreates it.
 - **Onboarding policy (#290).** `PhysicalHost.spec.inspection.policy: OnRegistration` starts one onboarding run on its
   own once the host is `Available` with no run in `status.inspection.runID`, and again after each cleaning run, which
   now clears `runID`. Such a host is claimable only once a run has applied its report (`HardwareInventoried=True`); a

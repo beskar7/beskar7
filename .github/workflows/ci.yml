@@ -913,7 +913,7 @@ jobs:
         expect "$name API server port" "$(kcp $name spec.kubeadmConfigSpec.initConfiguration.localAPIEndpoint.bindPort) $(kcp $name spec.kubeadmConfigSpec.joinConfiguration.controlPlane.localAPIEndpoint.bindPort)" "6443 6443"
         expect "$name kube-vip file" "$(kcp $name 'spec.kubeadmConfigSpec.files[*].path')" "/etc/kubernetes/manifests/kube-vip.yaml"
         vip=$(kcp $name 'spec.kubeadmConfigSpec.files[0].content')
-        for want in "value: 192.0.2.50" "value: eth0" 'value: "6443"'; do
+        for want in 'value: "192.0.2.50"' 'value: "eth0"' 'value: "6443"'; do
           expect "$name kube-vip has '$want'" "$(grep -cxF -- "      $want" <<< "$vip")" 1
         done
         for t in "$(kcp_template $name)" "$(md $name infrastructureRef)"; do

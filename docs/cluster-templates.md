@@ -291,10 +291,11 @@ spec:
 ```
 
 A class takes `INSPECTION_IMAGE_URL` and an SSH key (`SSH_PUBLIC_KEY` for `beskar7`, `KAIROS_SSH_PUBLIC_KEY` for the
-Kairos classes) when clusterctl renders it, so every cluster of a class boots the same inspection image and has the
-same SSH key. For another key or inspection image, use another class in another namespace. A Kairos class could not
-take the key per cluster anyway: a ClusterClass has no control-plane bootstrap template, so all its control planes
-share one `KairosConfigTemplate`, which Cluster API never patches.
+Kairos classes) when clusterctl renders it, and `beskar7` also takes `KUBE_VIP_IMAGE`, so every cluster of a class
+boots the same inspection image, has the same SSH key and runs the same kube-vip. For another key, inspection image or
+kube-vip image, use another class in another namespace. A Kairos class could not take the key per cluster anyway: a
+ClusterClass has no control-plane bootstrap template, so all its control planes share one `KairosConfigTemplate`,
+which Cluster API never patches.
 
 ### Changing a variable
 
