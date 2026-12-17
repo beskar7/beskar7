@@ -518,6 +518,114 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 		Expect(conditions.IsTrue(host, infrav1.RedfishConnectionReadyCondition)).To(BeTrue())
 	})
 
+	Describe("boot timeout", func() {
+		unavailable := &schemas.Error{HTTPReturnedStatusCode: http.StatusServiceUnavailable}
+
+		It("sets InspectorBooted False when the run starts and True once the power-on goes through", func() {
+			r := newReconciler()
+			key := pendingHost(r, "boot-clock")
+			Expect(conditions.GetReason(getPhysicalHost(key), infrav1.InspectorBootedCondition)).
+				To(Equal(infrav1.BootPendingReason))
+
+			host := reconcileUntil(r, key, powered)
+			Expect(conditions.IsTrue(host, infrav1.InspectorBootedCondition)).To(BeTrue())
+		})
+
+		It("keeps retrying a refused boot within the onboarding timeout, on the same clock", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = unavailable
+			r := newReconciler()
+			key := pendingHost(r, "boot-retry")
+			started := bootClock(key)
+
+			for range 3 {
+				reconcile(r, key)
+			}
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateOnboarding))
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(conditions.GetMessage(host, infrav1.InspectorBootedCondition)).To(Equal(bootRefusedMessage))
+			Expect(bootClock(key)).To(Equal(started))
+		})
+
+		It("ends the run Timeout when the BMC keeps refusing the boot past the onboarding timeout", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = unavailable
+			r := newReconciler()
+			key := pendingHost(r, "boot-refused")
+			reconcile(r, key)
+			ageBootClock(key, 2*time.Minute)
+
+			host := reconcileUntil(r, key, inState(infrav1.StateAvailable))
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseTimeout))
+			Expect(host.OnboardingStartedAt()).To(BeNil())
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootTimedOutReason))
+			Expect(conditions.GetReason(host, infrav1.HardwareInventoriedCondition)).To(Equal(infrav1.OnboardingTimedOutReason))
+			Expect(conditions.GetMessage(host, infrav1.HardwareInventoriedCondition)).To(ContainSubstring("refused the boot"))
+			Expect(conditions.GetReason(host, infrav1.RedfishConnectionReadyCondition)).To(Equal(infrav1.BMCUnreachableReason))
+			Expect(bmc.ClearBootSourceOverrideCalled).To(BeTrue(), "the controller tries to leave the host off")
+			Expect(runCredentials(key).tokenValid(time.Now())).To(BeFalse())
+		})
+
+		It("ends the run Timeout when the BMC keeps refusing the power-on past the onboarding timeout", func() {
+			bmc.ShouldFail["SetPowerState"] = unavailable
+			r := newReconciler()
+			key := pendingHost(r, "power-on-unavailable")
+			reconcile(r, key)
+			ageBootClock(key, 2*time.Minute)
+
+			host := reconcileUntil(r, key, inState(infrav1.StateAvailable))
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseTimeout))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootTimedOutReason))
+		})
+
+		It("gives a run that waited out an unreachable BMC the whole timeout again", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = unavailable
+			r := newReconciler()
+			key := pendingHost(r, "boot-after-outage")
+			reconcile(r, key)
+			ageBootClock(key, 2*time.Minute)
+
+			By("removing the boot clock while the BMC does not answer")
+			r.RedfishClientFactory = failingBMC(refusedConnection(fixtureOnboardingAddress))
+			reconcile(r, key)
+			Expect(conditions.Get(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeNil())
+
+			By("retrying a boot the BMC refuses once it is back, on a fresh clock")
+			r.RedfishClientFactory = fixedBMC(bmc)
+			reconcile(r, key)
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateOnboarding))
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second))
+
+			delete(bmc.ShouldFail, "SetBootSourcePXE")
+			host = reconcileUntil(r, key, powered)
+			Expect(conditions.IsTrue(host, infrav1.InspectorBootedCondition)).To(BeTrue())
+		})
+
+		It("counts the report timeout from startedAt once the power-on goes through", func() {
+			r := newReconciler()
+			key := bootedHost(r, "boot-then-wait")
+			ageBootClock(key, 2*time.Minute)
+
+			reconcile(r, key)
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateOnboarding))
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
+		})
+
+		It("removes a pending boot clock when the BMC refuses the boot for good", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := pendingHost(r, "boot-failed")
+
+			host := reconcileUntil(r, key, inState(infrav1.StateAvailable))
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhaseFailed))
+			Expect(conditions.Get(host, infrav1.InspectorBootedCondition)).To(BeNil())
+		})
+	})
+
 	It("clears the boot override and forces the host off when the BMC errors on the power-on", func() {
 		bmc.PowerState = schemas.OnPowerState
 		bmc.ShouldFail["Reset"] = errors.New("reset accepted, then the BMC answered 500")

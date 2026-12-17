@@ -669,6 +669,23 @@ const (
 	CleaningSkippedReason string = "CleaningSkipped"
 )
 
+// Boot condition and reasons of an onboarding or cleaning run. The condition
+// describes the host's last such run and is removed when the host is claimed.
+const (
+	// InspectorBootedCondition reports whether the BMC accepted the run's boot.
+	// While it is False with BootPendingReason, its lastTransitionTime is when
+	// the run started, or the first refused boot after a BMC outage, and the run
+	// ends once its timeout has passed since then.
+	InspectorBootedCondition = "InspectorBooted"
+
+	// InspectorBootedReason marks InspectorBooted=True: the power-on went through.
+	InspectorBootedReason string = "Booted"
+	// BootPendingReason marks a run whose boot has not gone through yet.
+	BootPendingReason string = "BootPending"
+	// BootTimedOutReason marks a run that ended because the BMC kept refusing the boot.
+	BootTimedOutReason string = "BootTimedOut"
+)
+
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=physicalhosts,scope=Namespaced,categories=cluster-api,shortName=ph
 // +kubebuilder:subresource:status

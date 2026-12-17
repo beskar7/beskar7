@@ -299,6 +299,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	// Cleaning is entered, and its reports applied, before anything can make the host Available.
 	r.startCleaningOnRelease(logger, physicalHost)
 	forgetCleaningOnClaim(physicalHost)
+	forgetBootOnClaim(physicalHost)
 	r.applyCleaningRequest(logger, physicalHost)
 	r.applyCleanFailedRequestAnnotation(ctx, logger, physicalHost)
 	r.applyCleanedRequestAnnotation(ctx, logger, physicalHost)
@@ -372,6 +373,8 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		internalmetrics.RecordError("physicalhost", physicalHost.Namespace, internalmetrics.ErrorTypeConnection)
 		if internalredfish.IsTransientConnectionError(err) {
 			r.applyRunAnnotations(ctx, logger, physicalHost)
+			// Time the BMC does not answer does not count against the run's boot.
+			stopBootClock(physicalHost)
 			return r.retryTransientRedfishFailure(logger, physicalHost, err), nil
 		}
 		r.applyRunAnnotations(ctx, logger, physicalHost)
@@ -398,6 +401,8 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 		// the same network-level failure as above, retried the same way.
 		if internalredfish.IsTransientConnectionError(err) {
 			r.applyRunAnnotations(ctx, logger, physicalHost)
+			// Time the BMC does not answer does not count against the run's boot.
+			stopBootClock(physicalHost)
 			return r.retryTransientRedfishFailure(logger, physicalHost, err), nil
 		}
 		r.applyRunAnnotations(ctx, logger, physicalHost)

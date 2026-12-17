@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -394,6 +395,80 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		Expect(host.Status.State).To(Equal(infrav1.StateError))
 		Expect(conditions.GetReason(host, infrav1.HostCleanedCondition)).To(Equal(infrav1.CleaningTimedOutReason))
 		Expect(bmc.ForcePowerOffCalled).To(BeTrue())
+	})
+
+	Describe("boot timeout", func() {
+		reconcileFailing := func(r *PhysicalHostReconciler, key client.ObjectKey) {
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).To(HaveOccurred(), "the workqueue retries a refused cleaning boot")
+		}
+
+		It("sets InspectorBooted True once the cleaning boot goes through", func() {
+			key := bootedHost(newReconciler(), "clean-boot-clock")
+			Expect(conditions.IsTrue(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeTrue())
+		})
+
+		It("keeps retrying a refused cleaning boot within the cleaning timeout", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := releasedHost("clean-boot-retry", infrav1.CleaningModeMetadata)
+
+			reconcileFailing(r, key)
+			started := bootClock(key)
+			reconcileFailing(r, key)
+
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(host.CleaningStartedAt()).To(BeNil())
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(bootClock(key)).To(Equal(started))
+		})
+
+		It("holds the host in Error when the BMC keeps refusing the cleaning boot past the cleaning timeout", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := releasedHost("clean-boot-refused", infrav1.CleaningModeMetadata)
+			reconcileFailing(r, key)
+			ageBootClock(key, 2*time.Minute)
+
+			reconcile(r, key)
+
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateError))
+			Expect(conditions.GetReason(host, infrav1.HostCleanedCondition)).To(Equal(infrav1.CleaningTimedOutReason))
+			Expect(conditions.GetMessage(host, infrav1.HostCleanedCondition)).To(ContainSubstring("refused the boot"))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootTimedOutReason))
+			Expect(readBootstrapCredentials(getCredentialSecret(key)).token).To(BeEmpty())
+
+			By("starting a fresh clock when a new request retries the run")
+			delete(bmc.ShouldFail, "SetBootSourcePXE")
+			setCleaningRequest(key, "retry-1")
+			reconcile(r, key)
+			host = getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(conditions.IsTrue(host, infrav1.InspectorBootedCondition)).To(BeTrue())
+		})
+
+		It("gives a cleaning run that waited out an unreachable BMC the whole timeout again", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := releasedHost("clean-boot-after-outage", infrav1.CleaningModeMetadata)
+			reconcileFailing(r, key)
+			ageBootClock(key, 2*time.Minute)
+
+			By("removing the boot clock while the BMC does not answer")
+			r.RedfishClientFactory = (&bmcGate{reachable: false}).factory()
+			reconcile(r, key)
+			Expect(conditions.Get(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeNil())
+
+			By("retrying a boot the BMC refuses once it is back, on a fresh clock")
+			r.RedfishClientFactory = fixedBMC(bmc)
+			reconcileFailing(r, key)
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second))
+		})
 	})
 
 	It("makes the host Available without a wipe when the owner sets spec.cleaning.mode Disabled mid-run", func() {
