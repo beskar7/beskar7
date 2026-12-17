@@ -424,6 +424,28 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			Expect(bootClock(key)).To(Equal(started))
 		})
 
+		It("retries a cleaning boot refused with a transient error at the flat BMC retry interval", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = &schemas.Error{HTTPReturnedStatusCode: http.StatusServiceUnavailable}
+			r := newReconciler()
+			key := releasedHost("clean-boot-transient", infrav1.CleaningModeMetadata)
+
+			Expect(reconcile(r, key).RequeueAfter).To(Equal(r.transientRetryInterval()),
+				"a transient error must not reach the workqueue's rate limiter")
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(host.CleaningStartedAt()).To(BeNil())
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(conditions.GetReason(host, infrav1.RedfishConnectionReadyCondition)).To(Equal(infrav1.BMCUnreachableReason))
+
+			By("holding the host in Error once the cleaning timeout has passed")
+			ageBootClock(key, 2*time.Minute)
+			reconcile(r, key)
+			host = getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateError))
+			Expect(conditions.GetReason(host, infrav1.HostCleanedCondition)).To(Equal(infrav1.CleaningTimedOutReason))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootTimedOutReason))
+		})
+
 		It("holds the host in Error when the BMC keeps refusing the cleaning boot past the cleaning timeout", func() {
 			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
 			r := newReconciler()
