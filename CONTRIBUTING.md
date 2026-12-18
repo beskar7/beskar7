@@ -201,6 +201,16 @@ first.
 each one refers to and where it is explained. Keep a cited constraint unless the
 change is agreed in a proposal issue first.
 
+**Third-party licences.** Every image ships the licence and notice files of what is
+linked into its binary under `/licenses`: `LICENSE` for Beskar7 itself and
+`third_party/` with `modules.txt`, the Go standard library's licence and one
+directory per Go module. The Dockerfiles collect them at build time with
+`hack/third-party-licenses.sh`, so nothing needs regenerating by hand, and the
+image build fails if a linked module has no licence or notice file at its root.
+If that happens, check the module's licence before adding it. `make
+third-party-licenses` writes the same bundles to `bin/third-party-licenses/` for
+review.
+
 **RBAC.** `config/rbac/role.yaml` is generated from `+kubebuilder:rbac:` markers,
 but the Helm chart and the `config/rbac/namespace-scoped/` overlay are
 hand-maintained copies. `test/rbac` fails CI if they diverge, so update all three.

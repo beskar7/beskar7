@@ -18,6 +18,8 @@ COPY cmd/ cmd/
 COPY api/ api/
 COPY internal/ internal/
 COPY controllers/ controllers/
+COPY hack/third-party-licenses.sh hack/third-party-licenses.sh
+COPY LICENSE LICENSE
 
 # Build
 # the GOARCH has not a default value to allow the binary be built according to the host where the command
@@ -29,6 +31,9 @@ ARG TARGETARCH
 # (cmd/manager/{main,flags}.go) require ./cmd/manager so all sources
 # in the package are picked up.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -a -o manager ./cmd/manager
+# Licence and notice texts of everything linked into the binary, for /licenses in the image.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
+    hack/third-party-licenses.sh licenses/third_party ./cmd/manager && cp LICENSE licenses/LICENSE
 
 # Use distroless as minimal base image to package the manager binary.
 # Refer to https://github.com/GoogleContainerTools/distroless for more details.
@@ -37,6 +42,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --from=builder /workspace/manager .
+COPY --from=builder /workspace/licenses /licenses
 USER 65532:65532
 
 ENTRYPOINT ["/manager"] 

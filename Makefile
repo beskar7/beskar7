@@ -34,6 +34,15 @@ CRD_OPTIONS ?= "generateEmbeddedObjectMeta=true,maxDescLen=0"
 build:
 	$(GO) build -o bin/manager ./cmd/manager
 
+# Collect the licence and notice files the images ship in /licenses, for review.
+# The Dockerfiles run the same script, so a dependency without a licence fails the image build.
+THIRD_PARTY_LICENSES_DIR ?= bin/third-party-licenses
+third-party-licenses:
+	rm -rf $(THIRD_PARTY_LICENSES_DIR)
+	for cmd in manager mock-inspector mock-redfish; do \
+		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 hack/third-party-licenses.sh $(THIRD_PARTY_LICENSES_DIR)/$$cmd ./cmd/$$cmd || exit 1; \
+	done
+
 # Build the mock Redfish server binary.
 build-mock-redfish:
 	$(GO) build -o bin/mock-redfish ./cmd/mock-redfish
@@ -227,4 +236,4 @@ clusterctl-override: release-manifests
 	@echo "clusterctl local repository: $(CLUSTERCTL_OVERRIDES)/infrastructure-beskar7/$(VERSION)"
 	@echo "install with: clusterctl init --infrastructure beskar7:$(VERSION)  (provider 'beskar7' must be in your clusterctl config, see docs/installation.md)"
 
-.PHONY: build build-mock-redfish build-mock-inspector generate manifests test lint docker-build docker-build-mock-redfish docker-build-mock-inspector docker-push deploy install-controller-gen install-golangci-lint install uninstall undeploy rbac crd webhook release-manifests clusterctl-override sync-chart-crds manifests-and-sync smoke smoke-teardown
+.PHONY: build third-party-licenses build-mock-redfish build-mock-inspector generate manifests test lint docker-build docker-build-mock-redfish docker-build-mock-inspector docker-push deploy install-controller-gen install-golangci-lint install uninstall undeploy rbac crd webhook release-manifests clusterctl-override sync-chart-crds manifests-and-sync smoke smoke-teardown
