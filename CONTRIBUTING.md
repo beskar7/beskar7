@@ -196,6 +196,11 @@ Changing the cmdline, an endpoint, or the report schema means a coordinated chan
 in both repos plus a `contract/<version>` tag push. Read `test/contract/README.md`
 first.
 
+**Decision identifiers.** Code comments, tests and docs cite technical decisions as
+`D-NNN`, for example `D-029`. [docs/decisions/](docs/decisions/README.md) says what
+each one refers to and where it is explained. Keep a cited constraint unless the
+change is agreed in a proposal issue first.
+
 **RBAC.** `config/rbac/role.yaml` is generated from `+kubebuilder:rbac:` markers,
 but the Helm chart and the `config/rbac/namespace-scoped/` overlay are
 hand-maintained copies. `test/rbac` fails CI if they diverge, so update all three.

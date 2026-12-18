@@ -73,7 +73,8 @@ that states the problem, the proposed change and the alternatives considered. A 
 - removes something operators rely on.
 
 A proposal stays open for at least one week, so that maintainers and contributors in other time zones can comment.
-It is accepted when the maintainers agree in the issue and no maintainer objects.
+It is accepted when the maintainers agree in the issue and no maintainer objects. A proposal that sets a lasting
+technical constraint is then recorded in [docs/decisions/](docs/decisions/README.md).
 
 **When there is no consensus.** The people involved first look for a solution everyone can accept, in the issue or at
 the [community meeting](README.md#community-meeting). If that fails, any maintainer can call a vote in the issue. Each
