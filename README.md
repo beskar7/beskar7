@@ -20,8 +20,7 @@ It powers a server on through its BMC over Redfish, network boots an inspection 
 hardware, then writes a digest-verified OS image to disk and boots the server into your cluster.
 
 - **Vendor agnostic:** one code path for every BMC, through a few standard Redfish operations, without Ironic, IPMI
-  or vendor plugins. One server model has passed a full run so far; see
-  [Hardware compatibility](docs/hardware-compatibility.md#tested-hardware).
+  or vendor plugins ([tested hardware](docs/hardware-compatibility.md#tested-hardware)).
 - **Hardware inspection:** the host reports its real CPU, memory, disks and NICs before Beskar7 writes anything to it.
 - **Verified images:** the inspector hashes the OS image while it writes it to disk, and configures and reboots the
   host only if it matches the pinned SHA-256 digest. A mismatched write stays on the disk

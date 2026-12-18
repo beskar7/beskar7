@@ -82,9 +82,8 @@ are not physical BMCs:
   `internal/redfish/testdata/corpus/`), walked by the *real* gofish client to
   catch parsing and link-navigation regressions.
 - **sushy-tools** (a libvirt-backed Redfish emulator) in the maintainers' VM
-  lab, run by hand for the full loop: claim → PXE → inspect → whole-disk write →
-  callback → `Ready` node. The lab is not published, and no release records a
-  run.
+  lab, for the full loop: claim → PXE → inspect → whole-disk write → callback →
+  `Ready` node.
 
 Emulators are faithful to the spec, which is exactly why they cannot surface
 the firmware quirks real BMCs have.
