@@ -226,6 +226,10 @@ func (r *PhysicalHostReconciler) reconcileOnboarding(ctx context.Context, pass h
 // bootOnboardingRun mints the run's credentials and records the run as Booting, which opens /boot to it.
 func (r *PhysicalHostReconciler) bootOnboardingRun(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
+	wait, err := r.bootHoldWait(ctx, pass, onboardingBootHold)
+	if err != nil || wait > 0 {
+		return ctrl.Result{RequeueAfter: wait}, err
+	}
 	creds, err := r.mintInspectCredentials(ctx, host, host.InspectionRunID())
 	if errors.Is(err, errOnboardingClaimedHost) {
 		return ctrl.Result{RequeueAfter: requeueShortly}, nil
@@ -246,6 +250,10 @@ func (r *PhysicalHostReconciler) bootOnboardingRun(ctx context.Context, pass hos
 // powerOnForOnboarding sets a one-time PXE boot and powers the host on into the inspector.
 func (r *PhysicalHostReconciler) powerOnForOnboarding(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host, logger := pass.Host, pass.Logger
+	wait, err := r.bootHoldWait(ctx, pass, onboardingBootHold)
+	if err != nil || wait > 0 {
+		return ctrl.Result{RequeueAfter: wait}, err
+	}
 	// Mint again: the nonce may have expired since the run was recorded as Booting.
 	creds, err := r.mintInspectCredentials(ctx, host, host.InspectionRunID())
 	if errors.Is(err, errOnboardingClaimedHost) {

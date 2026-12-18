@@ -25,6 +25,7 @@ import (
 	"github.com/stmcginnis/gofish/schemas"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	internalredfish "github.com/beskar7/beskar7/internal/redfish"
@@ -45,14 +46,25 @@ func startBootClock(host *infrav1.PhysicalHost) {
 	setFalse(host, infrav1.InspectorBootedCondition, infrav1.BootPendingReason, bootPendingMessage)
 }
 
+// saveBootClock saves host's status changes since base at once, since the patch helper keeps the old
+// lastTransitionTime of a condition whose status stays the same; on error it resets host to base.
+func (r *PhysicalHostReconciler) saveBootClock(ctx context.Context, host, base *infrav1.PhysicalHost) error {
+	if err := r.Status().Patch(ctx, host, client.MergeFrom(base)); err != nil {
+		base.DeepCopyInto(host)
+		return err
+	}
+	return nil
+}
+
 // markInspectorBooted records that the BMC accepted the run's boot.
 func markInspectorBooted(host *infrav1.PhysicalHost) {
 	setTrue(host, infrav1.InspectorBootedCondition, infrav1.InspectorBootedReason)
 }
 
-// stopBootClock removes a pending InspectorBooted, when the run ends before its boot or waits out a BMC outage.
+// stopBootClock removes a pending or held InspectorBooted, when the run ends before its boot or waits out a BMC
+// outage.
 func stopBootClock(host *infrav1.PhysicalHost) {
-	if bootPending(host) != nil {
+	if bootPending(host) != nil || bootHeld(host) {
 		conditions.Delete(host, infrav1.InspectorBootedCondition)
 	}
 }

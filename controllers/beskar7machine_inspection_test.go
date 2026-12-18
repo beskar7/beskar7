@@ -164,6 +164,55 @@ var _ = Describe("Beskar7Machine inspection when the host is powered off", func(
 			"a stale Off right after the power-on must not trigger a power cycle")
 	})
 
+	It("does not power a host back on during inspection while a hook is on it", func() {
+		inspecting(pastTheRecheckDelay, schemas.OffPowerState)
+		mockRf.PowerState = schemas.OffPowerState
+		setBootHook(client.ObjectKeyFromObject(host), fixtureHookOwner)
+
+		_, err := r.handleInspectingHost(ctx, r.Log, b7m, host)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mockRf.SetPowerStateCalled).To(BeFalse())
+		Expect(isTerminallyFailed(b7m)).To(BeFalse())
+	})
+
+	Describe("a claimed host with a pre-boot hook", func() {
+		claimed := func() {
+			host.Status.State = infrav1.StateInUse
+			Expect(k8sClient.Status().Update(ctx, host)).To(Succeed())
+		}
+
+		It("does not boot a claimed host for inspection while a pre-boot hook is on it", func() {
+			claimed()
+			setBootHook(client.ObjectKeyFromObject(host), fixtureHookOwner)
+
+			_, err := r.handlePhysicalHostState(ctx, r.Log, b7m, host)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(mockRf.SetBootSourcePXECalled).To(BeFalse())
+			Expect(mockRf.SetPowerStateCalled).To(BeFalse())
+			ready := conditions.Get(b7m, infrav1.InfrastructureReadyCondition)
+			Expect(ready.Reason).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(ready.Message).To(ContainSubstring(fixtureHookOwner))
+		})
+
+		It("boots the claimed host for inspection once the hook is removed", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			setBootHook(key, fixtureHookOwner)
+			_, err := r.handlePhysicalHostState(ctx, r.Log, b7m, host)
+			Expect(err).NotTo(HaveOccurred())
+
+			removeBootHook(key, fixtureHookOwner)
+			Expect(k8sClient.Get(ctx, key, host)).To(Succeed())
+			_, err = r.handlePhysicalHostState(ctx, r.Log, b7m, host)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(mockRf.SetBootSourcePXECalled).To(BeTrue())
+			reason := conditions.GetReason(b7m, infrav1.InfrastructureReadyCondition)
+			Expect(reason).NotTo(Equal(infrav1.WaitingForBootHookReason))
+		})
+	})
+
 	It("still fails the machine when the host never comes up at all", func() {
 		// The power-on is a recovery attempt, not a replacement for the timeout.
 		inspecting(r.inspectionTimeout()+time.Minute, schemas.OffPowerState)

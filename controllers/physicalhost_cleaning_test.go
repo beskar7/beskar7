@@ -613,6 +613,89 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 		})
 	})
 
+	Describe("pre-boot hooks", func() {
+		It("does not boot a cleaning run or mint its credentials while a pre-boot hook is on the host", func() {
+			r := newReconciler()
+			key := releasedHost("clean-hook-held", infrav1.CleaningModeMetadata)
+			setBootHook(key, fixtureHookOwner)
+			startCleaning(r, key)
+			claimToken := callbackTokenOf(key)
+
+			reconcile(r, key)
+
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(host.CleaningStartedAt()).To(BeNil())
+			Expect(conditions.GetReason(host, infrav1.HostCleanedCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(conditions.GetMessage(host, infrav1.HostCleanedCondition)).To(ContainSubstring(fixtureHookOwner))
+			reason := conditions.GetReason(host, infrav1.InspectorBootedCondition)
+			Expect(reason).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(callbackTokenOf(key)).To(Equal(claimToken), "a held run minted its credentials")
+			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+			Expect(bmc.ResetCalled).To(BeFalse())
+			Expect(bmc.PowerState).NotTo(Equal(schemas.OnPowerState))
+		})
+
+		It("boots the cleaning run once the last hook is removed, with a fresh boot clock", func() {
+			r := newReconciler()
+			key := releasedHost("clean-hook-released", infrav1.CleaningModeMetadata)
+			setBootHook(key, fixtureHookOwner)
+			setBootHook(key, fixtureOtherHookOwner)
+			startCleaning(r, key)
+			reconcile(r, key)
+			ageBootClock(key, 2*r.CleaningTimeout)
+			heldSince := bootClock(key)
+
+			By("staying held while one hook is left")
+			removeBootHook(key, fixtureOtherHookOwner)
+			reconcile(r, key)
+			Expect(bootClock(key)).To(Equal(heldSince))
+			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+
+			By("saving a fresh boot clock when the last hook goes, and booting one pass later")
+			removeBootHook(key, fixtureHookOwner)
+			Expect(reconcile(r, key).RequeueAfter).To(Equal(requeueShortly))
+			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+			Expect(conditions.GetReason(getPhysicalHost(key), infrav1.InspectorBootedCondition)).
+				To(Equal(infrav1.BootPendingReason))
+			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second))
+
+			By("counting the cleaning timeout from the end of the hold")
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).To(HaveOccurred())
+			host := getPhysicalHost(key)
+			Expect(host.Status.State).To(Equal(infrav1.StateCleaning))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second))
+			Expect(conditions.GetReason(host, infrav1.HostCleanedCondition)).To(Equal(infrav1.CleaningPendingReason))
+
+			delete(bmc.ShouldFail, "SetBootSourcePXE")
+			reconcile(r, key)
+			Expect(getPhysicalHost(key).CleaningStartedAt()).NotTo(BeNil())
+		})
+
+		It("stops boot retries when a hook is added between two refused attempts", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := releasedHost("clean-hook-retry", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).To(HaveOccurred())
+			Expect(bmc.SetBootSourcePXECalled).To(BeTrue())
+			ageBootClock(key, 2*time.Minute)
+
+			setBootHook(key, fixtureHookOwner)
+			bmc.SetBootSourcePXECalled = false
+			Expect(reconcile(r, key).RequeueAfter).To(Equal(bootHookRequeue))
+
+			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+			reason := conditions.GetReason(getPhysicalHost(key), infrav1.InspectorBootedCondition)
+			Expect(reason).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second), "the hold starts on a fresh time")
+		})
+	})
+
 	It("makes the host Available without a wipe when the owner sets spec.cleaning.mode Disabled mid-run", func() {
 		r := newReconciler()
 		key := bootedHost(r, "clean-skip")

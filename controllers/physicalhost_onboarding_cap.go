@@ -93,11 +93,16 @@ func (s *onboardingSlots) reserve(p slotCountParams) (int, bool) {
 	return running, true
 }
 
-// holdsOnboardingSlot reports whether host's run counts against the cap: Onboarding, not paused, and its BMC not
-// known to be down, since a run held through an outage or a pause boots nothing.
+// holdsOnboardingSlot reports whether host's run counts against the cap: Onboarding, not paused, its BMC not
+// known to be down, and its boot not held by a pre-boot hook, since such a run boots nothing.
 func holdsOnboardingSlot(host *infrav1.PhysicalHost) bool {
 	return host.Status.State == infrav1.StateOnboarding && !isPaused(host) &&
-		!conditions.IsFalse(host, infrav1.RedfishConnectionReadyCondition)
+		!conditions.IsFalse(host, infrav1.RedfishConnectionReadyCondition) && !onboardingBootWaits(host)
+}
+
+// onboardingBootWaits reports whether host carries a pre-boot hook and its run has not booted yet.
+func onboardingBootWaits(host *infrav1.PhysicalHost) bool {
+	return hasBootHook(host) && host.OnboardingStartedAt() == nil
 }
 
 // clearOnboardingWait removes the wait message from a host that no longer wants a run.

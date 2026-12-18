@@ -88,6 +88,15 @@ func (r *Beskar7MachineReconciler) handlePhysicalHostState(ctx context.Context, 
 				"Waiting for PhysicalHost %q: %s", physicalHost.Name, networkDataWaitForMachine(b7machine, physicalHost))
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
+		held, err := r.inspectionBootHeld(ctx, b7machine, physicalHost)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if held {
+			logger.Info("PhysicalHost boot held by pre-boot hooks; waiting before booting it",
+				"physicalhost", physicalHost.Name)
+			return ctrl.Result{RequeueAfter: bootHookRequeue}, nil
+		}
 		// Host claimed, need to trigger inspection
 		logger.Info("PhysicalHost claimed, triggering inspection")
 		setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.PhysicalHostNotReadyReason, "Starting inspection of PhysicalHost %q", physicalHost.Name)

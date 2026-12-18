@@ -170,6 +170,29 @@ A host over the cap stays `Available` and waits: its `request` is not used up, `
 
 `clusterctl move` drops `status`, and with it `status.inspection.observedRequest`, so a host whose `spec.inspection.request` is set runs once more on the target, as soon as it is `Available` and its BMC answers. The run writes no disk, so this is harmless; clear `request` before the move if you don't want it.
 
+## Holding a boot
+
+Another controller can make Beskar7 wait before it boots a host, for example until the host's switch port is back on the boot network, a DHCP entry for its MAC exists, or a firmware update through Redfish has finished. It sets an annotation with the prefix `pre-boot.hook.beskar7.infrastructure.cluster.x-k8s.io/`, one key per owner, named after the owner. The value is ignored:
+
+```yaml
+metadata:
+  annotations:
+    pre-boot.hook.beskar7.infrastructure.cluster.x-k8s.io/fabric-controller: ""
+```
+
+While any such key is on the host, Beskar7 starts no boot on it: no cleaning run, no onboarding run, no inspection boot of a claimed host, and no power-on of a host found off during its inspection. Each owner removes its own key; Beskar7 never removes one. A host without the annotation boots as before.
+
+- The controller reads the annotations from the API server right before every boot attempt, retries included, and before it mints a run's credentials. A hook added between two refused boots stops the next one.
+- A boot that was already sent goes on. Set the hook while no run can start (the host `Ready`, or claimed and provisioned), or in the manifest that creates the host when it has `spec.inspection.policy: OnRegistration`; otherwise onboarding can boot it first.
+- A held cleaning or onboarding run stays `Cleaning` or `Onboarding`, with its run condition (`HostCleaned` or `HardwareInventoried`) `False`, reason `WaitingForBootHook`, and a message that names the owners and when the hold began: `Boot held by fabric-controller since 2026-12-16T10:00:00Z`. `InspectorBooted` is `False` with the same reason. A held cleaning never makes the host `Available`, so the last claim's data stays unreachable.
+- `--cleaning-timeout` and `--onboarding-timeout` do not count the hold: when the last hook goes, the run's boot clock starts again.
+- A held onboarding run that has not booted does not count against [the onboarding cap](#onboarding-cap). A run that has booted keeps counting.
+- A claimed host shows the hold on its `Beskar7Machine`: `InfrastructureReady=False`, `WaitingForBootHook`. A hook that comes during the inspection does not stop the inspection timeout, which counts from the boot, so a long hold there fails the machine with `InspectionTimedOut`.
+- A new claim takes a host without a hook first, and a held host only when no other matching host is free. A host already claimed keeps its claim.
+- A hook that nobody removes holds the host forever, as Cluster API's `pre-drain` and `pre-terminate` hooks do.
+
+The annotation is not bound to the host's token with an HMAC, unlike the annotations that drive the host's status (see [Security](security/README.md)): the owner controllers don't hold that token. It needs no binding, because it can only delay a boot, and anyone who can patch the host can already stop it with `cluster.x-k8s.io/paused`.
+
 ## Inspector console
 
 The inspector writes its progress to the kernel's consoles. Without a `console=` parameter the kernel uses its default, usually the VGA console only, so a serial-over-LAN session or a VM's serial log shows nothing after iPXE. Set `spec.inspector.console` to the consoles to write to:
@@ -233,10 +256,10 @@ Native `metav1.Condition` (`status.conditions[]`) — no `severity` field, and a
 | `RedfishConnectionReady` | BMC reachable and authenticating successfully. | `RedfishConnected` | `BMCUnreachable` (the BMC cannot be reached at the network level; retried every 15 s and clears by itself, so a `Beskar7Machine` holding the host waits for it), `CredentialsNotAuthorized` (the credentials Secret does not [authorise the address, or the CA Secret](#binding-the-credentials-to-their-bmc); no request is made, and a `Beskar7Machine` holding the host waits for the Secret to be annotated), `MissingCredentials` (the credentials Secret is missing, unreadable, or lacks `username`/`password`), `RedfishConnectionFailed`, `RedfishQueryFailed`, `InsecureCABundleConflict`, `CABundleFetchFailed`. |
 | `HostAvailable` | No consumer holds the host (`spec.consumerRef` is unset). Follows the claim only; BMC health is `RedfishConnectionReady`. | `HostAvailable` | `HostClaimed` (a consumer holds the host; back to `True` once the claim is released), `HostCleaning` (released and being wiped), `CleaningFailed` and `CleaningTimedOut` (held after a failed wipe), `OnboardingInProgress` (in an onboarding run). |
 | `HostInspected` | An inspection report has been persisted. | `HostInspected` | `HostReleased` (host went back to `Available`; the prior run's inspection no longer describes it). |
-| `HostCleaned` | The disks of a released host with `cleaning.mode: Metadata` were wiped. Present from that host's release until its next claim, which removes it. | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed`, `CleaningTimedOut`, `CleaningNotConfigured`, `CleaningSkipped`. See [Disk cleaning on release](#disk-cleaning-on-release). |
+| `HostCleaned` | The disks of a released host with `cleaning.mode: Metadata` were wiped. Present from that host's release until its next claim, which removes it. | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed`, `CleaningTimedOut`, `CleaningNotConfigured`, `CleaningSkipped`, `WaitingForBootHook`. See [Disk cleaning on release](#disk-cleaning-on-release) and [Holding a boot](#holding-a-boot). |
 | `NetworkDataReady` | The host's `spec.networkDataSecretRef` Secret can be served to the inspector. Present only while the ref is set. | `NetworkDataAvailable` | `NetworkDataSecretNotFound`, `NetworkDataNotAuthorized`, `NetworkDataInvalid`, `NetworkDataStale` (the Secret was rendered for another consumer in its `network-data-consumer` annotation). See [API Reference → Conditions](api-reference.md#conditions). |
-| `InspectorBooted` | The BMC accepted the boot of the host's last onboarding or cleaning run. While `False` with `BootPending`, its `lastTransitionTime` is when the run started, or the first refused boot after a BMC outage, and the run ends once its timeout has passed since then. Removed when a run ends otherwise before its boot, while the BMC does not answer, and on a claim. | `Booted` | `BootPending`, `BootTimedOut`. See [Disk cleaning on release](#disk-cleaning-on-release) and [Onboarding](#onboarding). |
-| `HardwareInventoried` | The host holds the report of an onboarding run. Present only with `spec.inspection` set. | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut`, `OnboardingFailed`, `ReportCleared`. See [Onboarding](#onboarding). |
+| `InspectorBooted` | The BMC accepted the boot of the host's last onboarding or cleaning run. While `False` with `BootPending`, its `lastTransitionTime` is when the run started, or the first refused boot after a BMC outage, and the run ends once its timeout has passed since then. `False` with `WaitingForBootHook` while a pre-boot hook holds the boot; its `lastTransitionTime` is then when the hold began. Removed when a run ends otherwise before its boot, while the BMC does not answer, and on a claim. | `Booted` | `BootPending`, `BootTimedOut`; `WaitingForBootHook` (see [Holding a boot](#holding-a-boot)). See [Disk cleaning on release](#disk-cleaning-on-release) and [Onboarding](#onboarding). |
+| `HardwareInventoried` | The host holds the report of an onboarding run. Present only with `spec.inspection` set. | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut`, `OnboardingFailed`, `ReportCleared`, `WaitingForBootHook`. See [Onboarding](#onboarding) and [Holding a boot](#holding-a-boot). |
 
 ## Deletion
 
