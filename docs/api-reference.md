@@ -97,7 +97,7 @@ If the Secret does not authorise the address, or the host's `caBundleSecretRef`,
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `cleaning.mode` | string | no | `Disabled` (default) or `Metadata`. With `Metadata`, a released host goes through `Cleaning` before it is `Available`: the inspector boots in clean mode, wipes every disk's metadata and reports through `/api/v1/cleaned` (contract v4.4). Not a secure erase. See [PhysicalHost → Disk cleaning on release](physicalhost.md#disk-cleaning-on-release). |
+| `cleaning.mode` | string | no | `Disabled` (default) or `Metadata`. With `Metadata`, a released host goes through `Cleaning` before it is `Available`: the inspector boots in clean mode, wipes the metadata of every eligible disk and reports through `/api/v1/cleaned` (contract v4.4). Not a secure erase: the data stays on the disks. See [PhysicalHost → Disk cleaning on release](physicalhost.md#disk-cleaning-on-release). |
 | `cleaning.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one new cleaning run of a host held in `Error` after a failed or timed-out run. A change in any other state is only recorded in `status.cleaning.observedRequest`. |
 
 #### `spec.inspection`

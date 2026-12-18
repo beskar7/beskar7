@@ -14,7 +14,7 @@ If you are looking for hardening recommendations, see [Configuration](configurat
 - A user allowed to create `Beskar7Machine` objects (or `Beskar7MachineTemplate`s that mint them) choosing a `targetImageDigestURL`: a URL the manager will fetch, and a checksum file that decides which image the machine installs (control 10).
 - A user allowed to patch `PhysicalHost` objects (and create ConfigMaps) but not to read Secrets, trying to push a host to `Ready`, inject a hardware report or fail a run by writing the annotations the inspector's callbacks leave, or the inspection requests the `Beskar7Machine` controller writes (control 3a).
 
-Out of scope: kernel exploits on the inspection image, BMC firmware vulnerabilities, supply-chain attacks on the operator's iPXE image hosting.
+Out of scope: kernel exploits on the inspection image, BMC firmware vulnerabilities, supply-chain attacks on the operator's iPXE image hosting, and data left on a released host's disks, which `Metadata` cleaning does not remove ([SECURITY.md](../../SECURITY.md#known-limitations-by-design-not-vulnerabilities)).
 
 ## Controls
 
