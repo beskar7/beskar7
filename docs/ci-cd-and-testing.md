@@ -31,11 +31,12 @@ Runs on every push and pull request to `main` and `develop` branches.
 Triggered on Git tags starting with `v*`.
 
 **Jobs:**
+- **Release Gate**: `hack/release-gate.sh` decides whether the tag may publish. It accepts only `vX.Y.Z` and `vX.Y.Z-rc.N` (or `-alpha.N`, `-beta.N`), pushed in this repository, on a commit that is on `main` or on the tag's own `release-X.Y` branch and has a successful `CI Success` check from the CI workflow's push run there. It refuses a tag whose GitHub release is already published, so a re-run cannot replace it. It moves `latest`, the major tag and the minor tag only when no newer stable release exists in each, so a prerelease or a maintenance release never moves them backwards; `hack/release-gate-test.sh` covers these cases
 - **Build and Scan**: builds the three images for `linux/amd64` and scans each one; no registry or signing access
 - **Publish Images**: runs only when every scan passed, then pushes the scanned images, signs them and attests the manager SBOM
-- **Publish Helm Chart**: `helm-publish.yml`, called by `release.yml` after the images are published (it can also be run by hand with `workflow_dispatch`)
+- **Publish Helm Chart**: `helm-publish.yml`, called by `release.yml` after the images are published (a manual run with `workflow_dispatch` publishes only on a release tag, with that tag as the version)
 - **Release Artifact Generation**: Kubernetes manifests and checksums
-- **GitHub Release**: Automated release creation with artifacts
+- **GitHub Release**: creates the release with its artifacts, signs `checksums.txt` (`checksums.txt.cosign.bundle`), and marks it Latest only when the gate allows
 
 ### Pipeline Features
 
@@ -262,7 +263,7 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 
 ### Release Process
 
-1. **Create Release Tag**: the current release line is `v0.16.x`. Before 1.0, bump the minor for a release that changes operator-visible behaviour and the patch for the rest; a new minor also needs its `releaseSeries` entry in `metadata.yaml`. Use a `vX.Y.Z` (or `vX.Y.Z-pre`) format the `release.yml` workflow recognises.
+1. **Create Release Tag**: the current release line is `v0.16.x`. Before 1.0, bump the minor for a release that changes operator-visible behaviour and the patch for the rest; a new minor also needs its `releaseSeries` entry in `metadata.yaml`. Use `vX.Y.Z`, or `vX.Y.Z-rc.N`, `-alpha.N` or `-beta.N` for a prerelease; the release gate refuses any other form. Tag a commit on `main`, or on `release-X.Y` for a maintenance release of that line, and push the tag only after `CI Success` has passed on that commit, or the gate refuses it.
    ```bash
    git tag v0.16.0
    git push origin v0.16.0
@@ -274,7 +275,10 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
    - Publishes the Helm chart
    - Publishes GitHub release
 
-3. **If the scan fails**, nothing is published. Leave the tag where it is and cut the next patch or
+3. **If the gate refuses the tag**, nothing is built. Fix the cause (wait for CI, tag the right commit) and push a
+   new tag. A tag whose release is already published cannot be released again; cut the next patch.
+
+4. **If the scan fails**, nothing is published. Leave the tag where it is and cut the next patch or
    release candidate once the fix (or an `osv-scanner.toml` entry) is merged. Don't move a published tag:
    the Go module proxy and checksum database keep the first commit they saw for a version.
 

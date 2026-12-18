@@ -297,9 +297,9 @@ providers:
 
 ### 5. Verifying signatures
 
-`v0.13.0` and later are signed by the `github.com/beskar7/beskar7` release workflow. The identity regexp in
-[Verify release artifacts](installation.md#verify-release-artifacts-supply-chain) accepts both orgs. A policy pinned to
-the old identity rejects `v0.13.0`.
+`v0.13.0` and later are signed by the `github.com/beskar7/beskar7` release workflow, earlier releases by
+`github.com/projectbeskar/beskar7`. [Verify release artifacts](installation.md#verify-release-artifacts-supply-chain)
+gives the exact identity for each. A policy pinned to the old identity rejects `v0.13.0`.
 
 ### 6. Go code that imports this module
 

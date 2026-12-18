@@ -13,11 +13,42 @@ env:
   DOCKER_BUILD_RECORD_UPLOAD: "false"
 
 jobs:
+  # Job 0: Decide whether this tag may publish, and which floating tags it may move.
+  # hack/release-gate.sh checks the tag syntax, that the commit is on main or its
+  # release-X.Y branch and passed CI there, and that no newer stable release exists.
+  gate:
+    name: Release Gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    outputs:
+      prerelease: ${{ steps.gate.outputs.prerelease }}
+      publish_latest: ${{ steps.gate.outputs.publish_latest }}
+      publish_major_alias: ${{ steps.gate.outputs.publish_major_alias }}
+      publish_minor_alias: ${{ steps.gate.outputs.publish_minor_alias }}
+      make_latest: ${{ steps.gate.outputs.make_latest }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Check release eligibility
+      id: gate
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EXPECTED_REPOSITORY: beskar7/beskar7
+      run: hack/release-gate.sh
+
   # Job 1: Build and scan every image, without registry or signing access.
   # Each leg saves its image as an artifact; nothing is pushed here.
   build-and-scan:
     name: Build and Scan (${{ matrix.image.name }})
     runs-on: ubuntu-latest
+    needs: gate
     permissions:
       actions: read
       contents: read
@@ -44,11 +75,14 @@ jobs:
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
       with:
         images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image.name }}
+        # The gate moves latest, the major and the minor tag only for the newest stable release in each.
+        flavor: |
+          latest=${{ needs.gate.outputs.publish_latest }}
         tags: |
           type=ref,event=tag
           type=semver,pattern={{version}}
-          type=semver,pattern={{major}}.{{minor}}
-          type=semver,pattern={{major}}
+          type=semver,pattern={{major}}.{{minor}},enable=${{ needs.gate.outputs.publish_minor_alias }}
+          type=semver,pattern={{major}},enable=${{ needs.gate.outputs.publish_major_alias }}
 
     - name: Build ${{ matrix.image.name }} image
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -243,6 +277,7 @@ jobs:
   generate-artifacts:
     name: Generate Release Artifacts  
     runs-on: ubuntu-latest
+    needs: gate
     permissions:
       contents: read
     steps:
@@ -358,9 +393,11 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [publish, generate-artifacts]
+    needs: [gate, publish, generate-artifacts]
     permissions:
       contents: write
+      # Signs checksums.txt, which lists the manifests, metadata and templates.
+      id-token: write
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -377,6 +414,14 @@ jobs:
       with:
         name: sbom
         path: sbom
+
+    - name: Install cosign
+      uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+    - name: Sign checksums.txt
+      run: |
+        set -euo pipefail
+        cosign sign-blob --yes --bundle release-artifacts/checksums.txt.cosign.bundle release-artifacts/checksums.txt
 
     - name: Download the vulnerability reports
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -480,7 +525,7 @@ jobs:
         echo "" >> release-notes.md
         echo "## 🔐 Verification" >> release-notes.md
         echo "" >> release-notes.md
-        echo "All three container images are signed with keyless cosign. The manager image also carries a signed SPDX SBOM attestation, and the same SBOM is attached to this release as \`sbom.spdx.json\`. The manifests and metadata are not signed: \`checksums.txt\` lists their SHA-256 sums." >> release-notes.md
+        echo "All three container images are signed with keyless cosign. The manager image also carries a signed SPDX SBOM attestation, and the same SBOM is attached to this release as \`sbom.spdx.json\`. \`checksums.txt\` lists the SHA-256 sums of the manifests, metadata and templates, and is signed with keyless cosign (\`checksums.txt.cosign.bundle\`). [docs/installation.md](https://github.com/beskar7/beskar7/blob/${{ github.ref_name }}/docs/installation.md#verify-release-artifacts-supply-chain) has the verification commands." >> release-notes.md
         
     # The generated notes compare against the latest stable release, so an rc
     # and its final release both list every PR since the previous stable one.
@@ -503,7 +548,8 @@ jobs:
         generate_release_notes: true
         previous_tag: ${{ steps.prev.outputs.tag }}
         draft: false
-        prerelease: ${{ contains(github.ref_name, '-') }}
+        prerelease: ${{ needs.gate.outputs.prerelease }}
+        make_latest: ${{ needs.gate.outputs.make_latest }}
         files: |
           release-artifacts/beskar7-manifests-${{ github.ref_name }}.yaml
           release-artifacts/infrastructure-components.yaml
@@ -516,6 +562,7 @@ jobs:
           release-artifacts/clusterclass-beskar7-kairos-k0s.yaml
           release-artifacts/clusterclass-beskar7-kairos-k3s.yaml
           release-artifacts/checksums.txt
+          release-artifacts/checksums.txt.cosign.bundle
           sbom/sbom.spdx.json
           osv-scanner-report.txt
         token: ${{ secrets.GITHUB_TOKEN }}

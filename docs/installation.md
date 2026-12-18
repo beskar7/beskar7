@@ -144,42 +144,55 @@ Moving a Ready / Provisioned pair is exercised against envtest, replaying the mo
 
 ## Verify release artifacts (supply chain)
 
-Container images are signed with [cosign](https://docs.sigstore.dev/) using keyless
-(OIDC) signing bound to the release workflow's identity — there is no long-lived
-signing key. The controller image also carries a signed SPDX SBOM attestation.
+What a release signs, and with which identity:
 
-> **Applies from `v0.4.0-alpha.9` onward** (including `v0.4.0`). Signing was
-> enabled after `v0.4.0-alpha.8` was published, so that and earlier alpha images
-> carry no signature and will not verify — expected, not a tampering signal.
+| Artifact | Signature | Releases |
+|---|---|---|
+| Container images (`manager`, `mock-redfish`, `mock-inspector`) | keyless [cosign](https://docs.sigstore.dev/) signature | `v0.4.0-alpha.9` and later |
+| SPDX SBOM of the manager image | signed cosign attestation on the image; the same SBOM is the `sbom.spdx.json` asset | `v0.4.0-alpha.9` and later |
+| `checksums.txt` (SHA-256 of the manifests, `metadata.yaml` and the templates) | keyless cosign bundle, `checksums.txt.cosign.bundle` | releases after `v0.16.0`; earlier `checksums.txt` files are not signed |
+| Build provenance (SLSA) | none: the images are built without a provenance attestation | none |
 
-Verify an image before deploying it:
+Keyless signing binds each signature to the release workflow run that made it; there is no long-lived key. The
+identity is the workflow file at the release tag, so verify against the exact tag you install rather than any tag.
+Releases up to `v0.12.0` were built in `github.com/projectbeskar/beskar7`, later ones in `github.com/beskar7/beskar7`.
+Images up to `v0.4.0-alpha.8` were not signed, so they do not verify; that is expected, not a sign of tampering.
+
+Verify an image before deploying it (`v0.13.0` and later):
 
 ```bash
-IMAGE=ghcr.io/beskar7/manager:<tag>   # v0.13.0 and later
-# IMAGE=ghcr.io/projectbeskar/beskar7/beskar7:<tag>   # v0.4.0-alpha.9 to v0.12.0
+TAG=v0.16.0
+IMAGE=ghcr.io/beskar7/manager:$TAG
+IDENTITY=https://github.com/beskar7/beskar7/.github/workflows/release.yml@refs/tags/$TAG
 
 cosign verify "$IMAGE" \
-  --certificate-identity-regexp '^https://github\.com/(projectbeskar|beskar7)/beskar7/\.github/workflows/release\.yml@refs/tags/.*$' \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# The SBOM attestation, manager image only:
+cosign verify-attestation --type spdxjson "$IMAGE" \
+  --certificate-identity "$IDENTITY" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Inspect the SBOM attestation:
+For `v0.4.0-alpha.9` to `v0.12.0`, use `IMAGE=ghcr.io/projectbeskar/beskar7/beskar7:$TAG` and
+`IDENTITY=https://github.com/projectbeskar/beskar7/.github/workflows/release.yml@refs/tags/$TAG`.
+
+For releases that ship `checksums.txt.cosign.bundle`, verify the checksum file, then the files it lists:
 
 ```bash
-cosign verify-attestation --type spdxjson "$IMAGE" \
-  --certificate-identity-regexp '^https://github\.com/(projectbeskar|beskar7)/beskar7/\.github/workflows/release\.yml@refs/tags/.*$' \
+cosign verify-blob checksums.txt --bundle checksums.txt.cosign.bundle \
+  --certificate-identity "$IDENTITY" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum -c checksums.txt --ignore-missing
 ```
 
-The identity regexp accepts both orgs: releases up to v0.12.0 were signed from
-`github.com/projectbeskar/beskar7`, later releases from `github.com/beskar7/beskar7`.
+A failed verification means the artifact was not produced by this project's release workflow for that tag; do not
+deploy it.
 
-A failed verification means the image was not produced by this project's release
-workflow — do not deploy it.
-
-> The `beskar7-inspector` boot artifacts (`vmlinuz`, `initrd.img`) ship with
-> `sha256sums.txt` on each inspector release; verify them with
-> `sha256sum -c sha256sums.txt --ignore-missing`.
+The `beskar7-inspector` boot artifacts (`vmlinuz`, `initrd.img`) ship with `sha256sums.txt` and its signature,
+`sha256sums.txt.cosign.bundle`, on each inspector release. Its
+[README](https://github.com/beskar7/beskar7-inspector#install-operators) has the commands.
 
 ## Verify the installation
 

@@ -1,10 +1,11 @@
 name: CI
 
 on:
+  # release-* runs too, so a maintenance release has CI on its exact commit for the release gate.
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, 'release-*' ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main, develop, 'release-*' ]
 
 permissions:
   contents: read
@@ -39,6 +40,9 @@ jobs:
 
     - name: Run golangci-lint
       run: golangci-lint run --timeout=5m
+
+    - name: Test the release gate
+      run: hack/release-gate-test.sh
       
     - name: Check Go mod tidy
       run: |

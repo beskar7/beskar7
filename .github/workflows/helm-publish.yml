@@ -28,6 +28,8 @@ jobs:
   helm-publish:
     name: Package and Publish Helm Chart
     runs-on: ubuntu-latest
+    # A manual run publishes only the chart of a release tag, run on that tag.
+    if: github.event_name != 'workflow_dispatch' || (github.ref_type == 'tag' && inputs.version == github.ref_name)
 
     steps:
     - name: Checkout
