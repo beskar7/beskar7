@@ -11,7 +11,7 @@ maintainers.
 ## Scope
 
 Beskar7 is a Cluster API infrastructure provider for bare-metal hosts, driven over Redfish. Its design limits are
-listed in [CONTRIBUTING.md](CONTRIBUTING.md). This document covers two repositories:
+listed in [CONTRIBUTING.md](CONTRIBUTING.md#scope). This document covers two repositories:
 
 - [`beskar7/beskar7`](https://github.com/beskar7/beskar7): the controller, its API, the inspector contract and the
   documents that apply to the whole project, including this one.
