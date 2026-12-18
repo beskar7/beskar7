@@ -62,7 +62,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
   now saves its new boot clock first and boots one pass later.
 
-## [v0.16.0] - 2026-12-15
+## [v0.16.0] - 2026-12-17
 
 Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos
 (Ubuntu, Debian, RHEL-like) through a cloud-init config drive. The controller now starts onboarding runs, and releases
@@ -2002,8 +2002,8 @@ step (CRD label) and the CRD re-apply.
   CAPI supports until v1beta1's removal (tentatively April 2027), and CAPI
   converts the map into its own list. Failure-domain placement now works on
   CAPI v1.11+. The label returns with the real v1beta2 API (list-shaped
-  `failureDomains`, `metav1.Condition`) — see the migration plan in
-  `PROJECT_CONTEXT.md` D-023. **Helm-installed CRDs need a manual step**, see
+  `failureDomains`, `metav1.Condition`), tracked as D-023 in
+  [docs/decisions/](docs/decisions/README.md). **Helm-installed CRDs need a manual step**, see
   `docs/upgrading.md`.
 
 ### Added

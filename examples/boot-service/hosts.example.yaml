@@ -1,0 +1,10 @@
+# MAC-to-host mapping for examples/boot-service. One entry per NIC that may PXE-boot:
+# the MAC iPXE reports as ${net0/mac}, and the PhysicalHost it belongs to.
+# Restart the service after editing; it validates the whole file at start.
+hosts:
+  - mac: 52:54:00:aa:bb:cc
+    namespace: default
+    name: worker-01
+  - mac: 52:54:00:dd:ee:ff
+    namespace: default
+    name: worker-02

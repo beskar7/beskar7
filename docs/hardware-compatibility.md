@@ -74,15 +74,16 @@ To add a row, see [Reporting real-hardware results](#reporting-real-hardware-res
 Besides the hardware above, Beskar7's Redfish surface is exercised against three things that
 are not physical BMCs:
 
-- **A stateful fake** (`internal/redfishmock`) that emulates Dell/HPE/Lenovo/
-  Supermicro/Generic service roots, used for claim → power → boot-override →
-  release state-machine tests.
+- **A fake BMC** (`internal/redfishmock`, served by `cmd/mock-redfish`) with
+  Dell, HPE, Lenovo, Supermicro and generic service roots. `make smoke` drives
+  claim, power and release against it. It accepts a boot-override `PATCH` but
+  does not store it.
 - **The DMTF reference mockup** (`public-rackmount1`, vendored under
   `internal/redfish/testdata/corpus/`), walked by the *real* gofish client to
   catch parsing and link-navigation regressions.
-- **sushy-tools** (libvirt-backed Redfish emulator), used for the full
-  end-to-end provisioning loop: claim → PXE → inspect → whole-disk write →
-  callback → `Ready` node.
+- **sushy-tools** (a libvirt-backed Redfish emulator) in the maintainers' VM
+  lab, for the full loop: claim → PXE → inspect → whole-disk write → callback →
+  `Ready` node.
 
 Emulators are faithful to the spec, which is exactly why they cannot surface
 the firmware quirks real BMCs have.
@@ -131,7 +132,7 @@ a disk. It can only use the hardware it ships drivers for.
 `v0.3.3` shipped only the `virtio`, `e1000` and `e1000e` NIC drivers and neither
 `nvme` nor `sd_mod`. On most physical servers they found no NIC at all, and SATA,
 SAS, RAID and NVMe disks stayed invisible
-([beskar7-inspector#54](https://github.com/beskar7/beskar7-inspector/issues/54)).
+(beskar7-inspector#54, in the inspector's closed issue tracker).
 `v0.3.4` also reports a missing target disk to the controller at once, instead of
 leaving the machine to time out (see [When a driver is missing](#when-a-driver-is-missing)).
 Your boot server serves its own copy of `vmlinuz` and `initrd.img`, so an
@@ -192,7 +193,7 @@ script passes the host's MAC (`BOOTIF`), the inspector uses only that NIC, even
 if another one came up.
 
 Please
-[open an inspector issue](https://github.com/beskar7/beskar7-inspector/issues)
+[open an issue in beskar7/beskar7](https://github.com/beskar7/beskar7/issues)
 with the output of `lspci -nn` and `lspci -k` from the host.
 
 ## Compatibility Testing

@@ -66,9 +66,10 @@ maintainers may also cut a patch release from a release branch, as they did for
 Release candidates and other prereleases (`-rc.N`, `-alpha.N`) are for testing and
 get no fixes of their own. Their fixes come in the next release.
 
-An older inspector can keep working with a newer controller: the
-[README](README.md#current-status) says which inspector releases each contract version
-works with. A compatible inspector release is not a supported one: fixes go into the
+An older inspector can keep working with a newer controller:
+[Upgrading](docs/upgrading.md#matching-the-inspector-to-the-controller) and the contract's
+[backward-compatibility policy](docs/inspector-contract.md#14-backward-compatibility-policy)
+say which. A compatible inspector release is not a supported one: fixes go into the
 latest inspector release only.
 
 To move to a supported version, follow [docs/upgrading.md](docs/upgrading.md), which
@@ -145,7 +146,9 @@ Container images published from `v0.4.0` onward are signed with
 [cosign](https://docs.sigstore.dev/) keyless signing, and the controller image
 carries a signed SPDX SBOM attestation. Verification commands are in
 [docs/installation.md](docs/installation.md#verify-release-artifacts-supply-chain).
-`beskar7-inspector` releases ship `sha256sums.txt` plus a cosign bundle.
+Releases after `v0.16.0` also sign `checksums.txt`, which covers the manifests,
+`metadata.yaml` and the cluster templates. `beskar7-inspector` releases ship
+`sha256sums.txt` plus a cosign bundle.
 
 A verification failure means the artifact was not produced by this project's
 release workflow — do not deploy it, and please report it.

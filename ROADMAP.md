@@ -7,8 +7,8 @@ inspector work. Where this page and an issue disagree, the issue is current.
 
 ## Available today
 
-[Current Status](README.md#current-status) in the README describes the latest release, and the
-[CHANGELOG](CHANGELOG.md) lists what each release added.
+The [latest release](https://github.com/beskar7/beskar7/releases/latest) and the
+[CHANGELOG](CHANGELOG.md) list what is available today and what each release added.
 
 ## In progress
 
@@ -60,4 +60,4 @@ These are proposals or design questions that have not been decided:
 
 Comment on the issue for a theme, or open one if what you need is missing. A change to the API, a CRD, the
 inspector contract or the project's scope starts as a proposal, as [GOVERNANCE.md](GOVERNANCE.md) describes.
-Roadmap questions are also welcome at the [community meeting](README.md#community-meeting).
+Roadmap questions are also welcome at the [community meeting](README.md#community).

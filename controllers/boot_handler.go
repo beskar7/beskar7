@@ -137,7 +137,7 @@ type ipEntry struct {
 // consume record PhysicalHost.Status.Bootstrap.{BootNonceConsumedAt,
 // BootNonceConsumedHash, BootNonceConsumedClientHash}, via a single
 // optimistic-locked Status().Patch. This is the sole audited exception to the
-// D-005 invariant. See D-010 in PROJECT_CONTEXT.md for the rationale.
+// D-005 invariant, recorded as D-010 in docs/decisions/.
 //
 // INVARIANT (D-005 amendment): grep "client.Status().Update" controllers/*_handler.go
 // must remain empty. Only the single audited Status().Patch below is permitted.

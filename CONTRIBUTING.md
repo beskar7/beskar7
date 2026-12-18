@@ -29,7 +29,7 @@ rather than working around it.
 
 | You want to | Do this |
 |---|---|
-| Ask how to use Beskar7 | Read the [docs](docs/) and [troubleshooting](docs/troubleshooting.md) first, then open an issue in [`beskar7/beskar7`](https://github.com/beskar7/beskar7/issues) or bring it to the [community meeting](README.md#community-meeting). |
+| Ask how to use Beskar7 | Read the [docs](docs/) and [troubleshooting](docs/troubleshooting.md) first, then open an issue in [`beskar7/beskar7`](https://github.com/beskar7/beskar7/issues) or bring it to the [community meeting](README.md#community). |
 | Report a bug | Open an issue in `beskar7/beskar7` (see [Reporting a bug](#reporting-a-bug)). |
 | Propose a feature | Open an issue that describes the problem first and the solution second. |
 | Discuss an architectural change | Open a proposal issue before writing code (see [GOVERNANCE.md](GOVERNANCE.md#how-decisions-are-made)). |
@@ -200,6 +200,16 @@ first.
 `D-NNN`, for example `D-029`. [docs/decisions/](docs/decisions/README.md) says what
 each one refers to and where it is explained. Keep a cited constraint unless the
 change is agreed in a proposal issue first.
+
+**Third-party licences.** Every image ships the licence and notice files of what is
+linked into its binary under `/licenses`: `LICENSE` for Beskar7 itself and
+`third_party/` with `modules.txt`, the Go standard library's licence and one
+directory per Go module. The Dockerfiles collect them at build time with
+`hack/third-party-licenses.sh`, so nothing needs regenerating by hand, and the
+image build fails if a linked module has no licence or notice file at its root.
+If that happens, check the module's licence before adding it. `make
+third-party-licenses` writes the same bundles to `bin/third-party-licenses/` for
+review.
 
 **RBAC.** `config/rbac/role.yaml` is generated from `+kubebuilder:rbac:` markers,
 but the Helm chart and the `config/rbac/namespace-scoped/` overlay are

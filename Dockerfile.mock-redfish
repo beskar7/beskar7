@@ -13,15 +13,20 @@ COPY cmd/ cmd/
 COPY api/ api/
 COPY internal/ internal/
 COPY controllers/ controllers/
+COPY hack/third-party-licenses.sh hack/third-party-licenses.sh
+COPY LICENSE LICENSE
 
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -a -o mock-redfish ./cmd/mock-redfish
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
+    hack/third-party-licenses.sh licenses/third_party ./cmd/mock-redfish && cp LICENSE licenses/LICENSE
 
 # gcr.io/distroless/static:nonroot (refreshed 2026-05-03)
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --from=builder /workspace/mock-redfish .
+COPY --from=builder /workspace/licenses /licenses
 USER 65532:65532
 
 EXPOSE 8443

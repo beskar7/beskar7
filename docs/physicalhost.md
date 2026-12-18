@@ -1,6 +1,10 @@
 # PhysicalHost
 
 > **Audience:** Operators
+>
+> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.0*, and
+> everything about pre-boot hooks (`WaitingForBootHook`), are not in v0.16.0; for the release you run, read the docs
+> at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
 
 `PhysicalHost` is the Beskar7 CRD that represents one bare-metal server and its BMC connection. The reconciler that owns it is `controllers/physicalhost_controller.go`.
 
@@ -100,18 +104,18 @@ For the diagram and the full transition table, see [State Management](state-mana
 
 ## Disk cleaning on release
 
-By default a released host goes straight back to `Available` with its disks as they were, including the previous OS and the join secret in `/oem/99_beskar7.yaml`. Set `spec.cleaning.mode: Metadata` to have the host wiped first. The field is on the host, so the host's owner decides; the `Beskar7Machine` that held it cannot turn it off.
+By default a released host goes straight back to `Available` with its disks as they were, including the previous OS and the join secret in `/oem/99_beskar7.yaml`. Set `spec.cleaning.mode: Metadata` to have the metadata on its disks wiped first. The field is on the host, so the host's owner decides; the `Beskar7Machine` that held it cannot turn it off.
 
 1. When the claim is released, the host goes to `Cleaning` (`HostCleaned=False`, `CleaningPending`; `HostAvailable=False`, `HostCleaning`). Machine deletion does not wait for the wipe.
 2. Once the BMC answers, the controller mints credentials for the run into `<host>-bootstrap-token` (`purpose: clean`, no `consumer`), sets a one-time PXE boot and powers the host on, or restarts it if it is on (`CleaningInProgress`, `status.cleaning.startedAt`).
-3. `/boot` renders the inspector from `--cleaning-image-url` with `beskar7.mode=clean` and none of a claim's parameters. The inspector zeroes the first and last 8 MiB of every disk and of every partition on it, then posts `/api/v1/cleaned` (contract v4.4 §4.7, §9.3). The cleaning token is accepted there and on `/api/v1/clean-failed` only; it never reaches bootstrap data.
+3. `/boot` renders the inspector from `--cleaning-image-url` with `beskar7.mode=clean` and none of a claim's parameters. The inspector zeroes the first and last 8 MiB of every eligible disk and of every partition on it, then posts `/api/v1/cleaned` (contract v4.4 §4.7, §9.3). A disk is eligible when it is physical, not removable, writable and does not back the running system; removable, read-only, virtual (`loop`, `dm-*`, `md*`) and empty devices are skipped. The cleaning token is accepted there and on `/api/v1/clean-failed` only; it never reaches bootstrap data.
 4. On `/cleaned` the controller clears the boot override, forces the host off, removes the run's credentials and makes the host `Available` (`HostCleaned=True`).
 
-This is not a secure erase. It removes the partition tables, their GPT backups and the filesystem, RAID and LVM signatures, so nothing stale boots or assembles. The data blocks, including the previous join secret in `/oem/99_beskar7.yaml`, stay on the disk and are recoverable.
+This is a metadata reset, not sanitisation or a secure erase. It removes the partition tables, their GPT backups and the filesystem, RAID and LVM signatures, so nothing stale boots or assembles. The data blocks, including the previous join secret in `/oem/99_beskar7.yaml`, stay on the disk and are recoverable, and skipped disks are not touched. Use it to reuse a host within one trust domain. Before a host moves between tenants that do not trust each other, or is decommissioned, take it out of use and sanitise its disks out of band with a method suited to the media ([SECURITY.md](../SECURITY.md#known-limitations-by-design-not-vulnerabilities)).
 
 A run that reports `/clean-failed`, or nothing within `--cleaning-timeout` (default `20m`), leaves the host in `Error` with `HostCleaned=False` (`CleaningFailed` or `CleaningTimedOut`), and the controller holds it there: it is never made `Available` with its disks unwiped. To go on, either set `spec.cleaning.request` to a new non-empty value to run the cleaning again, or set `spec.cleaning.mode: Disabled` to release it as it is (`HostCleaned=False`, `CleaningSkipped`). Setting `Disabled` while the host is `Cleaning` stops the run the same way.
 
-A BMC that refuses the boot is retried until `--cleaning-timeout` has passed since the run started, or since the first refused boot after a BMC outage. A passing fault (a connection error, a timeout or HTTP `502`, `503` or `504`) is retried every 15 seconds, as for any BMC outage, and `RedfishConnectionReady=False` (`BMCUnreachable`) says why; any other error is retried with a growing delay, up to 30 minutes. Then the run ends the same way, with `HostCleaned=False` (`CleaningTimedOut`) and `InspectorBooted=False` (`BootTimedOut`), and the controller tries once to force the host off, since the BMC may have acted on a power-on it answered with an error. A BMC that does not answer at all is not counted: while it is down the run waits and `InspectorBooted` is removed, and the first boot the BMC refuses once it is back starts a new `--cleaning-timeout`. So a BMC that keeps dropping out between refused boots restarts the timeout each time, and its run does not time out.
+*After v0.16.0:* a BMC that refuses the boot is retried until `--cleaning-timeout` has passed since the run started, or since the first refused boot after a BMC outage. A passing fault (a connection error, a timeout or HTTP `502`, `503` or `504`) is retried every 15 seconds, as for any BMC outage, and `RedfishConnectionReady=False` (`BMCUnreachable`) says why; any other error is retried with a growing delay, up to 30 minutes. Then the run ends the same way, with `HostCleaned=False` (`CleaningTimedOut`) and `InspectorBooted=False` (`BootTimedOut`), and the controller tries once to force the host off, since the BMC may have acted on a power-on it answered with an error. A BMC that does not answer at all is not counted: while it is down the run waits and `InspectorBooted` is removed, and the first boot the BMC refuses once it is back starts a new `--cleaning-timeout`. So a BMC that keeps dropping out between refused boots restarts the timeout each time, and its run does not time out. In v0.16.0, a refused cleaning boot is retried with a growing delay, up to 30 minutes, and `--cleaning-timeout` counts only from a boot that went through (`status.cleaning.startedAt`), so a BMC that keeps refusing the boot keeps the host in `Cleaning`.
 
 `spec.cleaning.request` is an opaque string. The controller copies every change to `status.cleaning.observedRequest`, but starts a run only when the host is held after a failed run. A value changed at any other time, for example while the host is still `Cleaning`, is only recorded, so it never retries a later failure on its own. The controller then emits a `CleaningRequestIgnored` Warning event with the reason and the host's state; a conflict on the status write can emit it again:
 
@@ -149,6 +153,8 @@ A cleaning run drops the report it wipes the disks under, which sets `HardwareIn
 
 ### Onboarding policy
 
+*After v0.16.0.* The v0.16.0 CRD has no `spec.inspection.policy` field; every v0.16.0 run starts from a `request`.
+
 `spec.inspection.policy` says when a host is onboarded. `OnDemand`, the default, runs only on a new `request`, as above. `OnRegistration` also starts one run on its own once the host is `Available` and unclaimed and `status.inspection.runID` is empty:
 
 ```yaml
@@ -164,6 +170,8 @@ An `OnRegistration` host is claimable only once an onboarding run has applied it
 
 ### Onboarding cap
 
+*After v0.16.0.* The v0.16.0 manager has no `--max-concurrent-host-inspections` flag and exits if it is given one, and chart 0.16.0 ignores `onboarding.maxConcurrent`.
+
 `--max-concurrent-host-inspections` (default `5`, chart value `onboarding.maxConcurrent`) caps how many onboarding runs are in progress at once, so registering many hosts together does not boot them all into the inspector at the same time. It counts every run, on `request` or by policy, across all the hosts the manager watches. A run held by a BMC outage (`RedfishConnectionReady=False`) or a pause boots nothing, so it does not count until its BMC answers or the pause ends; the count can then go over the cap for a while. Cleaning runs are not counted. `0` means no cap; a value below `0` stops the manager at startup.
 
 A host over the cap stays `Available` and waits: its `request` is not used up, `status.inspection.message` says `Waiting for a free onboarding slot (N/N running)`, a `Normal` event `OnboardingWaiting` (action `Onboard`) is emitted once when it starts waiting, and the controller looks at it again every 30 seconds. The count comes from the controller's cache plus the runs the manager has just started that the cache does not show yet, so it needs no extra API calls. A run the manager started is counted that way for up to a minute, so the count is exact, with any `--max-concurrent-reconciles`, as long as the cache catches up within a minute. After a manager restart it is rebuilt from the cache.
@@ -171,6 +179,8 @@ A host over the cap stays `Available` and waits: its `request` is not used up, `
 `clusterctl move` drops `status`, and with it `status.inspection.observedRequest`, so a host whose `spec.inspection.request` is set runs once more on the target, as soon as it is `Available` and its BMC answers. The run writes no disk, so this is harmless; clear `request` before the move if you don't want it.
 
 ## Holding a boot
+
+*After v0.16.0.* Pre-boot hooks are not in v0.16.0, which boots a host regardless of these annotations.
 
 Another controller can make Beskar7 wait before it boots a host, for example until the host's switch port is back on the boot network, a DHCP entry for its MAC exists, or a firmware update through Redfish has finished. It sets an annotation with the prefix `pre-boot.hook.beskar7.infrastructure.cluster.x-k8s.io/`, one key per owner, named after the owner. The value is ignored:
 
@@ -258,7 +268,7 @@ Native `metav1.Condition` (`status.conditions[]`) — no `severity` field, and a
 | `HostInspected` | An inspection report has been persisted. | `HostInspected` | `HostReleased` (host went back to `Available`; the prior run's inspection no longer describes it). |
 | `HostCleaned` | The disks of a released host with `cleaning.mode: Metadata` were wiped. Present from that host's release until its next claim, which removes it. | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed`, `CleaningTimedOut`, `CleaningNotConfigured`, `CleaningSkipped`, `WaitingForBootHook`. See [Disk cleaning on release](#disk-cleaning-on-release) and [Holding a boot](#holding-a-boot). |
 | `NetworkDataReady` | The host's `spec.networkDataSecretRef` Secret can be served to the inspector. Present only while the ref is set. | `NetworkDataAvailable` | `NetworkDataSecretNotFound`, `NetworkDataNotAuthorized`, `NetworkDataInvalid`, `NetworkDataStale` (the Secret was rendered for another consumer in its `network-data-consumer` annotation). See [API Reference → Conditions](api-reference.md#conditions). |
-| `InspectorBooted` | The BMC accepted the boot of the host's last onboarding or cleaning run. While `False` with `BootPending`, its `lastTransitionTime` is when the run started, or the first refused boot after a BMC outage, and the run ends once its timeout has passed since then. `False` with `WaitingForBootHook` while a pre-boot hook holds the boot; its `lastTransitionTime` is then when the hold began. Removed when a run ends otherwise before its boot, while the BMC does not answer, and on a claim. | `Booted` | `BootPending`, `BootTimedOut`; `WaitingForBootHook` (see [Holding a boot](#holding-a-boot)). See [Disk cleaning on release](#disk-cleaning-on-release) and [Onboarding](#onboarding). |
+| `InspectorBooted` (*after v0.16.0*) | The BMC accepted the boot of the host's last onboarding or cleaning run. While `False` with `BootPending`, its `lastTransitionTime` is when the run started, or the first refused boot after a BMC outage, and the run ends once its timeout has passed since then. `False` with `WaitingForBootHook` while a pre-boot hook holds the boot; its `lastTransitionTime` is then when the hold began. Removed when a run ends otherwise before its boot, while the BMC does not answer, and on a claim. | `Booted` | `BootPending`, `BootTimedOut`; `WaitingForBootHook` (see [Holding a boot](#holding-a-boot)). See [Disk cleaning on release](#disk-cleaning-on-release) and [Onboarding](#onboarding). |
 | `HardwareInventoried` | The host holds the report of an onboarding run. Present only with `spec.inspection` set. | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut`, `OnboardingFailed`, `ReportCleared`, `WaitingForBootHook`. See [Onboarding](#onboarding) and [Holding a boot](#holding-a-boot). |
 
 ## Deletion

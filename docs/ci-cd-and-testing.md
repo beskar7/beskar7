@@ -17,7 +17,7 @@ Runs on every push and pull request to `main` and `develop` branches.
 - **Lint and Code Quality**: Go linting, formatting checks, and code quality analysis
 - **Security Scanning**: dependency vulnerability scanning with OSV-Scanner (a pull request fails only on vulnerabilities it introduces)
 - **Security Scanning (full)**: on pushes, a full dependency scan that feeds the Security tab
-- **Unit Tests**: Go 1.27 with the race detector, coverage reporting to Codecov
+- **Unit Tests**: Go 1.27 with the race detector; a Codecov upload step runs but fails without a token, so no coverage is published
 - **Integration Tests**: the `test/integration` suite, run on envtest
 - **Container Build and Test**: builds the manager image for `linux/amd64`
 - **Image Scan** (one job each for the manager, mock-redfish and mock-inspector images): OSV-Scanner on the built image
@@ -31,17 +31,17 @@ Runs on every push and pull request to `main` and `develop` branches.
 Triggered on Git tags starting with `v*`.
 
 **Jobs:**
+- **Release Gate**: `hack/release-gate.sh` decides whether the tag may publish. It accepts only `vX.Y.Z` and `vX.Y.Z-rc.N` (or `-alpha.N`, `-beta.N`), pushed in this repository, on a commit that is on `main` or on the tag's own `release-X.Y` branch and has a successful `CI Success` check from the CI workflow's push run there. It refuses a tag whose GitHub release is already published, so a re-run cannot replace it. It moves `latest`, the major tag and the minor tag only when no newer stable release exists in each, so a prerelease or a maintenance release never moves them backwards; `hack/release-gate-test.sh` covers these cases
 - **Build and Scan**: builds the three images for `linux/amd64` and scans each one; no registry or signing access
 - **Publish Images**: runs only when every scan passed, then pushes the scanned images, signs them and attests the manager SBOM
-- **Publish Helm Chart**: `helm-publish.yml`, called by `release.yml` after the images are published (it can also be run by hand with `workflow_dispatch`)
+- **Publish Helm Chart**: `helm-publish.yml`, called by `release.yml` after the images are published (a manual run with `workflow_dispatch` publishes only on a release tag, with that tag as the version)
 - **Release Artifact Generation**: Kubernetes manifests and checksums
-- **GitHub Release**: Automated release creation with artifacts
+- **GitHub Release**: signs `checksums.txt` (`checksums.txt.cosign.bundle`), creates the release as a draft, attaches every artifact and only then publishes it, so it works with GitHub's immutable releases; it marks the release Latest only when the gate allows
 
 ### Pipeline Features
 
 - **Image builds** for `linux/amd64` only
 - **Security scanning** with SARIF reports
-- **Coverage reporting** to Codecov
 - **Helm chart publishing** by `helm-publish.yml`
 - **SBOM generation**: the manager image carries a signed SPDX SBOM attestation, and the SBOM is attached to the GitHub release
 - **Automated releases** from `v*` tags
@@ -263,7 +263,7 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 
 ### Release Process
 
-1. **Create Release Tag**: the current release line is `v0.16.x`. Before 1.0, bump the minor for a release that changes operator-visible behaviour and the patch for the rest; a new minor also needs its `releaseSeries` entry in `metadata.yaml`. Use a `vX.Y.Z` (or `vX.Y.Z-pre`) format the `release.yml` workflow recognises.
+1. **Create Release Tag**: the current release line is `v0.16.x`. Before 1.0, bump the minor for a release that changes operator-visible behaviour and the patch for the rest; a new minor also needs its `releaseSeries` entry in `metadata.yaml`. Use `vX.Y.Z`, or `vX.Y.Z-rc.N`, `-alpha.N` or `-beta.N` for a prerelease; the release gate refuses any other form. Tag a commit on `main`, or on `release-X.Y` for a maintenance release of that line, and push the tag only after `CI Success` has passed on that commit, or the gate refuses it.
    ```bash
    git tag v0.16.0
    git push origin v0.16.0
@@ -275,7 +275,10 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
    - Publishes the Helm chart
    - Publishes GitHub release
 
-3. **If the scan fails**, nothing is published. Leave the tag where it is and cut the next patch or
+3. **If the gate refuses the tag**, nothing is built. Fix the cause (wait for CI, tag the right commit) and push a
+   new tag. A tag whose release is already published cannot be released again; cut the next patch.
+
+4. **If the scan fails**, nothing is published. Leave the tag where it is and cut the next patch or
    release candidate once the fix (or an `osv-scanner.toml` entry) is merged. Don't move a published tag:
    the Go module proxy and checksum database keep the first commit they saw for a version.
 
@@ -286,11 +289,11 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 The mocks enable testing without real BMCs:
 
 1. **Unit Tests**: Test individual components with mocks (`internal/redfish/mock_client.go`)
-2. **Integration Tests**: Test component interactions against the stateful Redfish fake (`internal/redfishmock`)
-3. **Vendor-Specific Tests**: The fake emulates Dell, HPE, Lenovo and Supermicro system data and BIOS attributes
+2. **Integration Tests**: the manager wiring against the `internal/redfish` mock client (`test/integration`)
+3. **Vendor-Specific Tests**: The fake emulates Dell, HPE, Lenovo and Supermicro system data; BIOS attributes are set in the fake but not served
 4. **Failure Scenario Tests**: `FailureConfig` makes the fake fail, slow down or reject requests
 5. **Smoke Tests**: `make smoke` runs the layered rig against a live cluster (see [Smoke testing](smoke-testing.md))
-6. **End-to-End Tests**: Full workflow testing in kind clusters (the `E2E` CI jobs)
+6. **Smoke tests in kind**: the `E2E` CI jobs install the chart and the clusterctl components and run `make smoke` against `mock-redfish` and `mock-inspector`. No real inspector boots in CI.
 
 ### Example: Asserting on the requests the code sent
 
@@ -329,12 +332,10 @@ func TestPowerFailureIsReported(t *testing.T) {
 ### CI/CD Metrics
 
 The pipeline reports:
-- **Test Coverage**: uploaded to Codecov on every unit-test run
 - **Security Vulnerabilities**: OSV-Scanner results, as SARIF in the Security tab and as a failing check
 
 ### Integration with External Services
 
-- **Codecov**: Code coverage reporting and trends
 - **GitHub Security**: SARIF report integration
 - **Dependabot**: Automated dependency updates
 

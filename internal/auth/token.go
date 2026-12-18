@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package auth provides the per-host bearer token primitives used to
 // authenticate inspection POSTs (PR-5.2) and bootstrap GETs (PR-5.3) against
-// the manager's HTTP surface. See decision D-004 in PROJECT_CONTEXT.md.
+// the manager's HTTP surface. See decision D-004 in docs/decisions/.
 //
 // Security rules for callers:
 //

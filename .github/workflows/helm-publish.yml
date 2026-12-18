@@ -28,6 +28,8 @@ jobs:
   helm-publish:
     name: Package and Publish Helm Chart
     runs-on: ubuntu-latest
+    # A manual run publishes only the chart of a release tag, run on that tag.
+    if: github.event_name != 'workflow_dispatch' || (github.ref_type == 'tag' && inputs.version == github.ref_name)
 
     steps:
     - name: Checkout
@@ -115,6 +117,8 @@ jobs:
 
         # Package the new chart version. Helm reads version from Chart.yaml,
         # which the previous step already updated to match the tag/input.
+        # The chart is distributed on its own, so it carries the project's licence.
+        cp LICENSE charts/beskar7/LICENSE
         helm package charts/beskar7 --destination .helm-repo
 
         # Generate the index. Only merge when we have a previous index AND

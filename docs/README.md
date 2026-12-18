@@ -1,6 +1,6 @@
 # Beskar7 Documentation
 
-This directory contains the user-facing documentation for the Beskar7 Cluster API infrastructure provider. The source of truth for everything described here is the code in `api/v1beta2/`, `controllers/`, `cmd/manager/`, and `internal/`. If a doc and the code disagree, the code wins.
+This directory contains the user-facing documentation for the Beskar7 Cluster API infrastructure provider. The source of truth for everything described here is the code in `api/v1beta2/`, `controllers/`, `cmd/manager/`, and `internal/`. If a doc and the code disagree, the code wins. The docs on `main` can describe changes made after the latest release; for the release you run, read the docs at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
 
 ## Getting started
 
@@ -8,6 +8,8 @@ This directory contains the user-facing documentation for the Beskar7 Cluster AP
 - [Installation](installation.md) — prerequisites, Helm install, manifest install, verification.
 - [Quick Start](quick-start.md) — first `PhysicalHost` + `Beskar7Machine` flow.
 - [Architecture](architecture.md) — controllers, callback endpoint, inspection workflow.
+- [Cluster templates](cluster-templates.md): `clusterctl generate cluster` templates and ClusterClasses.
+- [Upgrading](upgrading.md): the steps between releases, and which inspector goes with which controller.
 
 ## API reference
 
@@ -17,6 +19,8 @@ This directory contains the user-facing documentation for the Beskar7 Cluster AP
 - [Beskar7Cluster](beskar7cluster.md) — operational notes for the cluster CRD.
 - [Beskar7ClusterTemplate](beskar7clustertemplate.md) — template schema for `ClusterClass` topology-managed clusters.
 - [Beskar7MachineTemplate](beskar7machinetemplate.md) — template schema; consumed by KubeadmControlPlane / MachineDeployment.
+- [PhysicalHostPool](physicalhostpool.md): sharing hosts between namespaces.
+- [Inspector contract](inspector-contract.md): the versioned wire contract between the controller and the inspector.
 
 ## Operations
 
@@ -30,7 +34,7 @@ This directory contains the user-facing documentation for the Beskar7 Cluster AP
 
 ## Hardware and compatibility
 
-- [Hardware Compatibility Matrix](hardware-compatibility.md) — Redfish-compliant BMCs that have been exercised.
+- [Hardware Compatibility Matrix](hardware-compatibility.md): what has been tested, one physical server, emulated BMCs and the DMTF mockups, and the inspector's drivers.
 
 ## Observability
 
@@ -55,7 +59,7 @@ This directory contains the user-facing documentation for the Beskar7 Cluster AP
 
 ## Examples
 
-- [`examples/`](../examples/) — working YAML for a minimal test, a single-host smoke test, and a complete cluster.
+- [`examples/`](../examples/): a minimal enrolment test, a single-node Kairos k3s flow, partial cluster fixtures and a reference boot service.
 
 ## Reading order
 
@@ -77,7 +81,7 @@ If you are operating an existing install:
 
 ## Vendor notes
 
-Beskar7 uses only the universally-supported portions of Redfish (power state, one-time PXE boot source, system info, network interface enumeration). It does not require vendor-specific extensions and does not ship vendor-specific code paths.
+Beskar7 uses a small set of standard Redfish operations (power state, one-time PXE boot source, system info, network interface enumeration). It does not require vendor-specific extensions and does not ship vendor-specific code paths.
 
 For the hardware where a full run passed, see
 [Tested hardware](hardware-compatibility.md#tested-hardware). Other Redfish BMCs are expected to

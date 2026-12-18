@@ -5,9 +5,9 @@ identifier such as `D-029`. This page says what each identifier refers to, where
 decisions are recorded.
 
 The notes in which these decisions were first written down were kept outside the repository and are not published.
-Some code comments still point to them as `PROJECT_CONTEXT.md`; this page takes their place. The summaries below are
-taken from the code and documents that cite each identifier, and add no rationale, date or participant those
-sources do not give. Where another document explains a decision, it is linked, and that document is authoritative.
+The summaries below are taken from the code and documents that cite each identifier, and add no rationale, date or
+participant those sources do not give. Where another document explains a decision, it is linked, and that document
+is authoritative.
 
 ## Recording a new decision
 

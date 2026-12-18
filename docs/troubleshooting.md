@@ -959,7 +959,7 @@ Include:
 
 ### 3. Community Support
 
-- GitHub Discussions: https://github.com/beskar7/beskar7/discussions
+- Questions: [open an issue](https://github.com/beskar7/beskar7/issues)
 - Check existing issues for similar problems
 
 ## Best Practices
