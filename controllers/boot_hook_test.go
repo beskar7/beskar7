@@ -123,10 +123,10 @@ var _ = Describe("Pre-boot hooks", func() {
 		Expect(conditions.Get(host, infrav1.InspectorBootedCondition)).To(BeNil())
 	})
 
-	It("does not count a held onboarding run against the concurrency cap", func() {
+	It("counts a held onboarding run against the concurrency cap", func() {
 		host := hookedHost(fixtureHookOwner)
 		host.Status.State = infrav1.StateOnboarding
-		Expect(holdsOnboardingSlot(host)).To(BeFalse())
+		Expect(holdsOnboardingSlot(host)).To(BeTrue(), "it boots as soon as the hook goes")
 	})
 
 	It("keeps counting a booted onboarding run that gets a hook against the cap", func() {

@@ -169,6 +169,10 @@ func (r *PhysicalHostReconciler) enterOnboarding(ctx context.Context, logger log
 		logger.V(1).Info("The API server's host cannot start an onboarding run yet; retrying", "state", live.Status.State)
 		return ctrl.Result{RequeueAfter: requeueShortly}, nil
 	}
+	if hasBootHook(live) {
+		// The cache has not seen the hook yet; the next pass leaves the host waiting for it.
+		return ctrl.Result{RequeueAfter: requeueShortly}, nil
+	}
 	runID := string(uuid.NewUUID())
 	base := live.DeepCopy()
 	markOnboardingStarted(live, runID)

@@ -223,6 +223,45 @@ var _ = Describe("Onboarding policy and the onboarding cap (spec.inspection.poli
 		reconcileUntil(r, third, infrav1.StateOnboarding)
 	})
 
+	It("starts no run on a host with a pre-boot hook, and keeps to the cap once the hooks go", func() {
+		r := newReconciler(2)
+		var keys []client.ObjectKey
+		for _, name := range []string{"hook-cap-a", "hook-cap-b", "hook-cap-c"} {
+			host := policyHostSpec(ns.Name, name, infrav1.OnboardingPolicyOnRegistration)
+			host.Annotations = map[string]string{infrav1.PreBootHookAnnotationPrefix + fixtureHookOwner: ""}
+			keys = append(keys, createHost(host))
+		}
+		for _, key := range keys {
+			host := reconcileTimes(r, key, 3)
+			Expect(host.Status.State).To(Equal(infrav1.StateAvailable))
+			Expect(host.InspectionRunID()).To(BeEmpty(), "a hooked host started a run")
+			Expect(host.Status.Inspection.Message).To(Equal(onboardingHookWaitMessage + ": " + fixtureHookOwner))
+		}
+
+		By("removing every hook at once")
+		for _, key := range keys {
+			removeBootHook(key, fixtureHookOwner)
+		}
+		reconcileUntil(r, keys[0], infrav1.StateOnboarding)
+		reconcileUntil(r, keys[1], infrav1.StateOnboarding)
+		host := reconcileTimes(r, keys[2], 3)
+		Expect(host.Status.State).To(Equal(infrav1.StateAvailable), "the third run went past the cap")
+		Expect(host.Status.Inspection.Message).To(Equal("Waiting for a free onboarding slot (2/2 running)"))
+	})
+
+	It("counts a run held after it started against the cap", func() {
+		r := newReconciler(1)
+		first := createHost(policyHostSpec(ns.Name, "hook-held-first", infrav1.OnboardingPolicyOnRegistration))
+		reconcileUntil(r, first, infrav1.StateOnboarding)
+		setBootHook(first, fixtureHookOwner)
+		reconcile(r, first)
+
+		second := createHost(policyHostSpec(ns.Name, "hook-held-second", infrav1.OnboardingPolicyOnRegistration))
+		host := reconcileTimes(r, second, 3)
+		Expect(host.Status.State).To(Equal(infrav1.StateAvailable))
+		Expect(host.Status.Inspection.Message).To(Equal("Waiting for a free onboarding slot (1/1 running)"))
+	})
+
 	It("holds the cap when the cache has not seen the runs it just started", func() {
 		r := newReconciler(1)
 		first := createHost(policyHostSpec(ns.Name, "lag-first", infrav1.OnboardingPolicyOnDemand))

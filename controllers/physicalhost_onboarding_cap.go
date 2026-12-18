@@ -44,6 +44,8 @@ const (
 	onboardingSlotWaitRequeue = onboardingPollInterval
 	// onboardingWaitMessage is status.inspection.message while a host waits for a free slot.
 	onboardingWaitMessage = "Waiting for a free onboarding slot"
+	// onboardingHookWaitMessage is status.inspection.message while a host's run waits for its pre-boot hooks.
+	onboardingHookWaitMessage = "Waiting for pre-boot hooks"
 )
 
 // onboardingSlots holds the hosts this process started a run on that the cache may not show as Onboarding yet.
@@ -93,23 +95,33 @@ func (s *onboardingSlots) reserve(p slotCountParams) (int, bool) {
 	return running, true
 }
 
-// holdsOnboardingSlot reports whether host's run counts against the cap: Onboarding, not paused, its BMC not
-// known to be down, and its boot not held by a pre-boot hook, since such a run boots nothing.
+// holdsOnboardingSlot reports whether host's run counts against the cap: Onboarding, not paused and its BMC not
+// known to be down. A run held by a pre-boot hook keeps counting, since it boots as soon as the hook goes.
 func holdsOnboardingSlot(host *infrav1.PhysicalHost) bool {
 	return host.Status.State == infrav1.StateOnboarding && !isPaused(host) &&
-		!conditions.IsFalse(host, infrav1.RedfishConnectionReadyCondition) && !onboardingBootWaits(host)
-}
-
-// onboardingBootWaits reports whether host carries a pre-boot hook and its run has not booted yet.
-func onboardingBootWaits(host *infrav1.PhysicalHost) bool {
-	return hasBootHook(host) && host.OnboardingStartedAt() == nil
+		!conditions.IsFalse(host, infrav1.RedfishConnectionReadyCondition)
 }
 
 // clearOnboardingWait removes the wait message from a host that no longer wants a run.
 func clearOnboardingWait(host *infrav1.PhysicalHost) {
-	if host.Status.Inspection != nil && strings.HasPrefix(host.Status.Inspection.Message, onboardingWaitMessage) {
+	if host.Status.Inspection == nil {
+		return
+	}
+	msg := host.Status.Inspection.Message
+	if strings.HasPrefix(msg, onboardingWaitMessage) || strings.HasPrefix(msg, onboardingHookWaitMessage) {
 		host.Status.Inspection.Message = ""
 	}
+}
+
+// waitForBootHooks leaves a host with pre-boot hooks Available with no run, so it takes no slot until they go.
+func waitForBootHooks(logger logr.Logger, host *infrav1.PhysicalHost) (ctrl.Result, bool) {
+	owners := host.PreBootHookOwners()
+	if len(owners) == 0 {
+		return ctrl.Result{}, false
+	}
+	host.EnsureInspectionStatus().Message = fmt.Sprintf("%s: %s", onboardingHookWaitMessage, strings.Join(owners, ", "))
+	logger.V(1).Info("Onboarding run waits for pre-boot hooks", "owners", owners)
+	return ctrl.Result{RequeueAfter: bootHookRequeue}, true
 }
 
 // release frees the slot of a host whose run did not start.
@@ -119,8 +131,12 @@ func (s *onboardingSlots) release(uid types.UID) {
 	delete(s.recent, uid)
 }
 
-// startOnboarding starts a run on host once a slot under the cap is free, or leaves it waiting.
+// startOnboarding starts a run on host once it has no pre-boot hooks and a slot under the cap is free, or leaves
+// it waiting.
 func (r *PhysicalHostReconciler) startOnboarding(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) (ctrl.Result, error) {
+	if result, wait := waitForBootHooks(logger, host); wait {
+		return result, nil
+	}
 	if r.MaxConcurrentHostInspections <= 0 {
 		return r.enterOnboarding(ctx, logger, host)
 	}

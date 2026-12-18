@@ -11,8 +11,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Pre-boot hooks (#466).** Another controller can hold every boot Beskar7 starts on a host with a
   `pre-boot.hook.beskar7.infrastructure.cluster.x-k8s.io/<owner>` annotation, one key per owner, for example until the
   host's switch port is back on the boot network. While a key is on the host, cleaning, onboarding and a claimed host's
-  inspection boot wait with `WaitingForBootHook`, and the run's boot timeout starts when the last key goes. A held run
-  does not count against `--max-concurrent-host-inspections`, and a new claim takes a host without a hook first. See
+  inspection boot wait with `WaitingForBootHook`, and the run's boot timeout starts when the last key goes. A host with
+  a key starts no onboarding run, so it takes no `--max-concurrent-host-inspections` slot, and the cap applies once the
+  keys go. A new claim takes a host without a hook first. See
   [Holding a boot](docs/physicalhost.md#holding-a-boot).
 - **A default cluster template: kubeadm on a cloud image (#418).** Releases attach `cluster-template.yaml`, so
   `clusterctl generate cluster --infrastructure beskar7` without `--flavor` renders a cluster with a
