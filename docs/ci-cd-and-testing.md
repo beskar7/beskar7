@@ -36,7 +36,7 @@ Triggered on Git tags starting with `v*`.
 - **Publish Images**: runs only when every scan passed, then pushes the scanned images, signs them and attests the manager SBOM
 - **Publish Helm Chart**: `helm-publish.yml`, called by `release.yml` after the images are published (a manual run with `workflow_dispatch` publishes only on a release tag, with that tag as the version)
 - **Release Artifact Generation**: Kubernetes manifests and checksums
-- **GitHub Release**: creates the release with its artifacts, signs `checksums.txt` (`checksums.txt.cosign.bundle`), and marks it Latest only when the gate allows
+- **GitHub Release**: signs `checksums.txt` (`checksums.txt.cosign.bundle`), creates the release as a draft, attaches every artifact and only then publishes it, so it works with GitHub's immutable releases; it marks the release Latest only when the gate allows
 
 ### Pipeline Features
 

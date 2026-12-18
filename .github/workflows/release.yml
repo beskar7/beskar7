@@ -547,7 +547,11 @@ jobs:
         # Appends "What's Changed" with each PR's author, so the release lists its contributors.
         generate_release_notes: true
         previous_tag: ${{ steps.prev.outputs.tag }}
-        draft: false
+        # GitHub's immutable releases accept assets only before a release is published. The
+        # action creates a stable release as a draft and publishes it after the upload, but it
+        # would create a prerelease already published, so a prerelease stays a draft here and
+        # the next step publishes it once every asset is attached.
+        draft: ${{ needs.gate.outputs.prerelease }}
         prerelease: ${{ needs.gate.outputs.prerelease }}
         make_latest: ${{ needs.gate.outputs.make_latest }}
         files: |
@@ -566,6 +570,13 @@ jobs:
           sbom/sbom.spdx.json
           osv-scanner-report.txt
         token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Publish the prerelease
+      if: ${{ needs.gate.outputs.prerelease == 'true' }}
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ github.ref_name }}
+      run: gh release edit "$TAG" -R "${{ github.repository }}" --draft=false --prerelease --latest=false
 
   # Job 8: Notify on Success/Failure
   notify:
