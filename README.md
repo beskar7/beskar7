@@ -29,6 +29,9 @@ hardware, then writes a digest-verified OS image to disk and boots the server in
 - **Small footprint:** distroless image, no CGO. The default RBAC is cluster-wide, Secrets included; it can be scoped
   to namespaces ([RBAC hardening](docs/security/rbac-hardening.md)).
 
+Beskar7 does not run DHCP, TFTP or the boot server, does not sanitise disks, and uses no Ironic, IPMI or
+vendor-specific code; [CONTRIBUTING.md](CONTRIBUTING.md#scope) lists its design limits.
+
 ## Getting started
 
 Beskar7 needs Kubernetes v1.31+, Cluster API v1.11+, cert-manager v1.16+ and network boot infrastructure that the
