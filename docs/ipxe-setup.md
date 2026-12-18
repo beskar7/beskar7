@@ -735,7 +735,8 @@ directly as the initramfs `/init`. Each
 [beskar7-inspector release](https://github.com/beskar7/beskar7-inspector/releases)
 publishes `vmlinuz`, `initrd.img`, `sha256sums.txt` and a cosign bundle for the
 checksums, so you do not need to build it. Pick a release that speaks the
-contract version your controller serves (the inspector README lists it), then
+contract version your controller serves (see
+[Matching the inspector to the controller](upgrading.md#matching-the-inspector-to-the-controller)), then
 download and verify the files on the boot server. Look up the current release on
 the releases page; the tag below is an example:
 
@@ -748,8 +749,9 @@ sudo curl -fsSLO $REL/sha256sums.txt
 sha256sum -c sha256sums.txt --ignore-missing
 ```
 
-Verify the cosign bundle before you serve the files; the inspector README gives
-the signing identity. The release image `ghcr.io/beskar7/beskar7-inspector` also
+Verify the cosign bundle before you serve the files. The inspector's
+[install guide](https://github.com/beskar7/beskar7-inspector/blob/main/docs/install.md#verify-the-files)
+shows how. The release image `ghcr.io/beskar7/beskar7-inspector` also
 carries both files at `/vmlinuz` and `/initrd.img`.
 
 To build from source instead, clone `https://github.com/beskar7/beskar7-inspector.git`

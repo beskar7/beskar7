@@ -230,11 +230,8 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 
 **Debug:**
 ```bash
-# Check server serial console (via BMC)
-# Look for:
-# - Kernel boot messages
-# - Network configuration
-# - Script errors
+# Check the host's console (serial or BMC KVM); the inspector's
+# console guide explains its lines
 
 # Check controller logs for inspection reports
 kubectl logs -n capb7-system deployment/capb7-controller-manager | grep inspection
@@ -639,9 +636,10 @@ For k0s there is no working kubelet-flag route — the Kairos k0s provider drops
 
 **Symptom:** the `Beskar7Machine` is `Provisioned` and its `PhysicalHost` is `Ready`, but no Node ever
 registers, and the host's console (serial or BMC KVM) still shows the inspector. After
-`beskar7-inspector: bootstrap data received, provisioning` it ends with
-`beskar7-inspector: run failed: exhausted retries; last error: …` (or `callback returned HTTP …`),
-and there is no `provisioned-complete callback accepted` line.
+`beskar7: bootstrap: data received` it ends with
+`beskar7: boot: run failed: exhausted retries; last error: …` (or `callback returned HTTP …`),
+and there is no `beskar7: callback: provisioned callback accepted` line. Inspector `v0.6.0` and
+older print the same messages with a `beskar7-inspector:` prefix.
 
 **Cause:** the inspector reboots into the deployed OS only once the controller has acknowledged
 `POST /api/v1/provisioned` ([contract §9.1 step 6](inspector-contract.md#91-required-steps)), and it
