@@ -145,6 +145,7 @@ untested, so pilot before committing a fleet.
 - [Upgrading](docs/upgrading.md) - Version upgrade paths and breaking changes
 - [Troubleshooting](docs/troubleshooting.md) - Common issues and solutions
 - [Hardware Compatibility](docs/hardware-compatibility.md) - Supported BMCs
+- [Roadmap](ROADMAP.md) - Where the project is heading, and the open epics behind it
 
 ## Development
 
