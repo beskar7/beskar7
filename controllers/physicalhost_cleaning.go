@@ -29,7 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
@@ -54,6 +53,9 @@ const (
 
 	// cleanFailedReasonPrefix marks an Error message from the inspector's /clean-failed report.
 	cleanFailedReasonPrefix = "inspector reported clean failure: "
+
+	// cleaningPendingMessage is HostCleaned's message until the run boots.
+	cleaningPendingMessage = "Waiting to boot the cleaning run"
 )
 
 // Event reasons of a cleaning run.
@@ -166,19 +168,9 @@ func enterCleaning(host *infrav1.PhysicalHost) {
 	host.Status.Ready = false
 	host.Status.ErrorMessage = ""
 	host.SetCleaningStartedAt(nil)
-	setFalse(host, infrav1.HostCleanedCondition, infrav1.CleaningPendingReason, "Waiting to boot the cleaning run")
+	setFalse(host, infrav1.HostCleanedCondition, infrav1.CleaningPendingReason, "%s", cleaningPendingMessage)
 	setFalse(host, infrav1.HostAvailableCondition, infrav1.HostCleaningReason, "Wiping the disks before the host is Available again")
 	startBootClock(host)
-}
-
-// saveCleaningRun saves the cleaning run started on host since base, since the patch helper would keep an earlier
-// run's boot clock; on error it resets host to base.
-func (r *PhysicalHostReconciler) saveCleaningRun(ctx context.Context, host, base *infrav1.PhysicalHost) error {
-	if err := r.Status().Patch(ctx, host, client.MergeFrom(base)); err != nil {
-		base.DeepCopyInto(host)
-		return fmt.Errorf("save the new cleaning run: %w", err)
-	}
-	return nil
 }
 
 // startCleaningOnRelease moves a released host to Cleaning before the BMC is tried, so an outage cannot skip it. It
@@ -190,8 +182,8 @@ func (r *PhysicalHostReconciler) startCleaningOnRelease(ctx context.Context, log
 	base := host.DeepCopy()
 	previousState := host.Status.State
 	enterCleaning(host)
-	if err := r.saveCleaningRun(ctx, host, base); err != nil {
-		return false, err
+	if err := r.saveBootClock(ctx, host, base); err != nil {
+		return false, fmt.Errorf("save the new cleaning run: %w", err)
 	}
 	logger.Info("Unclaimed host with spec.cleaning.mode Metadata; wiping its disks before it is Available",
 		"previousState", previousState)
@@ -263,6 +255,10 @@ func (r *PhysicalHostReconciler) bootCleaningRun(ctx context.Context, pass hostR
 			"The manager has no --cleaning-image-url to boot the cleaning run with")
 		logger.Info("Cannot clean the host: the manager has no --cleaning-image-url")
 		return ctrl.Result{RequeueAfter: cleaningIdleRequeue}, nil
+	}
+	wait, err := r.bootHoldWait(ctx, pass, cleaningBootHold)
+	if err != nil || wait > 0 {
+		return ctrl.Result{RequeueAfter: wait}, err
 	}
 
 	creds, err := r.mintCleaningCredentials(ctx, host)

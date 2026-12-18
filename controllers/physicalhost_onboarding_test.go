@@ -626,6 +626,54 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 		})
 	})
 
+	Describe("pre-boot hooks", func() {
+		noRunSecret := func(key client.ObjectKey) {
+			secret := &corev1.Secret{}
+			secretKey := client.ObjectKey{Namespace: key.Namespace, Name: bootstrapTokenSecretName(key.Name)}
+			err := k8sClient.Get(ctx, secretKey, secret)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "a held run minted its credentials")
+		}
+
+		It("holds an onboarding run in Pending without minting its credentials", func() {
+			r := newReconciler()
+			key := pendingHost(r, "onboard-hook-pending")
+			setBootHook(key, fixtureHookOwner)
+
+			reconcile(r, key)
+
+			host := getPhysicalHost(key)
+			Expect(host.OnboardingPhase()).To(Equal(infrav1.InspectionPhasePending))
+			reason := conditions.GetReason(host, infrav1.HardwareInventoriedCondition)
+			Expect(reason).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(host.Status.Inspection.Message).To(HavePrefix(bootHeldMessagePrefix + fixtureHookOwner))
+			noRunSecret(key)
+			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+
+			By("booting the run once the hook is removed")
+			removeBootHook(key, fixtureHookOwner)
+			host = reconcileUntil(r, key, powered)
+			Expect(conditions.IsTrue(host, infrav1.InspectorBootedCondition)).To(BeTrue())
+			Expect(host.Status.Inspection.Message).NotTo(HavePrefix(bootHeldMessagePrefix))
+		})
+
+		It("holds an onboarding run recorded as Booting before its power-on", func() {
+			r := newReconciler()
+			key := pendingHost(r, "onboard-hook-booting")
+			reconcile(r, key)
+			Expect(getPhysicalHost(key).OnboardingPhase()).To(Equal(infrav1.InspectionPhaseBooting))
+			setBootHook(key, fixtureHookOwner)
+
+			reconcile(r, key)
+
+			host := getPhysicalHost(key)
+			Expect(host.OnboardingStartedAt()).To(BeNil())
+			booted := conditions.Get(host, infrav1.InspectorBootedCondition)
+			Expect(booted.Reason).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+			Expect(bmc.PowerState).NotTo(Equal(schemas.OnPowerState))
+		})
+	})
+
 	It("clears the boot override and forces the host off when the BMC errors on the power-on", func() {
 		bmc.PowerState = schemas.OnPowerState
 		bmc.ShouldFail["Reset"] = errors.New("reset accepted, then the BMC answered 500")

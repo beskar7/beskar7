@@ -388,8 +388,8 @@ func (r *PhysicalHostReconciler) applyCleaningRequest(ctx context.Context, logge
 		return false, nil
 	}
 	enterCleaning(host)
-	if err := r.saveCleaningRun(ctx, host, base); err != nil {
-		return false, err
+	if err := r.saveBootClock(ctx, host, base); err != nil {
+		return false, fmt.Errorf("save the new cleaning run: %w", err)
 	}
 	logger.Info("Retrying the cleaning run as requested by spec.cleaning.request", "request", request)
 	r.event(host, corev1.EventTypeNormal, eventCleaningStarted,

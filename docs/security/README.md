@@ -120,6 +120,8 @@ Each annotation therefore carries a binding in a sibling annotation (`<annotatio
 - The reconciler reads the Secret live (the API reader), not through its cache: the machine signs an `inspect` in the pass that mints or rotates the credentials, and a cache that had not seen that write yet would show the credentials before it, so a genuine request would be rejected and removed.
 - Token expiry is not checked at that point. The writer held a valid token when it wrote the annotation, and the token is cut to 5 minutes at `Ready` while a `/provisioned` report may still be waiting.
 
+The pre-boot hook annotations (`pre-boot.hook.beskar7.infrastructure.cluster.x-k8s.io/<owner>`) are not bound: the controllers that set them don't hold the host's token. They can only delay a boot, a held cleaning never makes the host `Available`, and anyone who can patch the host can already stop it with `cluster.x-k8s.io/paused`. See [PhysicalHost → Holding a boot](../physicalhost.md#holding-a-boot).
+
 No wire change: the inspector sends what it always did. The controllers and any callback-only instance must run the same version.
 
 One value that used to travel this way needs no binding: `Status.Bootstrap.URL`. It depends only on `--bootstrap-url-base` and the host's namespace and name, so the `PhysicalHost` reconciler computes it itself and takes no annotation for it. The `infrastructure.cluster.x-k8s.io/bootstrap-url` annotation older releases used was the one signal the reconciler copied into status unbound; it is retired, and one found on a host is removed on sight, unread.

@@ -298,6 +298,16 @@ func (r *Beskar7MachineReconciler) ensureHostPoweredOnForInspection(ctx context.
 		// The cached reading was stale; nothing to correct.
 		return nil
 	}
+	owners, err := bootHoldOwners(ctx, r.liveReader(), physicalHost)
+	if err != nil {
+		return err
+	}
+	if len(owners) > 0 {
+		// The inspection timeout keeps counting: the run was booted before the hook came.
+		logger.Info("Host is off during its inspection, but pre-boot hooks hold its boot; not powering it on",
+			"host", physicalHost.Name, "owners", owners)
+		return nil
+	}
 
 	if err := rfClient.SetPowerState(ctx, schemas.OnPowerState); err != nil {
 		internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOn, physicalHost.Namespace, internalmetrics.ProvisioningOutcomeFailed)

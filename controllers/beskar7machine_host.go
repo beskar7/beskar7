@@ -155,6 +155,8 @@ func (r *Beskar7MachineReconciler) findAndClaimOrGetAssociatedHost(ctx context.C
 		return nil, ctrl.Result{}, err
 	}
 
+	// A held host would only park this machine while a host that can boot sits idle.
+	hosts = heldHostsLast(hosts)
 	for i := range hosts {
 		host := &hosts[i]
 		// A host whose network data cannot be served would only hold this
