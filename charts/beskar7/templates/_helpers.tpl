@@ -73,8 +73,8 @@ Create the name of the service account to use
 
 {{/*
 The --bootstrap-url-base the manager runs with: bootstrap.urlBase when set,
-otherwise the callback Service this chart creates, derived from the release
-name and namespace.
+otherwise the callback Service this chart creates, derived from the chart's
+full name and namespace.
 */}}
 {{- define "beskar7.bootstrapURLBase" -}}
 {{- (.Values.bootstrap | default dict).urlBase | default (printf "https://%s-controller-manager.%s.svc:8082" (include "beskar7.fullname" .) (include "beskar7.namespace" .)) }}

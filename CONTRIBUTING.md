@@ -29,7 +29,7 @@ rather than working around it.
 
 | You want to | Do this |
 |---|---|
-| Ask how to use Beskar7 | Read the [docs](docs/) and [troubleshooting](docs/troubleshooting.md) first, then open an issue in [`beskar7/beskar7`](https://github.com/beskar7/beskar7/issues) or bring it to the [community meeting](README.md#community-meeting). |
+| Ask how to use Beskar7 | Read the [docs](docs/) and [troubleshooting](docs/troubleshooting.md) first, then open an issue in [`beskar7/beskar7`](https://github.com/beskar7/beskar7/issues) or bring it to the [community meeting](README.md#community). |
 | Report a bug | Open an issue in `beskar7/beskar7` (see [Reporting a bug](#reporting-a-bug)). |
 | Propose a feature | Open an issue that describes the problem first and the solution second. |
 | Discuss an architectural change | Open a proposal issue before writing code (see [GOVERNANCE.md](GOVERNANCE.md#how-decisions-are-made)). |

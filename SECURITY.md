@@ -66,9 +66,10 @@ maintainers may also cut a patch release from a release branch, as they did for
 Release candidates and other prereleases (`-rc.N`, `-alpha.N`) are for testing and
 get no fixes of their own. Their fixes come in the next release.
 
-An older inspector can keep working with a newer controller: the
-[README](README.md#current-status) says which inspector releases each contract version
-works with. A compatible inspector release is not a supported one: fixes go into the
+An older inspector can keep working with a newer controller:
+[Upgrading](docs/upgrading.md#matching-the-inspector-to-the-controller) and the contract's
+[backward-compatibility policy](docs/inspector-contract.md#14-backward-compatibility-policy)
+say which. A compatible inspector release is not a supported one: fixes go into the
 latest inspector release only.
 
 To move to a supported version, follow [docs/upgrading.md](docs/upgrading.md), which

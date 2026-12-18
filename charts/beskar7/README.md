@@ -46,7 +46,7 @@ helm install beskar7 beskar7/beskar7 \
 ```
 
 
-**Bootstrap URL.** The default `bootstrap.urlBase` follows the release name and namespace: `https://<release>-controller-manager.<namespace>.svc:8082`, the callback Service this chart creates. Set it explicitly when hosts reach the callback server through another address.
+**Bootstrap URL.** The default `bootstrap.urlBase` is `https://<fullname>-controller-manager.<namespace>.svc:8082`, the callback Service this chart creates, where `<fullname>` is `fullnameOverride` (default `capb7`). Set it explicitly when hosts reach the callback server through another address.
 
 Bare-metal hosts must be able to reach the `bootstrap.urlBase` during PXE boot. It is rendered into `PhysicalHost.Status.Bootstrap.URL` for each provisioned host.
 
@@ -127,7 +127,7 @@ All configurable values with their defaults:
 | `livenessProbe.httpGet.port` | `8081` | Liveness probe port. |
 | `readinessProbe.httpGet.path` | `/readyz` | Readiness probe HTTP path. |
 | `readinessProbe.httpGet.port` | `8081` | Readiness probe port. |
-| `bootstrap.urlBase` | `https://<release>-controller-manager.<namespace>.svc:8082` | Base URL for the inspection callback and bootstrap data endpoints. Must be reachable by bare-metal hosts during PXE boot. |
+| `bootstrap.urlBase` | `https://<fullname>-controller-manager.<namespace>.svc:8082` (`<fullname>` defaults to `capb7`) | Base URL for the inspection callback and bootstrap data endpoints. Must be reachable by bare-metal hosts during PXE boot. |
 | `labels` | `{}` | Additional labels applied to all chart resources. |
 | `annotations` | `{}` | Additional annotations applied to all chart resources. |
 

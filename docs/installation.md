@@ -40,7 +40,7 @@ helm install beskar7 beskar7/beskar7 \
 The chart version is the release version without the leading `v`. `helm search repo beskar7/beskar7 --versions` lists the published ones. The examples on this page pin `0.16.0`, the current release.
 
 
-**Bootstrap URL.** The chart's default `bootstrap.urlBase` follows the release name and namespace: `https://<release>-controller-manager.<namespace>.svc:8082`, the callback Service the chart creates. Override it when hosts must reach the callback server through another address (see below).
+**Bootstrap URL.** The chart's default `bootstrap.urlBase` is `https://<fullname>-controller-manager.<namespace>.svc:8082`, the callback Service the chart creates, where `<fullname>` is `fullnameOverride` (default `capb7`): `https://capb7-controller-manager.capb7-system.svc:8082` for the commands on this page. Override it when hosts must reach the callback server through another address (see below).
 
 The `bootstrap.urlBase` value is rendered into `PhysicalHost.Status.Bootstrap.URL`. Bare-metal hosts must be able to reach it during PXE boot.
 

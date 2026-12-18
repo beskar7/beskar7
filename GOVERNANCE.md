@@ -77,7 +77,7 @@ It is accepted when the maintainers agree in the issue and no maintainer objects
 technical constraint is then recorded in [docs/decisions/](docs/decisions/README.md).
 
 **When there is no consensus.** The people involved first look for a solution everyone can accept, in the issue or at
-the [community meeting](README.md#community-meeting). If that fails, any maintainer can call a vote in the issue. Each
+the [community meeting](README.md#community). If that fails, any maintainer can call a vote in the issue. Each
 maintainer has one vote. The vote stays open for one week, or until every maintainer has voted, and passes with the
 votes of a majority of all maintainers, not only of those who voted. A tie keeps things as they are.
 
