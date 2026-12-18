@@ -3,7 +3,7 @@
 > **Audience:** Operators
 
 `Beskar7ClusterTemplate` is a pure schema. It exists so Beskar7 can be used from a
-[`ClusterClass`](https://cluster-api.sigs.k8s.io/tasks/experimental-features/cluster-class/): a `ClusterClass` points
+[`ClusterClass`](https://cluster-api.sigs.k8s.io/user/guide/configuration/cluster-class/): a `ClusterClass` points
 `spec.infrastructure.templateRef` at one of these, and Cluster API's topology controller creates one `Beskar7Cluster`
 per `Cluster` from it.
 
