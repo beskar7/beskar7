@@ -34,14 +34,18 @@ Community leaders have the right and responsibility to remove, edit, or reject c
 
 This Code of Conduct applies within all community spaces, and also applies when an individual is officially representing the community in public spaces. Examples of representing our community include using an official e-mail address, posting via an official social media account, or acting as an appointed representative at an online or offline event.
 
+For Beskar7, community spaces include both project repositories, [`beskar7/beskar7`](https://github.com/beskar7/beskar7) and [`beskar7/beskar7-inspector`](https://github.com/beskar7/beskar7-inspector), with their issues and pull requests, and the [community meeting](README.md#community-meeting).
+
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement, the maintainers listed in [MAINTAINERS.md](MAINTAINERS.md). This project has no dedicated email address for reports, so please use GitHub's reporting tools:
 
-- **To report an issue, a pull request or a comment,** open its **...** menu, choose **Report content**, and send the report to the repository's maintainers.
+- **To report an issue, a pull request or a comment,** open its **...** menu, choose **Report content**, and send the report to the repository's maintainers. If the menu offers no way to send it to the maintainers, report it to GitHub as below.
 - **To report a person, behavior outside a single post, or a concern about a maintainer,** [report it to GitHub](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam) directly.
 
 All complaints will be reviewed and investigated promptly and fairly.
+
+A maintainer who is the subject of a report, or has a conflict of interest in it, takes no part in handling it (see [GOVERNANCE.md](GOVERNANCE.md#conflicts-of-interest)).
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
@@ -81,7 +85,7 @@ Community Impact Guidelines were inspired by [Mozilla's code of conduct enforcem
 
 For answers to common questions about this code of conduct, see the FAQ at [https://www.contributor-covenant.org/faq][FAQ]. Translations are available at [https://www.contributor-covenant.org/translations][translations].
 
-Beskar7 changed the reporting instructions in the Enforcement section to fit this project.
+Beskar7 changed the reporting instructions in the Enforcement section, and named its community spaces in the Scope section, to fit this project.
 
 [homepage]: https://www.contributor-covenant.org
 [v2.1]: https://www.contributor-covenant.org/version/2/1/code_of_conduct.html
