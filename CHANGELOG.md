@@ -47,6 +47,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `RedfishConnectionReady=False` (`BMCUnreachable`), instead of with a delay that grew to 30 minutes. A long
   `--cleaning-timeout` now ends the run on time. Any other BMC error keeps the growing delay.
 
+### Fixed
+
+- **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
+  `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
+  `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
+  such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
+  now saves its new boot clock first and boots one pass later.
+
 ## [v0.16.0] - 2026-12-15
 
 Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos

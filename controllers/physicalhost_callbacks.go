@@ -368,27 +368,33 @@ func (r *PhysicalHostReconciler) applyProvisionFailedRequestAnnotation(ctx conte
 	dropCallbackAnnotation(physicalHost, ProvisionFailedRequestAnnotation)
 }
 
-// applyCleaningRequest records a changed spec.cleaning.request and, on a held host, starts one new cleaning run.
-func (r *PhysicalHostReconciler) applyCleaningRequest(logger logr.Logger, host *infrav1.PhysicalHost) {
+// applyCleaningRequest records a changed spec.cleaning.request and, on a held host, starts one new cleaning run. It
+// reports whether it started one, which boots on the next pass.
+func (r *PhysicalHostReconciler) applyCleaningRequest(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) (bool, error) {
 	request := host.CleaningRequest()
 	if request == host.ObservedCleaningRequest() {
-		return
+		return false, nil
 	}
+	base := host.DeepCopy()
 	host.SetObservedCleaningRequest(request)
 	if request == "" {
 		logger.Info("Recorded a cleared spec.cleaning.request")
-		return
+		return false, nil
 	}
 	if blocker := cleaningRequestBlocker(host); blocker != "" {
 		logger.Info("Ignoring spec.cleaning.request", "request", request, "reason", blocker, "state", host.Status.State)
 		r.event(host, corev1.EventTypeWarning, eventCleaningRequestIgnored,
 			fmt.Sprintf("Ignored spec.cleaning.request %q: %s (%s)", request, blocker, describeState(host)))
-		return
+		return false, nil
+	}
+	enterCleaning(host)
+	if err := r.saveCleaningRun(ctx, host, base); err != nil {
+		return false, err
 	}
 	logger.Info("Retrying the cleaning run as requested by spec.cleaning.request", "request", request)
-	enterCleaning(host)
 	r.event(host, corev1.EventTypeNormal, eventCleaningStarted,
 		fmt.Sprintf("Cleaning retried by spec.cleaning.request %q", request))
+	return true, nil
 }
 
 // applyCleanedRequestAnnotation marks HostCleaned True for a bound /cleaned report on a booted run.
