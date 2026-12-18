@@ -2002,8 +2002,8 @@ step (CRD label) and the CRD re-apply.
   CAPI supports until v1beta1's removal (tentatively April 2027), and CAPI
   converts the map into its own list. Failure-domain placement now works on
   CAPI v1.11+. The label returns with the real v1beta2 API (list-shaped
-  `failureDomains`, `metav1.Condition`) — see the migration plan in
-  `PROJECT_CONTEXT.md` D-023. **Helm-installed CRDs need a manual step**, see
+  `failureDomains`, `metav1.Condition`), tracked as D-023 in
+  [docs/decisions/](docs/decisions/README.md). **Helm-installed CRDs need a manual step**, see
   `docs/upgrading.md`.
 
 ### Added

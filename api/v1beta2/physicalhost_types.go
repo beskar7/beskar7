@@ -466,7 +466,7 @@ type PhysicalHostStatus struct {
 // The credentials themselves live only in the per-host
 // "<host>-bootstrap-token" Secret, bound to the claiming Beskar7Machine, and
 // that Secret is the only thing the manager checks a bearer token or boot nonce
-// against (decision D-029 in PROJECT_CONTEXT.md). The hash and lifetime fields
+// against (decision D-029, see docs/decisions/). The hash and lifetime fields
 // here are copied from it by the PhysicalHost controller for operators and
 // tooling; they are not an input to authentication, and editing them changes
 // nothing about what the manager accepts.
