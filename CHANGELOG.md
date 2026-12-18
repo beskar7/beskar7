@@ -62,7 +62,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
   now saves its new boot clock first and boots one pass later.
 
-## [v0.16.0] - 2026-12-15
+## [v0.16.0] - 2026-12-17
 
 Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos
 (Ubuntu, Debian, RHEL-like) through a cloud-init config drive. The controller now starts onboarding runs, and releases

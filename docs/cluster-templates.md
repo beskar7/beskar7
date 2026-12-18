@@ -51,7 +51,7 @@ The two kinds of template put the bootstrap data in different places, so each ne
    contract `v5` or later, or the machines fail with `InspectorContractUnsupported`; see
    [Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic) for what the `Generic` layout needs.
 3. **For the Kairos templates, CAPK installed with clusterctl.** CAPK registers upstream as `kairos-io`, one
-   bootstrap and one control-plane provider. clusterctl v1.15 and later know it. On v1.13 and v1.14, add it to
+   bootstrap and one control-plane provider. clusterctl v1.15 and later know it. With an older clusterctl, add it to
    `~/.cluster-api/clusterctl.yaml`:
 
    ```yaml

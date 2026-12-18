@@ -114,9 +114,12 @@ Each inspector release states its contract version, ships it as
 docker pull ghcr.io/beskar7/beskar7-inspector:contract-v5     # inspector v0.8.0 and later; v4.6: contract-v4.6 (v0.7.0); v4.5: contract-v4.5 (v0.6.0); v4.4: contract-v4.4 (v0.5.1, v0.5.2); up to v0.5.0: ghcr.io/projectbeskar/beskar7-inspector
 ```
 
-Within a frozen `v4.x` line the changes are additive, so a controller tolerates an
-inspector one minor version behind — it simply does not get the newer capability
-(see `docs/inspector-contract.md` §14). Do not rely on that across a major bump.
+Within a major line the changes are additive, so a controller works with an older
+inspector of the same line; it simply does not get the newer capability. A `v5`
+controller (v0.16.0) also serves any `v4.x` inspector for `Kairos` machines, while
+`Generic` machines need `v5` (inspector v0.8.0 or later). Onboarding runs need `v4.5`
+(inspector v0.6.0 or later) and cleaning runs `v4.4` (v0.5.1 or later). See
+`docs/inspector-contract.md` §14.
 
 ## `v0.15.1` → `v0.16.0`: contract `v5`, `targetImageLayout`, onboarding runs
 

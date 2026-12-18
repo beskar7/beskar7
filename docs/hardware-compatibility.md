@@ -131,7 +131,7 @@ a disk. It can only use the hardware it ships drivers for.
 `v0.3.3` shipped only the `virtio`, `e1000` and `e1000e` NIC drivers and neither
 `nvme` nor `sd_mod`. On most physical servers they found no NIC at all, and SATA,
 SAS, RAID and NVMe disks stayed invisible
-([beskar7-inspector#54](https://github.com/beskar7/beskar7-inspector/issues/54)).
+(beskar7-inspector#54, in the inspector's closed issue tracker).
 `v0.3.4` also reports a missing target disk to the controller at once, instead of
 leaving the machine to time out (see [When a driver is missing](#when-a-driver-is-missing)).
 Your boot server serves its own copy of `vmlinuz` and `initrd.img`, so an
@@ -192,7 +192,7 @@ script passes the host's MAC (`BOOTIF`), the inspector uses only that NIC, even
 if another one came up.
 
 Please
-[open an inspector issue](https://github.com/beskar7/beskar7-inspector/issues)
+[open an issue in beskar7/beskar7](https://github.com/beskar7/beskar7/issues)
 with the output of `lspci -nn` and `lspci -k` from the host.
 
 ## Compatibility Testing
