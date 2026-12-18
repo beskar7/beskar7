@@ -219,6 +219,8 @@ Every boot also gets `loglevel=5`, with or without `spec.inspector.console`, so 
 
 Each entry is a device name such as `tty0`, `ttyS1`, `ttyAMA0` or `hvc0`, optionally followed by serial options such as `,115200n8`; at most 4 entries. A value that does not match is refused by the API server, and `/boot` checks it again before rendering: a host whose value slipped through gets the same opaque `404` as any other failed render, and does not boot.
 
+The inspector's [console guide](https://github.com/beskar7/beskar7-inspector/blob/main/docs/console.md) explains what its lines mean.
+
 ## Bootstrap signaling
 
 The PhysicalHost reconciler publishes the host's bootstrap URL, `<--bootstrap-url-base>/api/v1/bootstrap/<namespace>/<name>`, in `Status.Bootstrap.URL`. It computes the value itself (`controllers/bootstrap_credentials.go:mirrorBootstrapCredentials`) and writes it in the same pass that mirrors the host's credentials, so the URL and `Status.Bootstrap.TokenHash` appear together, once a machine has claimed the host and minted them. A release does not clear it, and a change to `--bootstrap-url-base` shows in the next reconcile. Nothing is signalled through an annotation, so patching the host cannot change it.

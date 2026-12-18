@@ -143,30 +143,13 @@ speaks (see [Upgrading](upgrading.md)).
 
 ### Supported drivers
 
-As of inspector `v0.3.4` (the set is unchanged since `v0.3.3`). The authoritative list is the inspector's
-[`modules.list`](https://github.com/beskar7/beskar7-inspector/blob/main/modules.list).
-
-| Kind | Families | Drivers |
-|---|---|---|
-| Storage | SATA (AHCI; legacy Intel PIIX/ICH) | `ahci`, `ata_piix` |
-| | NVMe | `nvme` |
-| | SAS HBAs and RAID: Broadcom/LSI MegaRAID (Dell PERC and others), SAS2/SAS3 HBAs, SAS4 Tri-Mode; Microchip SmartPQI (HPE Smart Array Gen10+); HPE Smart Array before Gen10; Adaptec | `megaraid_sas`, `mpt3sas`, `mpi3mr`, `smartpqi`, `hpsa`, `aacraid` |
-| | Virtual: virtio, VMware PVSCSI | `virtio_blk`, `virtio_scsi`, `vmw_pvscsi` |
-| Network | Intel 1/2.5/10/25/40/100GbE | `e1000`, `e1000e`, `igb`, `igc`, `ixgbe`, `i40e`, `ice` |
-| | Broadcom NetXtreme, NetXtreme II, NetXtreme-C/E | `tg3`, `bnx2`, `bnx2x`, `bnxt_en` |
-| | NVIDIA/Mellanox ConnectX-3 and ConnectX-4+ | `mlx4_en`, `mlx5_core` |
-| | Realtek | `r8169` |
-| | Marvell/QLogic FastLinQ, Emulex OneConnect, Marvell/Aquantia AQtion, AMD/Solarflare, Chelsio T4–T6, Cisco UCS VIC | `qede`, `be2net`, `atlantic`, `sfc`, `cxgb4`, `enic` |
-| | Virtual: virtio, VMware vmxnet3 | `virtio_net`, `vmxnet3` |
-
-SATA, SAS and RAID volumes all appear through `sd_mod`, which ships too. Drivers
-that need device firmware (Broadcom, QLogic, and some Realtek, Chelsio and Intel
-parts) get it from the image. The firmware's licence texts ship with it, at
-`/lib/firmware/LICENSES/` in `initrd.img`.
+The inspector ships a fixed set of storage and network drivers, and the firmware they need. The
+inspector's [hardware page](https://github.com/beskar7/beskar7-inspector/blob/main/docs/hardware.md)
+lists them by family and driver name.
 
 To check a host before you enroll it, boot any Linux live image on it and run
 `lspci -k`. The `Kernel driver in use` line under its NIC and its storage
-controller should name a driver from the table.
+controller should name a driver from that list.
 
 ### What has been validated
 
@@ -184,8 +167,8 @@ inspector logs every step there, and the two failures look like this:
 
 | Missing driver | Host console | What Beskar7 shows |
 |---|---|---|
-| NIC | `beskar7-inspector: run failed: no network interface found` | No inspection report arrives. The Machine fails with `InspectionTimedOut` after `--inspection-timeout` (10 minutes by default). |
-| Storage controller | `beskar7-inspector: run failed: no eligible target disk found` | The inspection report arrives, but the disk is missing from `status.inspectionReport.disks` on the `PhysicalHost`. The Machine fails at once with `DeploymentFailed`, and the host's `status.errorMessage` reads `inspector reported deploy failure: no eligible target disk`. An inspector older than `v0.3.4` reports nothing, so the Machine fails with `DeploymentTimedOut` after `--deployment-timeout` (20 minutes by default). |
+| NIC | `beskar7: boot: run failed: no network interface found` | No inspection report arrives. The Machine fails with `InspectionTimedOut` after `--inspection-timeout` (10 minutes by default). |
+| Storage controller | `beskar7: boot: run failed: no eligible target disk found` | The inspection report arrives, but the disk is missing from `status.inspectionReport.disks` on the `PhysicalHost`. The Machine fails at once with `DeploymentFailed`, and the host's `status.errorMessage` reads `inspector reported deploy failure: no eligible target disk`. An inspector older than `v0.3.4` reports nothing, so the Machine fails with `DeploymentTimedOut` after `--deployment-timeout` (20 minutes by default). |
 
 On a host with several NICs, a missing driver for the NIC it PXE-booted from
 can instead show as `BOOTIF MAC <mac> matched no interface`. When the boot

@@ -104,8 +104,7 @@ git show v0.16.0:test/contract/VERSION     # -> v5
 git show v0.4.0-alpha.8:docs/inspector-contract.md | head -5
 ```
 
-On the inspector side it is `contract-version.txt` in the release assets, or
-`/contract-version.txt` equivalents documented in that repo's README.
+On the inspector side it is `contract-version.txt` in the release assets.
 
 Each inspector release states its contract version, ships it as
 `contract-version.txt`, and tags its image accordingly:
