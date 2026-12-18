@@ -1,0 +1,31 @@
+# A target image from an OCI registry instead of a web server.
+#
+# targetImageURL names a raw disk image published in KubeSwift's format:
+#
+#   swiftctl image publish ubuntu.qcow2 --to <registry>/vm-images --tag noble-24.04
+#
+# targetImageDigest is the manifest digest that command prints. It is what picks
+# the image; the tag is informational.
+#
+# It needs:
+#   - an inspector at contract v5.2 or later. With an older one the machine
+#     fails with InspectorContractUnsupported and the disk is not touched;
+#   - a registry that allows anonymous pulls and that the hosts can reach from
+#     the provisioning network. Plain HTTP is fine.
+#
+# This shows only the machine template. The rest of the cluster is the same as
+# for an http(s) image, see generic-cloud-image.yaml and kairos-k3s-node.yaml.
+# Replace every <...> placeholder.
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: Beskar7MachineTemplate
+metadata:
+  name: oci-image-workers
+  namespace: <namespace>
+spec:
+  template:
+    spec:
+      inspectionImageURL: "https://<boot-server>/inspector"
+      targetImageURL: "oci://<registry>/vm-images:noble-24.04"
+      targetImageDigest: "sha256:<sha256-of-the-image>"
+      targetImageLayout: Generic

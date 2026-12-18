@@ -126,7 +126,7 @@ spec:
                 - Generic
                 type: string
               targetImageURL:
-                pattern: ^https?://[^\s]+$
+                pattern: ^(https?://[^\s]+|oci://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?)$
                 type: string
             required:
             - inspectionImageURL
@@ -143,6 +143,9 @@ spec:
                 == (has(oldSelf.targetImageLayout) ? oldSelf.targetImageLayout : ''Kairos'')'
             - message: set exactly one of targetImageDigest and targetImageDigestURL
               rule: has(self.targetImageDigest) != has(self.targetImageDigestURL)
+            - message: 'targetImageDigestURL cannot be used with an oci:// targetImageURL:
+                set targetImageDigest to the manifest digest'
+              rule: '!self.targetImageURL.startsWith(''oci://'') || !has(self.targetImageDigestURL)'
           status:
             properties:
               addresses:

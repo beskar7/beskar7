@@ -334,11 +334,12 @@ func (r *Beskar7MachineReconciler) validateInspectionReport(ctx context.Context,
 
 	logger.Info("Hardware validation passed")
 
-	// Terminal: the inspector cannot write the Generic config drive, and only a new inspector image fixes it.
-	if b7machine.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric && !reportSupportsGenericLayout(report) {
-		msg := fmt.Sprintf("targetImageLayout Generic needs an inspector at contract v%d or later; the inspection report declared %q",
-			genericLayoutMinContractMajor, report.ContractVersion)
-		logger.Info("Inspector contract does not support the Generic layout (terminal)", "contractVersion", report.ContractVersion)
+	// Terminal: the inspector cannot deploy this machine, and only a new inspector image fixes it.
+	if requirement, needed := inspectorRequirementOf(&b7machine.Spec); needed && !requirement.metBy(report) {
+		msg := fmt.Sprintf("%s needs an inspector at contract %s or later; the inspection report declared %q",
+			requirement.feature, requirement.min, report.ContractVersion)
+		logger.Info("Inspector contract is too old for the machine (terminal)",
+			"contractVersion", report.ContractVersion, "required", requirement.min.String())
 		r.markTerminalFailure(b7machine, infrav1.InspectorContractUnsupportedReason, msg)
 		return ctrl.Result{}, nil
 	}
