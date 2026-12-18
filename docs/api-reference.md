@@ -1,6 +1,9 @@
 # API Reference
 
 > **Audience:** Operators · Developers
+>
+> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.0* are
+> not in v0.16.0; for the release you run, read the docs at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
 
 This document is the field-by-field reference for every Beskar7 CRD in `infrastructure.cluster.x-k8s.io/v1beta2`.
 
@@ -108,7 +111,7 @@ Onboarding: inspecting an `Available`, unclaimed host before any claim, so a `Be
 |---|---|---|---|
 | `inspection.imageURL` | string | yes | Base URL of the inspector an onboarding run boots, in the same form as `Beskar7Machine.spec.inspectionImageURL` (`^https?://[^\s]+$`; the host boots `<imageURL>/vmlinuz` and `<imageURL>/initrd.img`). A run boots the value it was started with; a change applies to the next run. Removing `spec.inspection` during a run ends it. Anyone who can write the `PhysicalHost` chooses this inspector, and with it the report, so keep write access to `PhysicalHost` objects to operators (see [Security configuration](security/configuration.md)). Claimants go through `Beskar7Machine` and never set it. |
 | `inspection.request` | string | no | Opaque, at most 253 characters. A new non-empty value starts one onboarding run if the host is `Available` and unclaimed, and a run slot is free under `--max-concurrent-host-inspections`; while none is, the request waits and is not used up. Otherwise (claimed, `Cleaning`, held after a failed wipe, or already `Onboarding`) it is only recorded in `status.inspection.observedRequest`, `status.inspection.message` says why, and it never starts a run later. The controller reads it once its BMC answers. |
-| `inspection.policy` | string | no | `OnDemand` (default) or `OnRegistration`. `OnDemand` runs only on a new `request`. `OnRegistration` also starts one run on its own once the host is `Available`, unclaimed and `status.inspection.runID` is empty: at registration, when the policy is set on a host with no run yet, and after each cleaning run. A run that ends `Timeout` or `Failed` is not retried on its own. An `OnRegistration` host is claimable only once a run has applied its report (`HardwareInventoried=True`). |
+| `inspection.policy` | string | no | *After v0.16.0.* `OnDemand` (default) or `OnRegistration`. `OnDemand` runs only on a new `request`. `OnRegistration` also starts one run on its own once the host is `Available`, unclaimed and `status.inspection.runID` is empty: at registration, when the policy is set on a host with no run yet, and after each cleaning run. A run that ends `Timeout` or `Failed` is not retried on its own. An `OnRegistration` host is claimable only once a run has applied its report (`HardwareInventoried=True`). |
 
 #### `spec.inspector`
 
@@ -206,7 +209,7 @@ Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback 
 - `NetworkDataReady`: while `spec.networkDataSecretRef` is set.
 - `HostCleaned`: from the release of a host with `spec.cleaning.mode: Metadata` until its next claim.
 - `HardwareInventoried`: once an onboarding run starts on a host with `spec.inspection` set; removed when `spec.inspection` is.
-- `InspectorBooted`: once an onboarding or cleaning run starts, again at the first refused boot after a BMC outage, and when a pre-boot hook hold begins or ends; removed when a run ends before its boot for any reason but the boot timeout, while the BMC does not answer, and on a claim.
+- `InspectorBooted` (*after v0.16.0*): once an onboarding or cleaning run starts, again at the first refused boot after a BMC outage, and when a pre-boot hook hold begins or ends; removed when a run ends before its boot for any reason but the boot timeout, while the BMC does not answer, and on a claim.
 
 | Type | Set by | True reason | False reasons |
 |---|---|---|---|
@@ -214,7 +217,7 @@ Per-host bootstrap fetch coordinates, a read-only mirror of the host's callback 
 | `HostAvailable` | `PhysicalHost` | `HostAvailable` | `HostClaimed` (a consumer holds the host: `spec.consumerRef` is set; the condition returns to `True` once the claim is released. It follows the claim only: BMC health is `RedfishConnectionReady`), `HostCleaning` (released and being wiped), `CleaningFailed` / `CleaningTimedOut` (held after a failed wipe), `OnboardingInProgress` (in an onboarding run). |
 | `HostCleaned` | `PhysicalHost` | `HostCleaned` | `CleaningPending`, `CleaningInProgress`, `CleaningFailed` (the inspector's `/clean-failed`), `CleaningTimedOut`, `CleaningNotConfigured` (no `--cleaning-image-url`), `CleaningSkipped` (`cleaning.mode` set to `Disabled` before the wipe finished), `WaitingForBootHook` (a pre-boot hook holds the run's boot). |
 | `HardwareInventoried` | `PhysicalHost` | `InventoryComplete` | `OnboardingInProgress`, `OnboardingTimedOut` (no report in time, for example from an inspector older than `v4.5`), `OnboardingFailed` (the controller could not boot the run, or the host was claimed during it), `ReportCleared` (a cleaning run dropped the report), `WaitingForBootHook` (a pre-boot hook holds the run's boot). Present only with `spec.inspection` set. Kept when a claim is released. |
-| `InspectorBooted` | `PhysicalHost` | `Booted` | `BootPending` (the run has started and its boot has not gone through; the `lastTransitionTime` is the run's start, or the first refused boot after a BMC outage, and the run ends once `--onboarding-timeout` or `--cleaning-timeout` has passed since then), `BootTimedOut` (the BMC kept refusing the boot for that long). `False` with `WaitingForBootHook` while a pre-boot hook holds the run's boot; the `lastTransitionTime` is then when the hold began, and the run's boot clock starts again once the last hook is gone. |
+| `InspectorBooted` (*after v0.16.0*) | `PhysicalHost` | `Booted` | `BootPending` (the run has started and its boot has not gone through; the `lastTransitionTime` is the run's start, or the first refused boot after a BMC outage, and the run ends once `--onboarding-timeout` or `--cleaning-timeout` has passed since then), `BootTimedOut` (the BMC kept refusing the boot for that long). `False` with `WaitingForBootHook` while a pre-boot hook holds the run's boot; the `lastTransitionTime` is then when the hold began, and the run's boot clock starts again once the last hook is gone. |
 | `HostInspected` | `PhysicalHost` | `HostInspected` | `HostReleased` (the host went back to `Available`; the prior inspection describes a run that ended, not the hardware). |
 | `NetworkDataReady` | `PhysicalHost` | `NetworkDataAvailable` | `NetworkDataSecretNotFound`, `NetworkDataNotAuthorized` (the Secret's `network-data-host` annotation does not name the host), `NetworkDataInvalid` (no non-empty `networkData` key, or over 64 KiB), `NetworkDataStale` (the Secret's `network-data-consumer` annotation names another claim than the host's current one). While it is not `True` for the host's current generation, no `Beskar7Machine` claims the host, and one already holding it does not boot it and waits (`WaitingForNetworkData`); when it turns `True` on an `Available` host, machines waiting for a host are woken. If the Secret breaks after the boot, the `/network-data` endpoint answers `409` and the inspector fails the deploy. Removed when the ref is unset. |
 

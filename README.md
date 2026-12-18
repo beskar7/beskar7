@@ -47,7 +47,8 @@ helm install beskar7 beskar7/beskar7 --namespace capb7-system --create-namespace
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every guide. Start with:
+The [documentation index](docs/README.md) lists every guide. The docs on `main` can describe changes made after the
+latest release; for the release you run, read the docs at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs). Start with:
 
 - [Concepts](docs/introduction.md) and [Architecture](docs/architecture.md)
 - [iPXE setup](docs/ipxe-setup.md) and [Building a target image](docs/building-images.md)

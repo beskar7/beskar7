@@ -66,7 +66,7 @@ The external SAN is added to both certificate paths: the cert-manager `Certifica
 
 ## Install via clusterctl
 
-beskar7 implements the [clusterctl provider contract](https://cluster-api.sigs.k8s.io/developer/providers/contracts/clusterctl): every release publishes `infrastructure-components.yaml` and `metadata.yaml`, so `clusterctl init` can install it like any other infrastructure provider, and `clusterctl move` / `clusterctl upgrade` know about it through the provider inventory.
+beskar7 implements the [clusterctl provider contract](https://cluster-api.sigs.k8s.io/developer/providers/contracts/clusterctl): every release from `v0.5.0` on publishes `infrastructure-components.yaml` and `metadata.yaml`, so `clusterctl init` can install it like any other infrastructure provider, and `clusterctl move` / `clusterctl upgrade` know about it through the provider inventory.
 
 Until beskar7 is in clusterctl's built-in provider list, declare it in `~/.cluster-api/clusterctl.yaml`:
 
@@ -94,7 +94,7 @@ Variables the components accept (set them in the environment or in the clusterct
 
 A clusterctl install is the kustomize-based install: the `capb7-system` namespace, a `ClusterIP` Service `capb7-controller-manager` for the callback server on `:8082`, and a cert-manager `Certificate` whose SANs cover the webhook and callback Service names. Bare-metal hosts reach the callback server while PXE-booting, so for real hardware either expose that Service (patch it to `LoadBalancer` / `NodePort`, or front it with an Ingress) and set `BESKAR7_BOOTSTRAP_URL_BASE` to the external address before `clusterctl init`, or run a [callback-only manager](ipxe-setup.md#management-cluster-off-the-provisioning-network-a-callback-only-instance) on the provisioning network. The external name must also appear in the serving certificate: edit the `Certificate` `capb7-serving-cert` in `capb7-system` (`spec.dnsNames` / `spec.ipAddresses`) after the install, the way the chart's `callback.externalNames` does it.
 
-Each release also ships workload cluster templates for `clusterctl generate cluster`; see [Cluster templates](cluster-templates.md).
+Releases from v0.16.0 on also ship workload cluster templates for `clusterctl generate cluster`; see [Cluster templates](cluster-templates.md).
 
 To install a build of the current tree instead of a release, run these commands in a checkout of the repository. They publish it into a clusterctl local repository first: `make clusterctl-override VERSION=v0.16.0` writes `~/.cluster-api/overrides/infrastructure-beskar7/v0.16.0/`, and `clusterctl init --infrastructure beskar7:v0.16.0` uses it without touching the network. CI does exactly that on every pull request and runs the smoke suite against the result.
 
