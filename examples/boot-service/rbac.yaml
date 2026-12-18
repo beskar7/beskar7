@@ -1,0 +1,43 @@
+# Least-privilege access for examples/boot-service, for one provisioning namespace.
+#
+# The service needs only `get` on each host's <host>-bootstrap-token Secret. Kubernetes RBAC
+# cannot match Secret names by pattern, so the Role lists every name. Add a line when you add
+# a host to the hosts file, and repeat the Role and RoleBinding in each namespace that holds
+# PhysicalHosts. A namespace-wide `get` on Secrets would also expose every other Secret there,
+# including the BMC credentials, so do not use one.
+#
+# RBAC also cannot limit access to one key: the same Secret holds the host's bearer token, so
+# this service can read it. Treat the service, and the token it authenticates with, as a holder
+# of every listed host's provisioning credentials.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: beskar7-boot-service
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: beskar7-boot-service
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+    resourceNames:
+      - worker-01-bootstrap-token
+      - worker-02-bootstrap-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: beskar7-boot-service
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: beskar7-boot-service
+subjects:
+  - kind: ServiceAccount
+    name: beskar7-boot-service
+    namespace: default
