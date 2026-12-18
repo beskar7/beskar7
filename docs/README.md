@@ -46,6 +46,7 @@ This directory contains the user-facing documentation for the Beskar7 Cluster AP
 ## Development
 
 - [Development Setup](development-setup.md) — clone, build, test, deploy from source.
+- [Technical decisions](decisions/README.md): what the `D-NNN` identifiers cited in the code and docs refer to.
 
 ## Testing
 

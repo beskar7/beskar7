@@ -145,6 +145,7 @@ untested, so pilot before committing a fleet.
 - [Upgrading](docs/upgrading.md) - Version upgrade paths and breaking changes
 - [Troubleshooting](docs/troubleshooting.md) - Common issues and solutions
 - [Hardware Compatibility](docs/hardware-compatibility.md) - Supported BMCs
+- [Roadmap](ROADMAP.md) - Where the project is heading, and the open epics behind it
 
 ## Development
 
@@ -166,8 +167,9 @@ hand-maintained copies, and CAPI failure semantics).
 
 Found a security issue? Please report it privately — see [SECURITY.md](SECURITY.md).
 
-This project follows a [Code of Conduct](CODE_OF_CONDUCT.md). See [MAINTAINERS.md](MAINTAINERS.md) for who maintains it. If you use
-Beskar7, please add your organization to [ADOPTERS.md](ADOPTERS.md).
+This project follows a [Code of Conduct](CODE_OF_CONDUCT.md). See [MAINTAINERS.md](MAINTAINERS.md) for who maintains it and
+[GOVERNANCE.md](GOVERNANCE.md) for how decisions are made. If you use Beskar7, please add your organization to
+[ADOPTERS.md](ADOPTERS.md).
 
 ## Community Meeting
 
@@ -181,8 +183,10 @@ Apache License 2.0 - See [LICENSE](LICENSE) file for details.
 
 ## Support
 
-- **Issues:** https://github.com/beskar7/beskar7/issues
-- **Discussions:** https://github.com/beskar7/beskar7/discussions
+- **Questions, bugs and feature requests:** open an issue in [beskar7/beskar7](https://github.com/beskar7/beskar7/issues), for the inspector too. [CONTRIBUTING.md](CONTRIBUTING.md#where-to-ask-and-report) says what to include.
+- **Security vulnerabilities:** report them privately, as [SECURITY.md](SECURITY.md) describes.
+- **Conduct concerns:** see the [Code of Conduct](CODE_OF_CONDUCT.md#enforcement).
+- **Community meeting:** see [Community Meeting](#community-meeting).
 - **Documentation:** https://github.com/beskar7/beskar7/tree/main/docs
 
 ## Acknowledgments
