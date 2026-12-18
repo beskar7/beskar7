@@ -1,201 +1,69 @@
-# Beskar7: Bare-Metal Provisioning for Kubernetes
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/beskar7-horizontal-color-dark.svg">
+    <img src="docs/images/beskar7-horizontal-color-light.svg" alt="Beskar7" width="420">
+  </picture>
+</p>
 
-A Kubernetes operator that implements the Cluster API infrastructure provider for bare-metal machines.
+<p align="center">
+  <b>Bare-metal provisioning for Cluster API, over Redfish.</b>
+</p>
 
-**Simple, reliable approach:** Redfish power management + iPXE network boot + Hardware inspection.
+<p align="center">
+  <a href="https://github.com/beskar7/beskar7/actions/workflows/ci.yml"><img src="https://github.com/beskar7/beskar7/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/beskar7/beskar7/releases/latest"><img src="https://img.shields.io/github/v/release/beskar7/beskar7" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/beskar7/beskar7" alt="License"></a>
+</p>
 
-## Why Beskar7?
+Beskar7 is a [Cluster API](https://cluster-api.sigs.k8s.io/) infrastructure provider for bare-metal servers.
+It powers a server on through its BMC over Redfish, network boots an inspection image with iPXE, checks the
+hardware, then writes a digest-verified OS image to disk and boots the server into your cluster.
 
-- **Simple** - No complex vendor-specific workarounds
-- **Reliable** - Only uses universally-supported Redfish features
-- **Vendor Agnostic** - Works with any Redfish-compliant BMC
-- **Hardware Discovery** - Collects real hardware specs via inspection
-- **Clean architecture, minimal dependencies** - Distroless image, no CGO, narrow RBAC
+- **Vendor agnostic:** one code path for any Redfish-compliant BMC, without Ironic, IPMI or vendor plugins.
+- **Hardware inspection:** the host reports its real CPU, memory, disks and NICs before Beskar7 writes anything to it.
+- **Verified images:** the inspector checks the OS image against its pinned digest and refuses to write a mismatch.
+- **Small footprint:** distroless image, no CGO, narrow RBAC.
 
-## How It Works
+## Getting started
 
-1. Beskar7 claims a physical host
-2. Sets PXE boot flag via Redfish
-3. Powers on the server
-4. Server network boots inspection image (iPXE)
-5. Inspection image collects hardware details
-6. Reports back to Beskar7
-7. Validates hardware requirements
-8. Writes the digest-verified whole-disk OS image and injects the bootstrap config
-9. Reboots into the provisioned OS; the machine joins the cluster
-
-## Current Status
-
-**Version:** v0.16.0. Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos (Ubuntu, Debian, RHEL-like) through a cloud-init config drive. The controller now starts onboarding runs (`spec.inspection.request`, new flag `--onboarding-timeout`), and releases attach `clusterctl` cluster templates and ClusterClasses for Kairos on k0s and k3s. Apply the CRDs before the controller. Coming from an older release, the steps of the releases in between apply too: read [upgrading](docs/upgrading.md).  
-**API:** `infrastructure.cluster.x-k8s.io/v1beta2` is the only served version — the `v1beta1` schema renamed in place, with no conversion webhook: `v1beta1` CRDs and objects must be recreated (see [Upgrading](docs/upgrading.md)). From here the schema evolves **additive-only**.  
-**Contract:** controller↔inspector wire contract **v5, frozen** ([contract](docs/inspector-contract.md)). A `Kairos` machine, the default, gets the `v4.6` script, so any `v4.x` [inspector release](https://github.com/beskar7/beskar7-inspector/releases) still works for it. A `Generic` machine needs `v0.8.0` or later, the first `contract-v5` one.  
-**Upgrading:** v0.4.0 is **not** compatible with v0.3.x, and the alpha series contains breaking API changes — see [Upgrading](docs/upgrading.md) and the [CHANGELOG](CHANGELOG.md).
-
-## Installation
-
-### Prerequisites
-
-1. Kubernetes v1.31+ with kubectl configured
-2. Cluster API v1.11+ — the controller reads the `cluster.x-k8s.io/v1beta2` API ([install with clusterctl](https://cluster-api.sigs.k8s.io/user/quick-start.html))
-3. cert-manager v1.16+ ([installation guide](https://cert-manager.io/docs/installation/))
-4. iPXE infrastructure - DHCP + HTTP server ([setup guide](docs/ipxe-setup.md))
-5. Inspection image - `vmlinuz` + `initrd.img` from [beskar7-inspector releases](https://github.com/beskar7/beskar7-inspector/releases), served by your boot server. Match the inspector to the contract version your controller speaks (see [iPXE Setup](docs/ipxe-setup.md)).
-
-### Quick Install
-
-**Using Helm (Recommended):**
+Beskar7 needs Kubernetes v1.31+, Cluster API v1.11+, cert-manager v1.16+ and an iPXE boot server.
 
 ```bash
 helm repo add beskar7 https://beskar7.github.io/beskar7
-helm repo update
-helm install beskar7 beskar7/beskar7 \
-  --namespace capb7-system --create-namespace
+helm install beskar7 beskar7/beskar7 --namespace capb7-system --create-namespace
 ```
 
-
-**Using clusterctl** (add the provider to `~/.cluster-api/clusterctl.yaml` first, see [Installation](docs/installation.md#install-via-clusterctl)):
-
-```bash
-clusterctl init --infrastructure beskar7   # v0.5.0 and later publish the clusterctl assets
-```
-
-**Using Release Manifests:**
-
-```bash
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.0/beskar7-manifests-v0.16.0.yaml
-```
-
-See [Installation](docs/installation.md) for detailed install steps, or the [Quick Start](docs/quick-start.md) for the first provisioning flow.
-
-## Basic Usage
-
-### 1. Register a Physical Host
-
-```yaml
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
-kind: PhysicalHost
-metadata:
-  name: server-01
-spec:
-  redfishConnection:
-    address: "https://192.168.1.100"
-    credentialsSecretRef: "bmc-credentials"
-```
-
-### 2. Create a Machine
-
-```yaml
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
-kind: Beskar7Machine
-metadata:
-  name: worker-01
-spec:
-  # Directory the boot server serves the inspector from; the controller
-  # appends /vmlinuz and /initrd.img when it renders the iPXE script.
-  inspectionImageURL: "http://boot-server/beskar7-inspector"
-  # A whole-disk raw OS image (not a tarball or ISO) with a bootstrap agent
-  # baked in — see docs/beskar7machine.md for the image requirements.
-  targetImageURL: "http://boot-server/images/kairos-k3s.raw"
-  # Required. The inspector verifies the downloaded bytes against this and
-  # refuses to write the disk on a mismatch — it is the integrity anchor.
-  #   sha256sum kairos-k3s.raw
-  targetImageDigest: "sha256:<64-hex-digest-of-the-bytes-at-targetImageURL>"
-  hardwareRequirements:
-    minCPUCores: 4
-    minMemoryGB: 16
-```
-
-> These snippets assume the boot infrastructure from the prerequisites is already
-> in place (DHCP/TFTP + iPXE, a boot server serving the inspector and the OS
-> image, and the controller's callback endpoint reachable from the host network).
-> [Quick Start](docs/quick-start.md) walks the first provisioning flow end to end.
-
-**Complete examples:** See [examples/](examples/) directory for full cluster configurations.
-
-## Architecture
-
-Beskar7 consists of three main controllers:
-
-- **PhysicalHost Controller** - Manages BMC connections and power state
-- **Beskar7Machine Controller** - Orchestrates provisioning workflow
-- **Beskar7Cluster Controller** - Manages cluster-level infrastructure
-
-**Detailed architecture:** See [docs/architecture.md](docs/architecture.md)
-
-## Hardware Compatibility
-
-Designed for **any Redfish-compliant BMC** — one code path, no vendor-specific
-handling. A full run has passed on one physical server, an AMI MegaRAC SP-X BMC
-(see [Tested hardware](docs/hardware-compatibility.md#tested-hardware)), as well as on
-emulated BMCs and the DMTF reference mockup. Other BMCs are expected to work but are
-untested, so pilot before committing a fleet.
-
-**Details:** See [docs/hardware-compatibility.md](docs/hardware-compatibility.md)
+- [Installation](docs/installation.md): Helm, clusterctl and release manifests.
+- [Quick Start](docs/quick-start.md): register a host and provision your first machine.
+- [Cluster templates](docs/cluster-templates.md): ready-made templates for Kairos on k0s and k3s.
+- [Examples](examples/): full cluster configurations.
 
 ## Documentation
 
-- [Installation](docs/installation.md) - Prerequisites and install steps
-- [Quick Start](docs/quick-start.md) - First provisioning flow
-- [Cluster templates](docs/cluster-templates.md) - `clusterctl generate cluster` templates and ClusterClasses for Kairos (k0s, k3s)
-- [iPXE Setup Guide](docs/ipxe-setup.md) - Infrastructure setup
-- [Building a target image](docs/building-images.md) - Raw Kairos image build and beskar7's image-side stages
-- [Architecture](docs/architecture.md) - Technical architecture details
-- [API Reference](docs/api-reference.md) - Complete API documentation
-- [Examples](examples/) - Working configuration examples
-- [Upgrading](docs/upgrading.md) - Version upgrade paths and breaking changes
-- [Troubleshooting](docs/troubleshooting.md) - Common issues and solutions
-- [Hardware Compatibility](docs/hardware-compatibility.md) - Supported BMCs
-- [Roadmap](ROADMAP.md) - Where the project is heading, and the open epics behind it
+The [documentation index](docs/README.md) lists every guide. Start with:
 
-## Development
+- [Concepts](docs/introduction.md) and [Architecture](docs/architecture.md)
+- [iPXE setup](docs/ipxe-setup.md) and [Building a target image](docs/building-images.md)
+- [API reference](docs/api-reference.md)
+- [Hardware compatibility](docs/hardware-compatibility.md)
+- [Upgrading](docs/upgrading.md) and the [CHANGELOG](CHANGELOG.md)
+- [Roadmap](ROADMAP.md)
 
-```bash
-git clone https://github.com/beskar7/beskar7.git
-cd beskar7
-make build
-make test
-```
+## Community
 
-See [docs/ci-cd-and-testing.md](docs/ci-cd-and-testing.md) for complete development guide.
+Everyone is welcome at the Beskar7 Planning and Community Meeting:
+[add it to your calendar](https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=N292ZTg3NmpsYWVyYjJtbjIxMmI2YmFjcThfMjAyNjEyMTVUMTM0NTAwWiAyZThhNTc5YTJjNDNhYWU3MzczOTQ3NDcwNDRhMWEyY2Y2MGI3MDdkMWUxZTRmMmYzZmMyOTVlYzAyZTUyZDBiQGc&tmsrc=2e8a579a2c43aae737394747044a1a2cf60b707d1e1e4f2f3fc295ec02e52d0b%40group.calendar.google.com&scp=ALL).
+
+- Questions, bugs and feature requests go to [issues](https://github.com/beskar7/beskar7/issues), for the
+  inspector too.
+- [Governance](GOVERNANCE.md), [maintainers](MAINTAINERS.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Using Beskar7? Add your organization to [ADOPTERS.md](ADOPTERS.md).
 
 ## Contributing
 
-Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the
-checks to run before opening a PR, and the parts of the codebase that carry
-non-obvious constraints (the versioned inspector contract, RBAC's three
-hand-maintained copies, and CAPI failure semantics).
-
-Found a security issue? Please report it privately — see [SECURITY.md](SECURITY.md).
-
-This project follows a [Code of Conduct](CODE_OF_CONDUCT.md). See [MAINTAINERS.md](MAINTAINERS.md) for who maintains it and
-[GOVERNANCE.md](GOVERNANCE.md) for how decisions are made. If you use Beskar7, please add your organization to
-[ADOPTERS.md](ADOPTERS.md).
-
-## Community Meeting
-
-Everyone is welcome at the Beskar7 Planning and Community Meeting. Add it to your calendar:
-
-<a target="_blank" href="https://calendar.google.com/calendar/event?action=TEMPLATE&amp;tmeid=N292ZTg3NmpsYWVyYjJtbjIxMmI2YmFjcThfMjAyNjEyMTVUMTM0NTAwWiAyZThhNTc5YTJjNDNhYWU3MzczOTQ3NDcwNDRhMWEyY2Y2MGI3MDdkMWUxZTRmMmYzZmMyOTVlYzAyZTUyZDBiQGc&amp;tmsrc=2e8a579a2c43aae737394747044a1a2cf60b707d1e1e4f2f3fc295ec02e52d0b%40group.calendar.google.com&amp;scp=ALL"><img border="0" src="https://calendar.google.com/calendar/images/ext/gc_button1_en.gif" alt="Google Calendar"></a>
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a PR. To report a security issue, follow
+[SECURITY.md](SECURITY.md).
 
 ## License
 
-Apache License 2.0 - See [LICENSE](LICENSE) file for details.
-
-## Support
-
-- **Questions, bugs and feature requests:** open an issue in [beskar7/beskar7](https://github.com/beskar7/beskar7/issues), for the inspector too. [CONTRIBUTING.md](CONTRIBUTING.md#where-to-ask-and-report) says what to include.
-- **Security vulnerabilities:** report them privately, as [SECURITY.md](SECURITY.md) describes.
-- **Conduct concerns:** see the [Code of Conduct](CODE_OF_CONDUCT.md#enforcement).
-- **Community meeting:** see [Community Meeting](#community-meeting).
-- **Documentation:** https://github.com/beskar7/beskar7/tree/main/docs
-
-## Acknowledgments
-
-This project was inspired by and learns from:
-- [Tinkerbell](https://tinkerbell.org/) - Network boot provisioning
-- [Metal³](https://metal3.io/) - Kubernetes bare-metal
-- [Cluster API](https://cluster-api.sigs.k8s.io/) - Kubernetes cluster lifecycle
-
----
-
-**Beskar7** - Simple, reliable bare-metal provisioning for immutable Kubernetes.
+Apache License 2.0, see [LICENSE](LICENSE).

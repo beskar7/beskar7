@@ -50,3 +50,11 @@ Beskar7 is a Cluster API (CAPI) infrastructure provider for bare-metal machines.
 - [Development setup](development-setup.md) — clone, build, test.
 - [Architecture](architecture.md) — controller flow, callback endpoint, Redfish integration.
 - [API Reference](api-reference.md) — every CRD field.
+
+## Related projects
+
+Beskar7 was inspired by and learns from:
+
+- [Tinkerbell](https://tinkerbell.org/): network boot provisioning.
+- [Metal3](https://metal3.io/): Kubernetes bare-metal.
+- [Cluster API](https://cluster-api.sigs.k8s.io/): Kubernetes cluster lifecycle.
