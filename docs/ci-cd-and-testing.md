@@ -17,7 +17,7 @@ Runs on every push and pull request to `main` and `develop` branches.
 - **Lint and Code Quality**: Go linting, formatting checks, and code quality analysis
 - **Security Scanning**: dependency vulnerability scanning with OSV-Scanner (a pull request fails only on vulnerabilities it introduces)
 - **Security Scanning (full)**: on pushes, a full dependency scan that feeds the Security tab
-- **Unit Tests**: Go 1.27 with the race detector, coverage reporting to Codecov
+- **Unit Tests**: Go 1.27 with the race detector; a Codecov upload step runs but fails without a token, so no coverage is published
 - **Integration Tests**: the `test/integration` suite, run on envtest
 - **Container Build and Test**: builds the manager image for `linux/amd64`
 - **Image Scan** (one job each for the manager, mock-redfish and mock-inspector images): OSV-Scanner on the built image
@@ -41,7 +41,6 @@ Triggered on Git tags starting with `v*`.
 
 - **Image builds** for `linux/amd64` only
 - **Security scanning** with SARIF reports
-- **Coverage reporting** to Codecov
 - **Helm chart publishing** by `helm-publish.yml`
 - **SBOM generation**: the manager image carries a signed SPDX SBOM attestation, and the SBOM is attached to the GitHub release
 - **Automated releases** from `v*` tags
@@ -286,11 +285,11 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 The mocks enable testing without real BMCs:
 
 1. **Unit Tests**: Test individual components with mocks (`internal/redfish/mock_client.go`)
-2. **Integration Tests**: Test component interactions against the stateful Redfish fake (`internal/redfishmock`)
-3. **Vendor-Specific Tests**: The fake emulates Dell, HPE, Lenovo and Supermicro system data and BIOS attributes
+2. **Integration Tests**: the manager wiring against the `internal/redfish` mock client (`test/integration`)
+3. **Vendor-Specific Tests**: The fake emulates Dell, HPE, Lenovo and Supermicro system data; BIOS attributes are set in the fake but not served
 4. **Failure Scenario Tests**: `FailureConfig` makes the fake fail, slow down or reject requests
 5. **Smoke Tests**: `make smoke` runs the layered rig against a live cluster (see [Smoke testing](smoke-testing.md))
-6. **End-to-End Tests**: Full workflow testing in kind clusters (the `E2E` CI jobs)
+6. **Smoke tests in kind**: the `E2E` CI jobs install the chart and the clusterctl components and run `make smoke` against `mock-redfish` and `mock-inspector`. No real inspector boots in CI.
 
 ### Example: Asserting on the requests the code sent
 
@@ -329,12 +328,10 @@ func TestPowerFailureIsReported(t *testing.T) {
 ### CI/CD Metrics
 
 The pipeline reports:
-- **Test Coverage**: uploaded to Codecov on every unit-test run
 - **Security Vulnerabilities**: OSV-Scanner results, as SARIF in the Security tab and as a failing check
 
 ### Integration with External Services
 
-- **Codecov**: Code coverage reporting and trends
 - **GitHub Security**: SARIF report integration
 - **Dependabot**: Automated dependency updates
 

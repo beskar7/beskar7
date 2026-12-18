@@ -10,8 +10,8 @@ Beskar7 integrates with the Kubernetes Cluster API (CAPI) framework to manage th
 
 The architecture follows these principles:
 - **Simplicity**: No complex vendor-specific workarounds
-- **Reliability**: Uses only universally-supported Redfish features (power management and PXE boot)
-- **Vendor Agnostic**: Works with any Redfish-compliant BMC
+- **Reliability**: Uses a small set of standard Redfish operations (power, a one-time PXE boot override, system and NIC reads)
+- **Vendor Agnostic**: No vendor-specific code paths; tested hardware is listed in [Hardware compatibility](hardware-compatibility.md#tested-hardware)
 - **Observable**: Rich hardware inspection data collected before provisioning
 
 The core components are custom Kubernetes controllers that watch CAPI and Beskar7 custom resources:
@@ -617,6 +617,7 @@ The controllers emit these events, all on the `PhysicalHost`:
 
 - `AdoptedProvisionedClaim` (Normal): a host whose machine already holds it by `providerID` rebuilds its `Ready` state instead of being inspected again, as after `clusterctl move`.
 - `DeletingClaimedHost` (Warning): a host is deleted while a machine still claims it.
-- `CleaningStarted`, `CleaningBooted` and `CleaningFinished` (Normal), and `CleaningFailed` and `CleaningSkipped` (Warning): the stages of a disk wipe on release.
+- `CleaningStarted`, `CleaningBooted` and `CleaningFinished` (Normal), and `CleaningFailed`, `CleaningSkipped` and `CleaningRequestIgnored` (Warning): the stages of a disk wipe on release.
+- `OnboardingStarted`, `OnboardingBooted` and `OnboardingFinished` (Normal), and `OnboardingTimedOut`, `OnboardingFailed` and `OnboardingRequestIgnored` (Warning): the stages of an onboarding run. `OnboardingWaiting` (Normal) is *after v0.16.0*.
 
 Every other transition is visible in the resources' conditions and the controller log.

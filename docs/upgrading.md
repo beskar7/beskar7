@@ -1215,9 +1215,9 @@ status.conditions[0].reason: Invalid value: "": conditions[0].reason in body sho
 
 The object then freezes with whatever status the old controller last wrote. This is easy to miss,
 because it still reads healthy under `kubectl get` — nothing is rewriting it. What you will see is
-the manager logging `Reconciler error` and `failed to patch ...` on every pass. Measured on real
-hardware: every `Beskar7Machine`, `Beskar7Cluster` and `PhysicalHost` in the namespace, ~140 errors
-in four minutes.
+the manager logging `Reconciler error` and `failed to patch ...` on every pass. Measured in the
+libvirt + sushy-tools VM lab, upgrading v0.5.0 to v0.6.0: every `Beskar7Machine`, `Beskar7Cluster` and
+`PhysicalHost` in the namespace, about 140 errors in four minutes.
 
 `v0.6.1` repairs such a condition in place before its first status patch, so the objects start
 reconciling again on their own. A condition that is already valid is left untouched, including its

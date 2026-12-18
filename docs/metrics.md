@@ -2,7 +2,7 @@
 
 > **Audience:** Operators
 
-Beskar7 exposes Prometheus metrics for the controllers and the host-callback endpoint. This page lists what's actually registered (source of truth: `internal/metrics/metrics.go`), how to scrape them, and which ones are useful for alerting.
+Beskar7 exposes Prometheus metrics for its controllers. The callback server (`:8082`) and onboarding runs have no metrics of their own; use the controller log and the `PhysicalHost` conditions and events for them. This page lists what's actually registered (source of truth: `internal/metrics/metrics.go`), how to scrape them, and which ones are useful for alerting.
 
 ## Overview
 

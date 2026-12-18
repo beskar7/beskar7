@@ -74,15 +74,17 @@ To add a row, see [Reporting real-hardware results](#reporting-real-hardware-res
 Besides the hardware above, Beskar7's Redfish surface is exercised against three things that
 are not physical BMCs:
 
-- **A stateful fake** (`internal/redfishmock`) that emulates Dell/HPE/Lenovo/
-  Supermicro/Generic service roots, used for claim → power → boot-override →
-  release state-machine tests.
+- **A fake BMC** (`internal/redfishmock`, served by `cmd/mock-redfish`) with
+  Dell, HPE, Lenovo, Supermicro and generic service roots. `make smoke` drives
+  claim, power and release against it. It accepts a boot-override `PATCH` but
+  does not store it.
 - **The DMTF reference mockup** (`public-rackmount1`, vendored under
   `internal/redfish/testdata/corpus/`), walked by the *real* gofish client to
   catch parsing and link-navigation regressions.
-- **sushy-tools** (libvirt-backed Redfish emulator), used for the full
-  end-to-end provisioning loop: claim → PXE → inspect → whole-disk write →
-  callback → `Ready` node.
+- **sushy-tools** (a libvirt-backed Redfish emulator) in the maintainers' VM
+  lab, run by hand for the full loop: claim → PXE → inspect → whole-disk write →
+  callback → `Ready` node. The lab is not published, and no release records a
+  run.
 
 Emulators are faithful to the spec, which is exactly why they cannot surface
 the firmware quirks real BMCs have.
