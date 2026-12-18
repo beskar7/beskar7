@@ -26,7 +26,9 @@ hardware, then writes a digest-verified OS image to disk and boots the server in
 
 ## Getting started
 
-Beskar7 needs Kubernetes v1.31+, Cluster API v1.11+, cert-manager v1.16+ and an iPXE boot server.
+Beskar7 needs Kubernetes v1.31+, Cluster API v1.11+, cert-manager v1.16+ and network boot infrastructure that the
+hosts reach: DHCP and TFTP for iPXE, an HTTPS server for the inspector, and a dynamic boot service that looks up each
+host's boot nonce ([iPXE setup](docs/ipxe-setup.md), with a [reference boot service](examples/boot-service/README.md)).
 
 ```bash
 helm repo add beskar7 https://beskar7.github.io/beskar7

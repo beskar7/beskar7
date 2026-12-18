@@ -9,7 +9,7 @@ This page covers installing Beskar7 into an existing Kubernetes cluster. For bui
 - Kubernetes v1.31+
 - Cluster API v1.11+ — the controller reads the `cluster.x-k8s.io/v1beta2` API ([install with clusterctl](https://cluster-api.sigs.k8s.io/user/quick-start.html))
 - cert-manager v1.16+ ([installation guide](https://cert-manager.io/docs/installation/))
-- iPXE infrastructure — DHCP server + HTTP boot server accessible by bare-metal hosts ([setup guide](ipxe-setup.md))
+- Network boot infrastructure the bare-metal hosts reach: DHCP and TFTP for iPXE, an HTTPS server for the inspector's kernel and initrd, and a dynamic boot service that maps each host's MAC to its boot nonce ([setup guide](ipxe-setup.md), [reference boot service](../examples/boot-service/README.md))
 - `beskar7-inspector` image hosted on your boot server ([inspector repository](https://github.com/beskar7/beskar7-inspector))
 
 ### Install cert-manager
@@ -197,5 +197,5 @@ kubectl get svc -n capb7-system
 ## Next steps
 
 - [Quick Start](quick-start.md) — create your first `PhysicalHost` and `Beskar7Machine`.
-- [iPXE Setup](ipxe-setup.md) — configure your DHCP and HTTP boot server.
+- [iPXE Setup](ipxe-setup.md) — configure DHCP, the HTTPS boot server and the dynamic boot service.
 - [Concepts](introduction.md) — understand the six CRD kinds.

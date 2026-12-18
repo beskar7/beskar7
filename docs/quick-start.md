@@ -44,7 +44,7 @@ kubectl logs -n capb7-system -l control-plane=controller-manager
 
 ## Next steps
 
-- [iPXE Setup](ipxe-setup.md) — configure DHCP and HTTP boot server so the inspection image boots correctly.
+- [iPXE Setup](ipxe-setup.md) — configure DHCP, the HTTPS boot server and the dynamic boot service so the inspection image boots correctly.
 - [State Management](state-management.md) — PhysicalHost lifecycle states and recovery.
 - [Troubleshooting](troubleshooting.md) — common failures and how to diagnose them.
 - [Examples](../examples/) — single-host smoke test and full cluster configurations.

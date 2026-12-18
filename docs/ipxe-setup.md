@@ -102,9 +102,9 @@ but the re-serve rule can no longer tell a host from its neighbours.
 
 ### Step 2: operator boot service resolves MAC → nonce URL
 
-Your boot infrastructure runs a **dynamic boot service** (Tinkerbell/Smee, a CGI
-endpoint, an internal HTTP microservice, or equivalent) that, for each PXE-booting
-host:
+Your boot infrastructure runs a **dynamic boot service** (the reference in
+[`examples/boot-service`](../examples/boot-service/README.md), or your own) that, for
+each PXE-booting host:
 
 1. Receives the host's NIC MAC address from the iPXE `${net0/mac}` variable,
    passed as a `?mac=` query parameter. iPXE expands `${net0/mac}` inside a
@@ -401,7 +401,7 @@ dhcp-boot=tag:efi-x86_64,tag:!ipxe,ipxe.efi
 # The boot service resolves MAC -> nonce URL and emits the per-host first-stage script.
 # This hop MUST be HTTPS: the script the boot service returns embeds the nonce-bearing
 # /boot URL in its body, so a plain-HTTP response would leak the nonce to a network attacker.
-dhcp-boot=tag:ipxe,https://boot-server.example.com/ipxe/chain
+dhcp-boot=tag:ipxe,https://boot-server.example.com:8443/ipxe/chain
 
 # TFTP serves ipxe.efi to firmware PXE clients
 enable-tftp
@@ -426,12 +426,8 @@ server {
     # Enable directory listing for debugging
     autoindex on;
 
-    # First-stage iPXE chainload: the dynamic boot service that emits per-host scripts
-    location /ipxe/chain {
-        proxy_pass http://127.0.0.1:8099;   # your dynamic boot service
-        default_type text/plain;
-        add_header Cache-Control "no-cache, no-store";
-    }
+    # The dynamic boot service (examples/boot-service) listens on its own port, 8443
+    # here, and serves the first-stage chainload over HTTPS itself.
 
     # Inspector boot artifacts (vmlinuz + initrd.img)
     location /inspector/ {
@@ -492,7 +488,7 @@ tftp-root=/var/lib/tftpboot
 dhcp-boot=tag:efi-x86_64,tag:!ipxe,ipxe.efi
 
 # Stage 2: iPXE asks the dynamic boot service (HTTPS required for nonce-bearing next hop)
-dhcp-boot=tag:ipxe,https://boot-server.example.com/ipxe/chain
+dhcp-boot=tag:ipxe,https://boot-server.example.com:8443/ipxe/chain
 
 # Logging
 log-dhcp
@@ -511,9 +507,10 @@ filename, so the first request to the boot service arrives without a MAC (see
 `ipxe.efi`, and iPXE, which identifies itself with user class `iPXE`, then gets
 the HTTPS boot-service URL.
 
-- iPXE trusts only publicly trusted CAs unless it is built with `TRUST=`. Give
-  the boot server a publicly trusted certificate, or
-  [build iPXE](https://ipxe.org/crypto) with your CA.
+- iPXE fetches the boot service and the controller's `/boot` over HTTPS, and
+  trusts only publicly trusted CAs unless it is built with `TRUST=`. Give both
+  publicly trusted certificates, or [build iPXE](https://ipxe.org/crypto) with
+  the CAs of both (see [HTTPS/TLS for Boot Server](#httpstls-for-boot-server)).
 - If your hosts' NICs already run iPXE, skip stage 1: drop the `ipxe.efi` line
   and serve the HTTPS URL to every client.
 - BIOS clients need a BIOS iPXE build (`undionly.kpxe`) in place of `ipxe.efi`.
@@ -578,7 +575,7 @@ subnet 192.168.1.0 netmask 255.255.255.0 {
         match if substring (option vendor-class-identifier, 0, 9) = "PXEClient";
         if exists user-class and option user-class = "iPXE" {
             # Stage 2: iPXE asks the dynamic boot service (HTTPS).
-            filename "https://boot-server.example.com/ipxe/chain";
+            filename "https://boot-server.example.com:8443/ipxe/chain";
         } elsif option architecture-type = 00:07 {
             # Stage 1: UEFI firmware PXE (Architecture 7 = x86_64 UEFI) loads
             # iPXE over TFTP; it cannot fetch HTTPS.
@@ -633,12 +630,8 @@ server {
         send_timeout 600s;
     }
 
-    # First-stage chainload: reverse-proxy to the dynamic boot service
-    location /ipxe/chain {
-        proxy_pass http://127.0.0.1:8099;
-        default_type text/plain;
-        add_header Cache-Control "no-cache, no-store";
-    }
+    # The dynamic boot service (examples/boot-service) listens on its own port
+    # and serves the first-stage chainload over HTTPS itself.
 
     access_log /var/log/nginx/boot-access.log combined;
     error_log /var/log/nginx/boot-error.log warn;
@@ -693,9 +686,10 @@ each host's PXE request, looks up the current boot nonce from Kubernetes, and em
 a first-stage iPXE script that chainloads the controller-rendered per-host boot
 parameters.
 
-The Beskar7 controller does NOT render this first-stage script — that is the
-operator's responsibility (Tinkerbell/Smee pattern: operator boot-infra owns
-MAC→URL rendering; Beskar7 owns nonce mint/verify).
+The Beskar7 controller does not render this first-stage script: the boot
+service owns the MAC to URL step, and Beskar7 owns minting and checking the
+nonce. No general-purpose boot server reads the nonce from Beskar7's Secret, so
+the service is specific to Beskar7.
 
 #### What the boot service must do for each request
 
@@ -717,94 +711,17 @@ MAC→URL rendering; Beskar7 owns nonce mint/verify).
    https://<beskar7.api>/api/v1/boot/<namespace>/<hostName>/<nonce>?mac=${net0/mac}
    ```
 
-#### Example: simple Python CGI boot service
+#### Reference implementation
 
-The example below is a minimal reference. In production, use Tinkerbell/Smee or a
-purpose-built service with proper error handling and access controls.
-
-```python
-#!/usr/bin/env python3
-# /usr/lib/cgi-bin/ipxe-boot.py
-#
-# Called by nginx/apache as a CGI handler for GET /ipxe/chain?mac=<mac>
-#
-# Prerequisites:
-#   - Runs with a kubeconfig (or in-cluster ServiceAccount) that has
-#     read access to Secrets in the provisioning namespaces.
-#   - MAC-to-host mapping in MAC_TO_HOST below (or a database/CRD lookup).
-#
-# The nonce is single-use with a ~10-minute TTL. Do not cache it.
-
-import os
-import subprocess
-import json
-import sys
-
-# Map NIC MAC addresses to (namespace, physicalhost-name) pairs.
-# Update this when enrolling new hosts.
-MAC_TO_HOST = {
-    "52:54:00:aa:bb:cc": ("default", "worker-01"),
-    "52:54:00:dd:ee:ff": ("default", "worker-02"),
-}
-
-# External address of the Beskar7 callback server.
-# Must be reachable from bare metal; use an IP-literal (a hostname works only
-# when DHCP offers a DNS server; see docs/inspector-contract.md §8.2).
-BESKAR7_API = "https://192.0.2.10:8082"
-
-# Address of this boot service as iPXE reaches it (the dhcp-boot URL).
-BOOT_SERVICE = "https://boot-server.example.com/ipxe/chain"
-
-def get_nonce(namespace, host_name):
-    """Read the current boot nonce from the per-host Secret."""
-    result = subprocess.run(
-        [
-            "kubectl", "-n", namespace,
-            "get", "secret", f"{host_name}-bootstrap-token",
-            "-o", "jsonpath={.data.plaintext-boot-nonce}",
-        ],
-        capture_output=True, text=True, check=True
-    )
-    import base64
-    return base64.b64decode(result.stdout.strip()).decode()
-
-def main():
-    qs = os.environ.get("QUERY_STRING", "")
-    params = dict(p.split("=", 1) for p in qs.split("&") if "=" in p)
-    mac = params.get("mac", "").lower()
-
-    if not mac:
-        # First request, straight from DHCP: send iPXE back with its MAC.
-        print("Content-Type: text/plain\r\n\r\n", end="")
-        print("#!ipxe")
-        print(f"chain {BOOT_SERVICE}?mac=${{net0/mac}}")
-        return
-
-    if mac not in MAC_TO_HOST:
-        print("Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\n")
-        print(f"unknown MAC: {mac}")
-        return
-
-    namespace, host_name = MAC_TO_HOST[mac]
-    try:
-        nonce = get_nonce(namespace, host_name)
-    except Exception as e:
-        print("Status: 500 Internal Server Error\r\nContent-Type: text/plain\r\n\r\n")
-        print(f"failed to read nonce for {host_name}: {e}")
-        return
-
-    boot_url = f"{BESKAR7_API}/api/v1/boot/{namespace}/{host_name}/{nonce}?mac=${{net0/mac}}"
-
-    print("Content-Type: text/plain\r\n\r\n", end="")
-    print(f"#!ipxe")
-    print(f"chain {boot_url} || goto failed")
-    print(f":failed")
-    print(f"echo Boot chainload failed; sleeping 30s before retry")
-    print(f"sleep 30")
-    print(f"reboot")
-
-main()
-```
+[`examples/boot-service`](../examples/boot-service/README.md) is a small, optional
+Go service that does exactly the steps above. It reads a MAC-to-host file you
+maintain, reads each nonce fresh with `get` on the named Secrets only, serves
+HTTPS, and never logs a nonce or token. Its README covers building and running
+it, the least-privilege RBAC in [`rbac.yaml`](../examples/boot-service/rbac.yaml),
+iPXE certificate trust and troubleshooting. It also states what the service can
+reach: Kubernetes RBAC grants a whole Secret, so a boot service can read each
+listed host's bearer token as well as its nonce. You can run it as it is, adapt
+it, or write your own that follows the same steps.
 
 The controller's `/boot` handler validates the nonce, consumes it, reads the bearer
 token from the Secret, and returns the complete per-host iPXE script. Your boot
@@ -1067,11 +984,11 @@ curl -fI https://boot-server.example.com/inspector/initrd.img
 
 ```bash
 # Replace MAC and address with real values
-curl -sf "https://boot-server.example.com/ipxe/chain?mac=52:54:00:aa:bb:cc"
+curl -sf "https://boot-server.example.com:8443/ipxe/chain?mac=52:54:00:aa:bb:cc"
 # Expected: a valid #!ipxe script containing a chain https://... line
 
 # The first request from DHCP carries no MAC and must chain back with one
-curl -sf "https://boot-server.example.com/ipxe/chain"
+curl -sf "https://boot-server.example.com:8443/ipxe/chain"
 # Expected: a #!ipxe script whose chain line ends in ?mac=${net0/mac}
 ```
 
@@ -1219,10 +1136,13 @@ sudo certbot --nginx -d boot-server.example.com
 For a self-signed CA (common in closed provisioning networks), distribute the CA to
 the controller's cert-manager issuer so the `/boot` endpoint's `beskar7.ca` inline
 bundle is correct. The boot server's cert is separate from the callback server's
-cert — the inspector verifies the callback CA from the cmdline, not from the OS
-trust store. iPXE, which fetches the boot service over HTTPS, trusts only public
-CAs unless it is built with `TRUST=` ([ipxe.org/crypto](https://ipxe.org/crypto)),
-so a boot server with a private CA needs a custom iPXE build.
+cert: the inspector verifies the callback CA from the cmdline, not from the OS
+trust store. iPXE fetches both the boot service and the controller's `/boot`
+over HTTPS, and trusts only public CAs unless it is built with `TRUST=`
+([ipxe.org/crypto](https://ipxe.org/crypto)). With a private CA, build iPXE with
+the CAs of both certificates. With the Helm chart's default self-signed issuer,
+the controller's certificate is its own CA and changes when cert-manager renews
+it, so rebuild iPXE after each renewal, or use an issuer with a long-lived CA.
 
 ### Multi-NIC Hosts (BOOTIF)
 
