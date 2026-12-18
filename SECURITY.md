@@ -6,7 +6,8 @@
 
 Report it privately through
 [GitHub Security Advisories](https://github.com/beskar7/beskar7/security/advisories/new),
-which creates a private channel visible only to the maintainers.
+which creates a private channel visible only to the maintainers. Use this route for
+`beskar7-inspector` as well.
 
 Please include:
 
@@ -30,38 +31,64 @@ than a contractual SLA:
 We will keep you updated as the assessment progresses, credit you in the advisory
 unless you ask us not to, and coordinate disclosure timing with you.
 
+### How a report is handled
+
+The maintainers listed in [MAINTAINERS.md](MAINTAINERS.md) receive every report. The
+first maintainer to pick it up acknowledges it and coordinates the work; a maintainer
+with a conflict of interest steps aside
+([GOVERNANCE.md](GOVERNANCE.md#conflicts-of-interest)).
+
+1. We confirm the issue and assess its severity and the versions it affects.
+2. We prepare the fix in private, in the advisory's temporary private fork, and agree
+   the disclosure date with you.
+3. We release the fixed version of each affected component and publish the advisory.
+   It names the affected and fixed versions. The fix is described in the
+   [CHANGELOG](CHANGELOG.md) for `beskar7` and in the release notes for
+   `beskar7-inspector`.
+
+You can find published advisories under the **Security** tab of
+[`beskar7`](https://github.com/beskar7/beskar7/security/advisories) and
+[`beskar7-inspector`](https://github.com/beskar7/beskar7-inspector/security/advisories).
+
 ## Supported versions
 
-Only the latest release receives fixes; there is no backport branch. Upgrades
-within the `v0.4.x` line are additive; `v0.5.0` renames the API to `v1beta2`
-without conversion (see `docs/upgrading.md`).
+Each component supports its latest stable release only:
 
-| Version | Supported |
-|---|---|
-| `v0.16.0` (latest) | ✅ |
-| `v0.15.1` | ✅ |
-| `v0.15.0` | ✅ |
-| `v0.14.0` | ✅ |
-| `v0.13.0` | ✅ |
-| `v0.12.0` | ✅ |
-| `v0.11.0` | ✅ |
-| `v0.10.2` | ✅ |
-| `v0.10.1` | ✅ |
-| `v0.10.0` | ✅ |
-| `v0.9.0` | ✅ |
-| `v0.8.0` | ✅ |
-| `v0.7.0` | ✅ |
-| `v0.6.2` | ✅ |
-| `v0.6.1` | ✅ |
-| `v0.6.0` | ⚠️ upgrade — cannot patch objects written by `v0.5.0` ([CHANGELOG](CHANGELOG.md)) |
-| `v0.5.0` | ✅ |
-| `v0.4.4` | ✅ |
-| `v0.4.3` | ✅ |
-| `v0.4.2` | ⚠️ upgrade — a released host cannot be provisioned again ([CHANGELOG](CHANGELOG.md)) |
-| `v0.4.1` | ⚠️ upgrade — also makes `kubectl apply` upgrades impossible |
-| `v0.4.0` | ⚠️ upgrade — also breaks `helm upgrade --reuse-values` |
-| earlier `v0.4.0-alpha.*` | ❌ upgrade first |
-| `v0.3.x` | ❌ end of life — not compatible with v0.4 ([CHANGELOG](CHANGELOG.md)) |
+- `beskar7`: the release marked **Latest** on its
+  [releases page](https://github.com/beskar7/beskar7/releases/latest).
+- `beskar7-inspector`: the release marked **Latest** on its
+  [releases page](https://github.com/beskar7/beskar7-inspector/releases/latest).
+
+Fixes are made on `main` and ship in the next release of the affected component. The
+maintainers may also cut a patch release from a release branch, as they did for
+`v0.15.1`, but older releases get no fixes as a rule.
+
+Release candidates and other prereleases (`-rc.N`, `-alpha.N`) are for testing and
+get no fixes of their own. Their fixes come in the next release.
+
+An older inspector can keep working with a newer controller: the
+[README](README.md#current-status) says which inspector releases each contract version
+works with. A compatible inspector release is not a supported one: fixes go into the
+latest inspector release only.
+
+To move to a supported version, follow [docs/upgrading.md](docs/upgrading.md), which
+lists the steps of every release in between, and read the [CHANGELOG](CHANGELOG.md).
+Upgrades within the `v0.4.x` line are additive; `v0.5.0` renames the API to `v1beta2`
+without conversion.
+
+### Older releases with known problems
+
+Move off these releases first, whatever version you upgrade to:
+
+- **`v0.6.0`** cannot patch objects written by `v0.5.0` ([CHANGELOG](CHANGELOG.md)).
+- **`v0.4.0`, `v0.4.1` and `v0.4.2`**: a released host cannot be provisioned again.
+  `v0.4.0` and `v0.4.1` also make `kubectl apply` upgrades impossible, and `v0.4.0`
+  also breaks `helm upgrade --reuse-values` ([CHANGELOG](CHANGELOG.md)).
+- **The `v0.4.0-alpha.*` releases** contain breaking API changes: upgrade to a
+  release first.
+- **`v0.3.x`** is end of life and not compatible with `v0.4` ([CHANGELOG](CHANGELOG.md)).
+
+### Security fixes in earlier releases
 
 **Every release before `v0.9.0`** lets anyone who can create or patch a `PhysicalHost` forge that
 host's callback credentials, and send a same-namespace Secret's `username`/`password` to an
@@ -173,7 +200,9 @@ Context that may help when assessing a finding:
   `docs/ipxe-setup.md`).
 - **OS image integrity** is anchored by `targetImageDigest` (SHA-256), verified by
   the inspector during the write. The image may be served over plain HTTP: the
-  digest, not TLS, is the trust anchor.
+  digest, not TLS, is the trust anchor. The digest decides what happens after the
+  write, not what reaches the disk: see "A failed image write stays on the disk"
+  below.
   `targetImageDigestURL` reads that digest from a checksum file over verified HTTPS
   instead; the trust anchor is then whoever controls that file, so use a versioned,
   never-overwritten one. The controller reads it once per machine, before it claims
@@ -188,17 +217,34 @@ Context that may help when assessing a finding:
 Please do not report these as vulnerabilities — but do tell us if you can escalate
 one beyond what is described:
 
-- **No disk sanitization on host release by default.** Releasing a `PhysicalHost` clears the
-  boot override and powers the host off; it does not wipe the disk. The previous
-  tenant's OS — including the injected bootstrap config, which may carry a cluster
-  join secret at `/oem/99_beskar7.yaml` — remains until the host is re-provisioned.
-  Set `spec.cleaning.mode: Metadata` on hosts that move between trust boundaries:
-  the inspector then wipes the partition tables, their GPT backups and the
-  filesystem signatures before the host is `Available` again, so nothing stale
-  boots, and a failed wipe holds the host in `Error`
-  ([docs/physicalhost.md](docs/physicalhost.md#disk-cleaning-on-release)). That is
-  **not a secure erase**: the data blocks, including the previous join secret,
-  stay on the disk and are recoverable. Wipe hosts yourself where that matters.
+- **No disk sanitization on host release.** Releasing a `PhysicalHost` clears the
+  boot override and powers the host off. With the default `spec.cleaning.mode:
+  Disabled` it leaves the disks as they are: the previous claim's OS and data,
+  including the injected bootstrap config, which may carry a cluster join secret at
+  `/oem/99_beskar7.yaml`, remain until the host is re-provisioned.
+  `spec.cleaning.mode: Metadata` zeroes the first and last 8 MiB of every eligible
+  disk and of every partition on it before the host is `Available` again. That
+  removes partition tables, their GPT backups and filesystem, RAID and LVM
+  signatures, so nothing stale boots or assembles, and a failed or timed-out run
+  holds the host in `Error`
+  ([docs/physicalhost.md](docs/physicalhost.md#disk-cleaning-on-release)). It is
+  **not** sanitization: the data blocks, including the previous join secret, stay on
+  the disks, and whoever next chooses what the host boots can read them. Removable
+  and read-only disks are not touched. Use `Metadata` for reuse within one trust
+  domain, including between cooperating namespaces through a `PhysicalHostPool`
+  ([docs/physicalhostpool.md](docs/physicalhostpool.md#what-a-pool-does-not-protect)).
+  Beskar7 does not make hosts safe to reuse between mutually untrusted tenants or to
+  decommission. For those, take the host out of use and sanitize its disks out of
+  band, with a method suited to the media, before it is registered again.
+- **A failed image write stays on the disk.** The inspector writes the image to the
+  disk while it downloads it, and compares the digest at the end. After a mismatch,
+  or an error while it fetches or writes the image, it reports the failure, injects
+  no bootstrap config, registers no boot entry and stops without rebooting, and the
+  controller holds the host in `Error` until it is released. The bytes already written stay on the disk.
+  The disk is not made unbootable: if the host later boots from it, for example after
+  a power cycle once the one-time PXE boot has been used, the firmware can start
+  what was written. Release such a host with `spec.cleaning.mode: Metadata`, or
+  provision it again, before it boots from its disk.
 - **The `Generic` config drive has no file modes.** A machine with
   `targetImageLayout: Generic` gets its join secret in `user-data` on a vfat
   partition labelled `CIDATA` at the end of its disk (contract v5 §9.5). vfat has
