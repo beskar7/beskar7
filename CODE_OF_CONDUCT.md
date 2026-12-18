@@ -34,7 +34,7 @@ Community leaders have the right and responsibility to remove, edit, or reject c
 
 This Code of Conduct applies within all community spaces, and also applies when an individual is officially representing the community in public spaces. Examples of representing our community include using an official e-mail address, posting via an official social media account, or acting as an appointed representative at an online or offline event.
 
-For Beskar7, community spaces include both project repositories, [`beskar7/beskar7`](https://github.com/beskar7/beskar7) and [`beskar7/beskar7-inspector`](https://github.com/beskar7/beskar7-inspector), with their issues and pull requests, and the [community meeting](README.md#community-meeting).
+For Beskar7, community spaces include both project repositories, [`beskar7/beskar7`](https://github.com/beskar7/beskar7) and [`beskar7/beskar7-inspector`](https://github.com/beskar7/beskar7-inspector), with their issues and pull requests, and the [community meeting](README.md#community).
 
 ## Enforcement
 
