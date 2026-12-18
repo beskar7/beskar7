@@ -2,8 +2,9 @@
 
 > **Audience:** Operators
 >
-> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.0* are
-> not in v0.16.0; for the release you run, read the docs at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
+> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.0*, and
+> everything about pre-boot hooks (`WaitingForBootHook`), are not in v0.16.0; for the release you run, read the docs
+> at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
 
 `PhysicalHost` is the Beskar7 CRD that represents one bare-metal server and its BMC connection. The reconciler that owns it is `controllers/physicalhost_controller.go`.
 
@@ -178,6 +179,8 @@ A host over the cap stays `Available` and waits: its `request` is not used up, `
 `clusterctl move` drops `status`, and with it `status.inspection.observedRequest`, so a host whose `spec.inspection.request` is set runs once more on the target, as soon as it is `Available` and its BMC answers. The run writes no disk, so this is harmless; clear `request` before the move if you don't want it.
 
 ## Holding a boot
+
+*After v0.16.0.* Pre-boot hooks are not in v0.16.0, which boots a host regardless of these annotations.
 
 Another controller can make Beskar7 wait before it boots a host, for example until the host's switch port is back on the boot network, a DHCP entry for its MAC exists, or a firmware update through Redfish has finished. It sets an annotation with the prefix `pre-boot.hook.beskar7.infrastructure.cluster.x-k8s.io/`, one key per owner, named after the owner. The value is ignored:
 

@@ -2,8 +2,9 @@
 
 > **Audience:** Operators · Developers
 >
-> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.0* are
-> not in v0.16.0; for the release you run, read the docs at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
+> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.0*, and
+> everything about pre-boot hooks (`WaitingForBootHook`), are not in v0.16.0; for the release you run, read the docs
+> at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
 
 This document is the field-by-field reference for every Beskar7 CRD in `infrastructure.cluster.x-k8s.io/v1beta2`.
 
