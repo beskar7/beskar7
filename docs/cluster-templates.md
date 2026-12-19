@@ -299,6 +299,11 @@ Cluster API copies the endpoint into the `Cluster` only while the `Cluster` has 
 kube-vip, the workers' `serverAddress` and the `Beskar7Cluster` but leave the `Cluster` and its kubeconfig on the old
 address. For another endpoint, create another cluster.
 
+The rule does not cover overrides. Cluster API checks a control-plane or MachineDeployment override
+(`variables.overrides`) only against an earlier value of the same override, so adding or removing a
+`controlPlaneEndpoint` override is accepted and moves kube-vip or that MachineDeployment's `serverAddress` anyway.
+Do not override `controlPlaneEndpoint`.
+
 Changing `image`, `poolRef` or a host selector on a `Cluster` makes Cluster API generate new machine templates for
 it. What that rolls out:
 
