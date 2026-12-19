@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -210,6 +211,37 @@ var _ = Describe("Beskar7Machine inspection when the host is powered off", func(
 			Expect(mockRf.SetBootSourcePXECalled).To(BeTrue())
 			reason := conditions.GetReason(b7m, infrav1.InfrastructureReadyCondition)
 			Expect(reason).NotTo(Equal(infrav1.WaitingForBootHookReason))
+		})
+
+		It("expires the claim's nonce when the power-on fails after the mint", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			mockRf.PowerState = schemas.OffPowerState
+			mockRf.ShouldFail["SetPowerState"] = errors.New("power-on refused")
+
+			_, err := r.handlePhysicalHostState(ctx, r.Log, b7m, host)
+			Expect(err).To(HaveOccurred())
+
+			Expect(bootNonce(key)).To(BeEmpty())
+			Expect(callbackTokenOf(key)).NotTo(BeEmpty(), "the claim's token must outlive a failed boot")
+			expectBootServesNothing(key)
+
+			By("serving nothing while a hook holds the retry")
+			delete(mockRf.ShouldFail, "SetPowerState")
+			setBootHook(key, fixtureHookOwner)
+			Expect(k8sClient.Get(ctx, key, host)).To(Succeed())
+			_, err = r.handlePhysicalHostState(ctx, r.Log, b7m, host)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mockRf.PowerState).To(Equal(schemas.OffPowerState))
+			expectBootServesNothing(key)
+
+			By("minting a fresh nonce for the boot after the hold")
+			removeBootHook(key, fixtureHookOwner)
+			Expect(k8sClient.Get(ctx, key, host)).To(Succeed())
+			_, err = r.handlePhysicalHostState(ctx, r.Log, b7m, host)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mockRf.PowerState).To(Equal(schemas.OnPowerState))
+			Expect(bootNonce(key)).NotTo(BeEmpty())
 		})
 	})
 

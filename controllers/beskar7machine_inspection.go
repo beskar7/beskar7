@@ -112,10 +112,19 @@ func (r *Beskar7MachineReconciler) triggerInspection(ctx context.Context, logger
 		return ctrl.Result{}, fmt.Errorf("sign the inspection request: %w", err)
 	}
 
+	// A boot that fails from here leaves no live nonce, so a host that PXE boots on its own gets nothing.
+	bootFailed := func(err error) (ctrl.Result, error) {
+		if expErr := r.expireClaimNonce(ctx, physicalHost, creds); expErr != nil {
+			logger.Error(expErr, "Failed to expire the claim's boot nonce after a failed boot")
+		}
+
+		return ctrl.Result{}, err
+	}
+
 	powerState, err := rfClient.GetPowerState(ctx)
 	if err != nil {
 		logger.Error(err, "Failed to get power state")
-		return ctrl.Result{}, err
+		return bootFailed(err)
 	}
 	switch {
 	case powerState == schemas.OnPowerState &&
@@ -131,14 +140,14 @@ func (r *Beskar7MachineReconciler) triggerInspection(ctx context.Context, logger
 		// OS. The PXE override only takes effect on a fresh boot.
 		if err := rfClient.Reset(ctx); err != nil {
 			logger.Error(err, "Failed to restart the host into the inspector")
-			return ctrl.Result{}, err
+			return bootFailed(err)
 		}
 		logger.Info("Restarted the host, which was already on, to boot the inspector")
 	default:
 		if err := rfClient.SetPowerState(ctx, schemas.OnPowerState); err != nil {
 			logger.Error(err, "Failed to power on system")
 			internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOn, physicalHost.Namespace, internalmetrics.ProvisioningOutcomeFailed)
-			return ctrl.Result{}, err
+			return bootFailed(err)
 		}
 		internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOn, physicalHost.Namespace, internalmetrics.ProvisioningOutcomeSuccess)
 		logger.Info("Powered on system for inspection")

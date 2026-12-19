@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -62,24 +63,32 @@ type runBootHold struct {
 	PendingMessage string
 	// MirrorToInspection copies Condition's message into status.inspection.message.
 	MirrorToInspection bool
+	// RetireCredentials clears the run's token and nonce, so /boot serves nothing while the hold lasts.
+	RetireCredentials retireRunCredentials
 }
+
+// retireRunCredentials is the PhysicalHostReconciler method that retires one kind of run's credentials.
+type retireRunCredentials func(*PhysicalHostReconciler, context.Context, logr.Logger, *infrav1.PhysicalHost) error
 
 var (
 	cleaningBootHold = runBootHold{
-		Condition:      infrav1.HostCleanedCondition,
-		PendingReason:  infrav1.CleaningPendingReason,
-		PendingMessage: cleaningPendingMessage,
+		Condition:         infrav1.HostCleanedCondition,
+		PendingReason:     infrav1.CleaningPendingReason,
+		PendingMessage:    cleaningPendingMessage,
+		RetireCredentials: (*PhysicalHostReconciler).retireCleaningCredentials,
 	}
 	onboardingBootHold = runBootHold{
 		Condition:          infrav1.HardwareInventoriedCondition,
 		PendingReason:      infrav1.OnboardingInProgressReason,
 		PendingMessage:     onboardingPendingMessage,
 		MirrorToInspection: true,
+		RetireCredentials:  (*PhysicalHostReconciler).retireInspectCredentials,
 	}
 )
 
 // bootHoldWait returns how long the run's boot on host waits for pre-boot hooks, zero to boot now. A hold that
-// starts or ends is saved at once and boots nothing this pass, so its InspectorBooted time is fresh.
+// starts or ends is saved at once and boots nothing this pass, so its InspectorBooted time is fresh. Every held
+// pass retires the run's credentials, since a hook can come after they were minted.
 func (r *PhysicalHostReconciler) bootHoldWait(ctx context.Context, pass hostRunPass, hold runBootHold) (time.Duration, error) {
 	host := pass.Host
 	owners, err := bootHoldOwners(ctx, r.bindingReader(), host)
@@ -91,6 +100,13 @@ func (r *PhysicalHostReconciler) bootHoldWait(ctx context.Context, pass hostRunP
 		return 0, nil
 	}
 	base := host.DeepCopy()
+
+	if len(owners) > 0 {
+		if err := hold.RetireCredentials(r, ctx, pass.Logger, host); err != nil {
+			return 0, fmt.Errorf("retire the held run's credentials: %w", err)
+		}
+	}
+
 	if len(owners) == 0 {
 		endBootHold(host, hold)
 	} else {

@@ -53,6 +53,25 @@ func removeBootHook(key client.ObjectKey, owner string) {
 	Expect(k8sClient.Patch(ctx, unhooked, client.MergeFrom(current))).To(Succeed())
 }
 
+// bootNonce returns the boot nonce the host's Secret holds, or "" when it holds no valid one.
+func bootNonce(key client.ObjectKey) string {
+	creds := readBootstrapCredentials(getCredentialSecret(key))
+	if !creds.nonceValid(time.Now()) {
+		return ""
+	}
+
+	return creds.nonce
+}
+
+// expectBootServesNothing checks that /boot finds no valid nonce for the host, so it answers 404.
+func expectBootServesNothing(key client.ObjectKey) {
+	creds, _, err := bootCredentials(ctx, claimReader{Reader: k8sClient}, getPhysicalHost(key))
+	if err != nil {
+		return
+	}
+	Expect(creds.nonceValid(time.Now())).To(BeFalse(), "/boot would serve the held host")
+}
+
 // hookedHost returns a host in memory that carries the hooks of owners.
 func hookedHost(owners ...string) *infrav1.PhysicalHost {
 	host := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}}}
