@@ -316,6 +316,11 @@ it. What that rolls out:
   after the change: by a Kubernetes version upgrade (`spec.topology.version`) or a scale-up. A single-node control
   plane is never replaced.
 
+With `beskar7`, a `controlPlaneVIPInterface` change rolls the control plane the same way, though no machine template
+changes: the interface is in kube-vip's manifest in the `KubeadmControlPlane`'s `kubeadmConfigSpec`, so the
+`KubeadmControlPlane` replaces its machines one at a time, each replacement first needing a free host. The workers are
+not replaced.
+
 `spec.topology.version` follows the rule for `KUBERNETES_VERSION` ([The Kubernetes version](#the-kubernetes-version)):
 change it together with an `image` whose kubelet reports the new version.
 
