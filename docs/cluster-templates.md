@@ -54,6 +54,13 @@ The two kinds of template put the bootstrap data in different places, so each ne
    `make build-raw-ubuntu-2404-efi` in `images/capi`. The inspection image at `INSPECTION_IMAGE_URL` must implement
    contract `v5` or later, or the machines fail with `InspectorContractUnsupported`; see
    [Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic) for what the `Generic` layout needs.
+
+   Each control-plane host needs a default route once it boots the image, because kubeadm takes the API server's
+   address from it. On a host without one, `kubeadm init` stops with `no default routes found` and the Machine never
+   gets a Node. Without network data, cloud-init configures DHCP on one NIC only. If that NIC's network has no gateway
+   (a separate provisioning network, for example), give the host network data that brings up its routed NIC and the
+   kube-vip interface (`CONTROL_PLANE_VIP_INTERFACE`): `spec.networkDataSecretRef` on the `PhysicalHost`
+   ([API Reference](api-reference.md#specnetworkdatasecretref)).
 3. **For the Kairos templates, CAPK installed with clusterctl.** CAPK registers upstream as `kairos-io`, one
    bootstrap and one control-plane provider. clusterctl v1.15 and later know it. With an older clusterctl, add it to
    `~/.cluster-api/clusterctl.yaml`:
