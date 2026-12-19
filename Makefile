@@ -114,7 +114,7 @@ manifests-and-sync: manifests sync-chart-crds
 
 # Run tests
 # The envtest suites need the real CAPI CRDs (Cluster, Machine, ClusterClass, and for the
-# kubeadm template MachineDeployment and the kubeadm kinds) at the version
+# kubeadm templates MachineDeployment and the kubeadm kinds) at the version
 # we compile against; hand-maintained stubs drift. Copied from the module cache.
 CAPI_MODULE_DIR = $(shell $(GO) list -m -f '{{.Dir}}' sigs.k8s.io/cluster-api)
 test-external-crds:
@@ -124,6 +124,7 @@ test-external-crds:
 	cp $(CAPI_MODULE_DIR)/config/crd/bases/cluster.x-k8s.io_machinedeployments.yaml config/test-external-crds/
 	cp $(CAPI_MODULE_DIR)/bootstrap/kubeadm/config/crd/bases/bootstrap.cluster.x-k8s.io_kubeadmconfigtemplates.yaml config/test-external-crds/
 	cp $(CAPI_MODULE_DIR)/controlplane/kubeadm/config/crd/bases/controlplane.cluster.x-k8s.io_kubeadmcontrolplanes.yaml config/test-external-crds/
+	cp $(CAPI_MODULE_DIR)/controlplane/kubeadm/config/crd/bases/controlplane.cluster.x-k8s.io_kubeadmcontrolplanetemplates.yaml config/test-external-crds/
 	chmod u+w config/test-external-crds/*.yaml
 
 test:
@@ -201,7 +202,8 @@ undeploy:
 # The cluster templates and ClusterClasses under templates/ that a release
 # attaches next to infrastructure-components.yaml. release.yml lists them too.
 CLUSTER_TEMPLATES = cluster-template.yaml cluster-template-kairos-k0s.yaml cluster-template-kairos-k3s.yaml \
-	cluster-template-kairos-k0s-clusterclass.yaml cluster-template-kairos-k3s-clusterclass.yaml \
+	cluster-template-clusterclass.yaml cluster-template-kairos-k0s-clusterclass.yaml \
+	cluster-template-kairos-k3s-clusterclass.yaml clusterclass-beskar7.yaml \
 	clusterclass-beskar7-kairos-k0s.yaml clusterclass-beskar7-kairos-k3s.yaml
 
 # Generate the release manifests: infrastructure-components.yaml (clusterctl,
