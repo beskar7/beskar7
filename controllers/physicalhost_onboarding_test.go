@@ -672,6 +672,38 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
 			Expect(bmc.PowerState).NotTo(Equal(schemas.OnPowerState))
 		})
+
+		It("retires the credentials of a run recorded as Booting when a hook holds its power-on", func() {
+			r := newReconciler()
+			key := pendingHost(r, "onboard-hook-retire")
+			reconcile(r, key)
+			held := bootNonce(key)
+			Expect(held).NotTo(BeEmpty(), "the run minted no nonce before the hook")
+			setBootHook(key, fixtureHookOwner)
+
+			reconcile(r, key)
+
+			expectBootRefuses(key, held)
+			Expect(callbackTokenOf(key)).To(BeEmpty())
+			Expect(getPhysicalHost(key).Status.Bootstrap.BootNonceHash).To(BeEmpty(), "the status mirror kept the nonce")
+			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
+		})
+
+		It("mints new credentials for the power-on once the hold ends", func() {
+			r := newReconciler()
+			key := pendingHost(r, "onboard-hook-remint")
+			reconcile(r, key)
+			held := bootNonce(key)
+			setBootHook(key, fixtureHookOwner)
+			reconcile(r, key)
+
+			removeBootHook(key, fixtureHookOwner)
+			reconcileUntil(r, key, powered)
+
+			Expect(bootNonce(key)).NotTo(BeEmpty())
+			Expect(bootNonce(key)).NotTo(Equal(held))
+			Expect(callbackTokenOf(key)).NotTo(BeEmpty())
+		})
 	})
 
 	It("clears the boot override and forces the host off when the BMC errors on the power-on", func() {
