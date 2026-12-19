@@ -57,6 +57,13 @@ The two kinds of template put the bootstrap data in different places, so each ne
    `make build-raw-ubuntu-2404-efi` in `images/capi`. The inspection image at `INSPECTION_IMAGE_URL` must implement
    contract `v5` or later, or the machines fail with `InspectorContractUnsupported`; see
    [Cloud images](beskar7machine.md#cloud-images-targetimagelayout-generic) for what the `Generic` layout needs.
+
+   Each control-plane host needs a default route once it boots the image, because kubeadm takes the API server's
+   address from it. On a host without one, `kubeadm init` stops with `no default routes found` and the Machine never
+   gets a Node. Without network data, cloud-init configures DHCP on one NIC only. If that NIC's network has no gateway
+   (a separate provisioning network, for example), give the host network data that brings up its routed NIC and the
+   kube-vip interface (`CONTROL_PLANE_VIP_INTERFACE`): `spec.networkDataSecretRef` on the `PhysicalHost`
+   ([API Reference](api-reference.md#specnetworkdatasecretref)).
 3. **For the Kairos templates, CAPK installed with clusterctl.** CAPK registers upstream as `kairos-io`, one
    bootstrap and one control-plane provider. clusterctl v1.15 and later know it. With an older clusterctl, add it to
    `~/.cluster-api/clusterctl.yaml`:
@@ -242,7 +249,7 @@ generates for that cluster:
 
 | Variable | Required / default | Meaning |
 |---|---|---|
-| `controlPlaneEndpoint` | required | `host` and `port` (default `6443`) of the Kubernetes API, as for `CONTROL_PLANE_ENDPOINT_HOST`. Set on the `Beskar7Cluster` and the kube-vip VIP; with `beskar7` the API server also listens on the port, with the Kairos classes it is the workers' `serverAddress`. `beskar7` rejects a change ([Changing a variable](#changing-a-variable)). |
+| `controlPlaneEndpoint` | required | `host` and `port` (default `6443`) of the Kubernetes API, as for `CONTROL_PLANE_ENDPOINT_HOST`. Set on the `Beskar7Cluster` and the kube-vip VIP; with `beskar7` the API server also listens on the port, with the Kairos classes it is the workers' `serverAddress`. Cannot be changed ([Changing a variable](#changing-a-variable)). |
 | `controlPlaneVIPInterface` | required for `beskar7`; for the Kairos classes, needed with 3 or 5 control planes | Interface kube-vip announces the VIP on. Without it a multi-replica Kairos cluster fails with `TopologyReconciled=False` (`spec.ha.vip.interface: Required value`). |
 | `image` | required | `url` and `digest` of the raw image, for the control plane and the workers: a kubeadm cloud image for `beskar7`, a Kairos image for the Kairos classes. |
 | `poolRef` | unset | [PhysicalHostPool](physicalhostpool.md) every machine claims its host from, instead of the Cluster's namespace. |
@@ -299,10 +306,16 @@ which Cluster API never patches.
 
 ### Changing a variable
 
-`controlPlaneEndpoint` cannot be changed on a cluster of `beskar7`: Cluster API rejects the update with
-`controlPlaneEndpoint is immutable`. Cluster API copies the endpoint into the `Cluster` only while the `Cluster` has
-none, so a new endpoint would move kube-vip and the `Beskar7Cluster` but leave the `Cluster`, its kubeconfig and the API
-server certificates on the old address. For another endpoint, create another cluster.
+`controlPlaneEndpoint` cannot be changed: Cluster API rejects the update with `controlPlaneEndpoint is immutable`.
+Cluster API copies the endpoint into the `Cluster` only while the `Cluster` has none, so a new endpoint would move
+kube-vip, the `Beskar7Cluster` and, with the Kairos classes, the workers' `serverAddress`, but leave the `Cluster` and
+its kubeconfig on the old address, and with `beskar7` the API server certificates too. For another endpoint, create
+another cluster.
+
+The rule does not cover overrides. Cluster API checks a control-plane or MachineDeployment override
+(`variables.overrides`) only against an earlier value of the same override, so adding or removing a
+`controlPlaneEndpoint` override is accepted and moves kube-vip anyway: with `beskar7` the API server's port too, with
+the Kairos classes that MachineDeployment's `serverAddress`. Do not override `controlPlaneEndpoint`.
 
 Changing `image`, `poolRef` or a host selector on a `Cluster` makes Cluster API generate new machine templates for
 it. What that rolls out:

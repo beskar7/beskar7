@@ -13,8 +13,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   host's switch port is back on the boot network. While a key is on the host, cleaning, onboarding and a claimed host's
   inspection boot wait with `WaitingForBootHook`, and the run's boot timeout starts when the last key goes. A host with
   a key starts no onboarding run, so it takes no `--max-concurrent-host-inspections` slot, and the cap applies once the
-  keys go. A new claim takes a host without a hook first. See
-  [Holding a boot](docs/physicalhost.md#holding-a-boot).
+  keys go. A new claim takes a host without a hook first. If a hook comes after a run's credentials were minted,
+  Beskar7 retires them, and a claimed host loses its boot nonce when its inspection boot fails or is held before it
+  was sent, so `/boot` serves a held host nothing (#475). See [Holding a boot](docs/physicalhost.md#holding-a-boot).
 - **A default cluster template: kubeadm on a cloud image (#418).** Releases attach `cluster-template.yaml`, so
   `clusterctl generate cluster --infrastructure beskar7` without `--flavor` renders a cluster with a
   `KubeadmControlPlane` and a worker `MachineDeployment` on hosts with `targetImageLayout: Generic`; until now
@@ -29,9 +30,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   (`cluster-template-clusterclass.yaml`). The class `beskar7` generates what the default template renders and takes the
   Kairos classes' variables: `controlPlaneEndpoint`, `controlPlaneVIPInterface` (required here), `image`, `poolRef` and
   the host selectors; `KUBE_VIP_IMAGE` is set per class, when clusterctl renders it. `controlPlaneEndpoint` cannot be
-  changed once the cluster exists, because Cluster API sets the `Cluster`'s endpoint only once. Unlike with the Kairos
-  classes, an `image`, `poolRef` or host selector change rolls the control plane too: the `KubeadmControlPlane` replaces
-  its machines one at a time. A test keeps the class and the default template in step, and CI creates a cluster from the
+  changed once the cluster exists, because Cluster API sets the `Cluster`'s endpoint only once. As with the Kairos
+  classes, the rule does not cover an override of the variable, so do not set one. Unlike with the Kairos classes, an
+  `image`, `poolRef` or host selector change rolls the control plane too: the `KubeadmControlPlane` replaces its
+  machines one at a time. A test keeps the class and the default template in step, and CI creates a cluster from the
   class, checks what a variable change rotates and that an endpoint change is rejected, and deletes and recreates it.
 - **Onboarding policy (#290).** `PhysicalHost.spec.inspection.policy: OnRegistration` starts one onboarding run on its
   own once the host is `Available` with no run in `status.inspection.runID`, and again after each cleaning run, which
@@ -64,6 +66,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **The Kairos ClusterClasses reject a `controlPlaneEndpoint` change.** Cluster API copies the endpoint into the
+  `Cluster` only while the `Cluster` has none, so changing the variable on a cluster of `beskar7-kairos-k0s` or
+  `beskar7-kairos-k3s` reached kube-vip, the workers' `serverAddress` and the `Beskar7Cluster` but left the `Cluster`
+  and its kubeconfig on the old address. A CEL rule on the variable now refuses the update with `controlPlaneEndpoint is
+  immutable`; create another cluster for another endpoint. CI checks it for both classes. The rule does not cover a
+  control-plane or MachineDeployment override of the variable, so do not set one.
 - **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
   `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
   `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
