@@ -273,6 +273,62 @@ func TestEveryTemplateShips(t *testing.T) {
 	}
 }
 
+// Cluster API copies controlPlaneEndpoint into the Cluster only while the
+// Cluster has none, so every class must refuse a new one.
+func TestClassesRefuseANewEndpoint(t *testing.T) {
+	classes, err := filepath.Glob(filepath.Join(repoRoot, "templates", "clusterclass-*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(classes) == 0 {
+		t.Fatal("no clusterclass-*.yaml in templates/")
+	}
+	for _, path := range classes {
+		name := filepath.Base(path)
+		reader := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(readTemplate(t, name))))
+		var class *unstructured.Unstructured
+		for class == nil {
+			doc, err := reader.Read()
+			if errors.Is(err, io.EOF) {
+				t.Fatalf("%s: no ClusterClass", name)
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			obj := &unstructured.Unstructured{}
+			if err := yaml.Unmarshal(doc, &obj.Object); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if obj.GetKind() == "ClusterClass" {
+				class = obj
+			}
+		}
+		variables, _, _ := unstructured.NestedSlice(class.Object, "spec", "variables")
+		var rules []interface{}
+		found := false
+		for _, v := range variables {
+			variable := v.(map[string]interface{})
+			if variable["name"] == "controlPlaneEndpoint" {
+				found = true
+				rules, _, _ = unstructured.NestedSlice(variable, "schema", "openAPIV3Schema", "x-kubernetes-validations")
+			}
+		}
+		if !found {
+			t.Errorf("%s: no controlPlaneEndpoint variable", name)
+			continue
+		}
+		immutable := false
+		for _, r := range rules {
+			if rule, _ := r.(map[string]interface{}); rule["rule"] == "self == oldSelf" {
+				immutable = true
+			}
+		}
+		if !immutable {
+			t.Errorf("%s: the controlPlaneEndpoint variable has no x-kubernetes-validations rule self == oldSelf", name)
+		}
+	}
+}
+
 // render returns the objects clusterctl generates from a template: its own and
 // those of the ClusterClass it refers to.
 func render(t *testing.T, name, kubernetesVersion string) []*unstructured.Unstructured {

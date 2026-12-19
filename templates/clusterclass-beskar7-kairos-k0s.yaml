@@ -42,7 +42,14 @@ spec:
     schema:
       openAPIV3Schema:
         type: object
-        description: Address of the Kubernetes API. With 3 or 5 control planes kube-vip announces it.
+        description: Address of the Kubernetes API. With 3 or 5 control planes kube-vip announces it. Cannot be changed.
+        # Cluster API copies the endpoint into the Cluster only while the Cluster
+        # has none, so a change would reach kube-vip, the workers' serverAddress
+        # and the Beskar7Cluster but leave the Cluster and its kubeconfig on the
+        # old address.
+        x-kubernetes-validations:
+        - rule: self == oldSelf
+          message: controlPlaneEndpoint is immutable
         required: ["host"]
         properties:
           host:
