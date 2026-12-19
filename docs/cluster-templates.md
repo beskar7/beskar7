@@ -239,7 +239,7 @@ generates for that cluster:
 
 | Variable | Required / default | Meaning |
 |---|---|---|
-| `controlPlaneEndpoint` | required | `host` and `port` (default `6443`) of the Kubernetes API, as for `CONTROL_PLANE_ENDPOINT_HOST`. Set on the `Beskar7Cluster`, the kube-vip VIP and the workers' `serverAddress`. |
+| `controlPlaneEndpoint` | required | `host` and `port` (default `6443`) of the Kubernetes API, as for `CONTROL_PLANE_ENDPOINT_HOST`. Set on the `Beskar7Cluster`, the kube-vip VIP and the workers' `serverAddress`. Cannot be changed ([Changing a variable](#changing-a-variable)). |
 | `controlPlaneVIPInterface` | needed with 3 or 5 control planes | Interface kube-vip announces the VIP on. Without it a multi-replica cluster fails with `TopologyReconciled=False` (`spec.ha.vip.interface: Required value`). |
 | `image` | required | `url` and `digest` of the Kairos raw image, for the control plane and the workers. |
 | `poolRef` | unset | [PhysicalHostPool](physicalhostpool.md) every machine claims its host from, instead of the Cluster's namespace. |
@@ -293,6 +293,16 @@ ClusterClass has no control-plane bootstrap template, so all its control planes 
 which Cluster API never patches. For another key or inspection image, use another class in another namespace.
 
 ### Changing a variable
+
+`controlPlaneEndpoint` cannot be changed: Cluster API rejects the update with `controlPlaneEndpoint is immutable`.
+Cluster API copies the endpoint into the `Cluster` only while the `Cluster` has none, so a new endpoint would reach
+kube-vip, the workers' `serverAddress` and the `Beskar7Cluster` but leave the `Cluster` and its kubeconfig on the old
+address. For another endpoint, create another cluster.
+
+The rule does not cover overrides. Cluster API checks a control-plane or MachineDeployment override
+(`variables.overrides`) only against an earlier value of the same override, so adding or removing a
+`controlPlaneEndpoint` override is accepted and moves kube-vip or that MachineDeployment's `serverAddress` anyway.
+Do not override `controlPlaneEndpoint`.
 
 Changing `image`, `poolRef` or a host selector on a `Cluster` makes Cluster API generate new machine templates for
 it. What that rolls out:
