@@ -414,25 +414,7 @@ func TestKubeadmClassGeneratesTheDefaultTemplate(t *testing.T) {
 	md := find(t, plain, "MachineDeployment", "demo-md-0")
 	topologyCluster := find(t, fromClass, "Cluster", "demo")
 	class := find(t, fromClass, "ClusterClass", "beskar7")
-
-	// The class's templates, each with the role its selectors match on.
-	targets := []classTarget{
-		{find(t, fromClass, "Beskar7ClusterTemplate", str(t, class, "spec", "infrastructure", "templateRef", "name")), "infrastructureCluster"},
-		{find(t, fromClass, "KubeadmControlPlaneTemplate", str(t, class, "spec", "controlPlane", "templateRef", "name")), "controlPlane"},
-		{find(t, fromClass, "Beskar7MachineTemplate", str(t, class, "spec", "controlPlane", "machineInfrastructure", "templateRef", "name")), "controlPlane"},
-	}
-	workers, _, _ := unstructured.NestedSlice(class.Object, "spec", "workers", "machineDeployments")
-	if len(workers) != 1 {
-		t.Fatalf("ClusterClass beskar7 has %d MachineDeployment classes, want 1", len(workers))
-	}
-	worker := &unstructured.Unstructured{Object: workers[0].(map[string]interface{})}
-	if got := str(t, worker, "class"); got != "default-worker" {
-		t.Fatalf("ClusterClass beskar7 has the MachineDeployment class %q, want default-worker", got)
-	}
-	targets = append(targets,
-		classTarget{find(t, fromClass, "KubeadmConfigTemplate", str(t, worker, "bootstrap", "templateRef", "name")), "default-worker"},
-		classTarget{find(t, fromClass, "Beskar7MachineTemplate", str(t, worker, "infrastructure", "templateRef", "name")), "default-worker"},
-	)
+	targets := kubeadmClassTargets(t, fromClass, class)
 	applyClassPatches(t, class, topologyVariables(t, topologyCluster), targets)
 
 	for _, c := range []struct {
@@ -457,6 +439,89 @@ func TestKubeadmClassGeneratesTheDefaultTemplate(t *testing.T) {
 			t.Errorf("%s: the ClusterClass generates\n%s\ncluster-template.yaml renders\n%s", c.what, gotYAML, wantYAML)
 		}
 	}
+}
+
+// The poolRef and host selector patches are off while their variables are
+// unset (enabledIf), so the test above never applies them. Set, each must
+// change its own fields of its own templates and nothing else.
+func TestKubeadmClassPatchesTheOptionalVariablesOntoTheirTemplates(t *testing.T) {
+	values := sampleValues(templates["cluster-template.yaml"])
+	values["TARGET_IMAGE_DIGEST"] = "sha256:" + strings.Repeat("a", 64)
+	fromClass := render(t, "cluster-template-clusterclass.yaml", values)
+	class := find(t, fromClass, "ClusterClass", "beskar7")
+	vars := topologyVariables(t, find(t, fromClass, "Cluster", "demo"))
+	for _, name := range []string{"poolRef", "controlPlaneHostSelector", "workerHostSelector"} {
+		if _, set := vars[name]; set {
+			t.Fatalf("the clusterclass flavor sets %s, so this test no longer compares against the class without it", name)
+		}
+	}
+	want := kubeadmClassTargets(t, fromClass, class)
+	applyClassPatches(t, class, vars, want)
+
+	controlPlaneSelector := map[string]interface{}{"matchLabels": map[string]interface{}{"node-role": "control-plane", "rack": "a"}}
+	workerSelector := map[string]interface{}{"matchExpressions": []interface{}{
+		map[string]interface{}{"key": "rack", "operator": "In", "values": []interface{}{"b", "c"}},
+	}}
+	withOptional := map[string]interface{}{
+		"poolRef":                  "rack-pool",
+		"controlPlaneHostSelector": controlPlaneSelector,
+		"workerHostSelector":       workerSelector,
+	}
+	for name, value := range vars {
+		withOptional[name] = value
+	}
+	got := kubeadmClassTargets(t, fromClass, class)
+	applyClassPatches(t, class, withOptional, got)
+
+	for _, w := range want {
+		if w.obj.GetKind() != "Beskar7MachineTemplate" {
+			continue
+		}
+		selector := workerSelector
+		if w.role == "controlPlane" {
+			selector = controlPlaneSelector
+		}
+		for field, value := range map[string]interface{}{"poolRef": "rack-pool", "hostSelector": selector} {
+			if err := unstructured.SetNestedField(w.obj.Object, value, "spec", "template", "spec", field); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i].obj.Object, want[i].obj.Object) {
+			wantYAML, _ := yaml.Marshal(want[i].obj.Object)
+			gotYAML, _ := yaml.Marshal(got[i].obj.Object)
+			t.Errorf("%s %s (%s): with poolRef and both host selectors the class generates\n%s\nwant\n%s",
+				got[i].obj.GetKind(), got[i].obj.GetName(), got[i].role, gotYAML, wantYAML)
+		}
+	}
+}
+
+// kubeadmClassTargets returns copies of the templates of the ClusterClass
+// beskar7, each with the role its selectors match on: the Beskar7ClusterTemplate,
+// the KubeadmControlPlaneTemplate, the control plane's Beskar7MachineTemplate,
+// then the worker KubeadmConfigTemplate and Beskar7MachineTemplate.
+func kubeadmClassTargets(t *testing.T, fromClass []*unstructured.Unstructured, class *unstructured.Unstructured) []classTarget {
+	t.Helper()
+	workers, _, _ := unstructured.NestedSlice(class.Object, "spec", "workers", "machineDeployments")
+	if len(workers) != 1 {
+		t.Fatalf("ClusterClass beskar7 has %d MachineDeployment classes, want 1", len(workers))
+	}
+	worker := &unstructured.Unstructured{Object: workers[0].(map[string]interface{})}
+	if got := str(t, worker, "class"); got != "default-worker" {
+		t.Fatalf("ClusterClass beskar7 has the MachineDeployment class %q, want default-worker", got)
+	}
+	targets := []classTarget{
+		{find(t, fromClass, "Beskar7ClusterTemplate", str(t, class, "spec", "infrastructure", "templateRef", "name")), "infrastructureCluster"},
+		{find(t, fromClass, "KubeadmControlPlaneTemplate", str(t, class, "spec", "controlPlane", "templateRef", "name")), "controlPlane"},
+		{find(t, fromClass, "Beskar7MachineTemplate", str(t, class, "spec", "controlPlane", "machineInfrastructure", "templateRef", "name")), "controlPlane"},
+		{find(t, fromClass, "KubeadmConfigTemplate", str(t, worker, "bootstrap", "templateRef", "name")), "default-worker"},
+		{find(t, fromClass, "Beskar7MachineTemplate", str(t, worker, "infrastructure", "templateRef", "name")), "default-worker"},
+	}
+	for i := range targets {
+		targets[i].obj = targets[i].obj.DeepCopy()
+	}
+	return targets
 }
 
 // classTarget is a template of a ClusterClass and what its patch selectors
