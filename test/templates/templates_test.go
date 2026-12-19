@@ -443,57 +443,80 @@ func TestKubeadmClassGeneratesTheDefaultTemplate(t *testing.T) {
 
 // The poolRef and host selector patches are off while their variables are
 // unset (enabledIf), so the test above never applies them. Set, each must
-// change its own fields of its own templates and nothing else.
+// change its own fields of its own templates and nothing else: on its own,
+// since with all three set a selector that leaks onto the workers is
+// overwritten by the worker selector patch, and all together.
 func TestKubeadmClassPatchesTheOptionalVariablesOntoTheirTemplates(t *testing.T) {
 	values := sampleValues(templates["cluster-template.yaml"])
 	values["TARGET_IMAGE_DIGEST"] = "sha256:" + strings.Repeat("a", 64)
 	fromClass := render(t, "cluster-template-clusterclass.yaml", values)
 	class := find(t, fromClass, "ClusterClass", "beskar7")
 	vars := topologyVariables(t, find(t, fromClass, "Cluster", "demo"))
-	for _, name := range []string{"poolRef", "controlPlaneHostSelector", "workerHostSelector"} {
-		if _, set := vars[name]; set {
-			t.Fatalf("the clusterclass flavor sets %s, so this test no longer compares against the class without it", name)
-		}
-	}
-	want := kubeadmClassTargets(t, fromClass, class)
-	applyClassPatches(t, class, vars, want)
 
 	controlPlaneSelector := map[string]interface{}{"matchLabels": map[string]interface{}{"node-role": "control-plane", "rack": "a"}}
 	workerSelector := map[string]interface{}{"matchExpressions": []interface{}{
 		map[string]interface{}{"key": "rack", "operator": "In", "values": []interface{}{"b", "c"}},
 	}}
-	withOptional := map[string]interface{}{
+	optional := map[string]interface{}{
 		"poolRef":                  "rack-pool",
 		"controlPlaneHostSelector": controlPlaneSelector,
 		"workerHostSelector":       workerSelector,
 	}
-	for name, value := range vars {
-		withOptional[name] = value
+	for name := range optional {
+		if _, set := vars[name]; set {
+			t.Fatalf("the clusterclass flavor sets %s, so this test no longer compares against the class without it", name)
+		}
 	}
-	got := kubeadmClassTargets(t, fromClass, class)
-	applyClassPatches(t, class, withOptional, got)
+	// What each variable sets on a Beskar7MachineTemplate of the given role.
+	sets := func(name, role string) (string, interface{}, bool) {
+		switch name {
+		case "poolRef":
+			return "poolRef", optional[name], true
+		case "controlPlaneHostSelector":
+			return "hostSelector", controlPlaneSelector, role == "controlPlane"
+		default:
+			return "hostSelector", workerSelector, role != "controlPlane"
+		}
+	}
 
-	for _, w := range want {
-		if w.obj.GetKind() != "Beskar7MachineTemplate" {
-			continue
-		}
-		selector := workerSelector
-		if w.role == "controlPlane" {
-			selector = controlPlaneSelector
-		}
-		for field, value := range map[string]interface{}{"poolRef": "rack-pool", "hostSelector": selector} {
-			if err := unstructured.SetNestedField(w.obj.Object, value, "spec", "template", "spec", field); err != nil {
-				t.Fatal(err)
+	for _, set := range [][]string{
+		{"poolRef"},
+		{"controlPlaneHostSelector"},
+		{"workerHostSelector"},
+		{"poolRef", "controlPlaneHostSelector", "workerHostSelector"},
+	} {
+		t.Run(strings.Join(set, "+"), func(t *testing.T) {
+			want := kubeadmClassTargets(t, fromClass, class)
+			applyClassPatches(t, class, vars, want)
+			withOptional := map[string]interface{}{}
+			for name, value := range vars {
+				withOptional[name] = value
 			}
-		}
-	}
-	for i := range want {
-		if !reflect.DeepEqual(got[i].obj.Object, want[i].obj.Object) {
-			wantYAML, _ := yaml.Marshal(want[i].obj.Object)
-			gotYAML, _ := yaml.Marshal(got[i].obj.Object)
-			t.Errorf("%s %s (%s): with poolRef and both host selectors the class generates\n%s\nwant\n%s",
-				got[i].obj.GetKind(), got[i].obj.GetName(), got[i].role, gotYAML, wantYAML)
-		}
+			for _, name := range set {
+				withOptional[name] = optional[name]
+				for _, w := range want {
+					if w.obj.GetKind() != "Beskar7MachineTemplate" {
+						continue
+					}
+					if field, value, ok := sets(name, w.role); ok {
+						if err := unstructured.SetNestedField(w.obj.Object, value, "spec", "template", "spec", field); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+			got := kubeadmClassTargets(t, fromClass, class)
+			applyClassPatches(t, class, withOptional, got)
+
+			for i := range want {
+				if !reflect.DeepEqual(got[i].obj.Object, want[i].obj.Object) {
+					wantYAML, _ := yaml.Marshal(want[i].obj.Object)
+					gotYAML, _ := yaml.Marshal(got[i].obj.Object)
+					t.Errorf("%s %s (%s): the class generates\n%s\nwant\n%s",
+						got[i].obj.GetKind(), got[i].obj.GetName(), got[i].role, gotYAML, wantYAML)
+				}
+			}
+		})
 	}
 }
 
