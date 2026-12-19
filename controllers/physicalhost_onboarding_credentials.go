@@ -136,7 +136,7 @@ func inspectCredentialsReusable(creds bootstrapCredentials, runID string, now ti
 // nothing can sign with them afterwards. Credentials of another purpose or
 // another run are left alone.
 func (r *PhysicalHostReconciler) retireInspectCredentials(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) error {
-	existing, err := r.bootstrapTokenSecret(ctx, host)
+	existing, err := r.liveBootstrapTokenSecret(ctx, host)
 	if err != nil || existing == nil {
 		return err
 	}

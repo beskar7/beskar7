@@ -694,6 +694,46 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			Expect(reason).To(Equal(infrav1.WaitingForBootHookReason))
 			Expect(bootClock(key)).To(BeTemporally("~", time.Now(), 30*time.Second), "the hold starts on a fresh time")
 		})
+
+		It("retires the cleaning credentials when a hook comes after a refused boot", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := releasedHost("clean-hook-retire", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).To(HaveOccurred())
+			Expect(readBootstrapCredentials(getCredentialSecret(key)).forCleaning()).To(BeTrue())
+			held := bootNonce(key)
+			Expect(held).NotTo(BeEmpty(), "the run minted no nonce before the hook")
+			setBootHook(key, fixtureHookOwner)
+
+			reconcile(r, key)
+
+			expectBootRefuses(key, held)
+			Expect(callbackTokenOf(key)).To(BeEmpty())
+			Expect(getPhysicalHost(key).Status.Bootstrap.BootNonceHash).To(BeEmpty(), "the status mirror kept the nonce")
+		})
+
+		It("mints new cleaning credentials for the boot after the hold", func() {
+			bmc.ShouldFail["SetBootSourcePXE"] = errors.New("boot override refused")
+			r := newReconciler()
+			key := releasedHost("clean-hook-remint", infrav1.CleaningModeMetadata)
+			startCleaning(r, key)
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).To(HaveOccurred())
+			held := bootNonce(key)
+			setBootHook(key, fixtureHookOwner)
+			reconcile(r, key)
+
+			delete(bmc.ShouldFail, "SetBootSourcePXE")
+			removeBootHook(key, fixtureHookOwner)
+			reconcile(r, key)
+			reconcile(r, key)
+
+			Expect(getPhysicalHost(key).CleaningStartedAt()).NotTo(BeNil())
+			Expect(bootNonce(key)).NotTo(BeEmpty())
+			Expect(bootNonce(key)).NotTo(Equal(held))
+		})
 	})
 
 	It("makes the host Available without a wipe when the owner sets spec.cleaning.mode Disabled mid-run", func() {

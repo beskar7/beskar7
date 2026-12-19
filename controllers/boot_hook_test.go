@@ -17,6 +17,8 @@ limitations under the License.
 package controllers
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -51,6 +53,29 @@ func removeBootHook(key client.ObjectKey, owner string) {
 	unhooked := current.DeepCopy()
 	delete(unhooked.Annotations, infrav1.PreBootHookAnnotationPrefix+owner)
 	Expect(k8sClient.Patch(ctx, unhooked, client.MergeFrom(current))).To(Succeed())
+}
+
+// bootNonce returns the boot nonce the host's Secret holds, or "" when it holds no valid one.
+func bootNonce(key client.ObjectKey) string {
+	creds := readBootstrapCredentials(getCredentialSecret(key))
+	if !creds.nonceValid(time.Now()) {
+		return ""
+	}
+
+	return creds.nonce
+}
+
+// expectBootRefuses checks that the real /boot handler answers nonce for the host with the opaque 404.
+func expectBootRefuses(key client.ObjectKey, nonce string) {
+	Expect(nonce).NotTo(BeEmpty(), "a nonce to ask /boot with")
+	server := httptest.NewServer(buildBootMux(bootTestConfig()))
+	defer server.Close()
+
+	resp := doBoot(server.URL, key.Namespace, key.Name, nonce)
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	Expect(resp.StatusCode).To(Equal(http.StatusNotFound), "/boot served the held host")
 }
 
 // hookedHost returns a host in memory that carries the hooks of owners.
