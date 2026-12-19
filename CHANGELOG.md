@@ -56,6 +56,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **The Kairos ClusterClasses reject a `controlPlaneEndpoint` change.** Cluster API copies the endpoint into the
+  `Cluster` only while the `Cluster` has none, so changing the variable on a cluster of `beskar7-kairos-k0s` or
+  `beskar7-kairos-k3s` reached kube-vip, the workers' `serverAddress` and the `Beskar7Cluster` but left the `Cluster`
+  and its kubeconfig on the old address. A CEL rule on the variable now refuses the update with `controlPlaneEndpoint is
+  immutable`; create another cluster for another endpoint. CI checks it for both classes. The rule does not cover a
+  control-plane or MachineDeployment override of the variable, so do not set one.
 - **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
   `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
   `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
