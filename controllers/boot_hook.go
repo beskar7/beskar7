@@ -101,7 +101,7 @@ func (r *PhysicalHostReconciler) bootHoldWait(ctx context.Context, pass hostRunP
 	}
 	base := host.DeepCopy()
 
-	if len(owners) > 0 {
+	if len(owners) > 0 && hold.RetireCredentials != nil {
 		if err := hold.RetireCredentials(r, ctx, pass.Logger, host); err != nil {
 			return 0, fmt.Errorf("retire the held run's credentials: %w", err)
 		}
@@ -171,6 +171,10 @@ func (r *Beskar7MachineReconciler) inspectionBootHeld(ctx context.Context, b7mac
 	}
 	setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.WaitingForBootHookReason,
 		"Waiting for PhysicalHost %q: boot held by %s", host.Name, strings.Join(owners, ", "))
+	if err := r.expireUnbootedClaimNonce(ctx, b7machine, host); err != nil {
+		return true, err
+	}
+
 	return true, nil
 }
 

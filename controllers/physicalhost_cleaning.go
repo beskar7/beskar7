@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
@@ -445,7 +446,7 @@ func (r *PhysicalHostReconciler) mintCleaningCredentials(ctx context.Context, ho
 
 // retireCleaningCredentials removes cleaning credentials, and their status mirror, from the host's own Secret.
 func (r *PhysicalHostReconciler) retireCleaningCredentials(ctx context.Context, logger logr.Logger, host *infrav1.PhysicalHost) error {
-	existing, err := r.bootstrapTokenSecret(ctx, host)
+	existing, err := r.liveBootstrapTokenSecret(ctx, host)
 	if err != nil || existing == nil {
 		return err
 	}
@@ -467,9 +468,19 @@ func (r *PhysicalHostReconciler) retireCleaningCredentials(ctx context.Context, 
 
 // bootstrapTokenSecret returns the host's bootstrap-token Secret, or nil when there is none.
 func (r *PhysicalHostReconciler) bootstrapTokenSecret(ctx context.Context, host *infrav1.PhysicalHost) (*corev1.Secret, error) {
+	return getBootstrapTokenSecret(ctx, r.Client, host)
+}
+
+// liveBootstrapTokenSecret is bootstrapTokenSecret read from the API server, so a retire never updates a stale copy.
+func (r *PhysicalHostReconciler) liveBootstrapTokenSecret(ctx context.Context, host *infrav1.PhysicalHost) (*corev1.Secret, error) {
+	return getBootstrapTokenSecret(ctx, r.bindingReader(), host)
+}
+
+// getBootstrapTokenSecret reads the host's bootstrap-token Secret through reader, or nil when there is none.
+func getBootstrapTokenSecret(ctx context.Context, reader client.Reader, host *infrav1.PhysicalHost) (*corev1.Secret, error) {
 	secret := &corev1.Secret{}
 	key := types.NamespacedName{Namespace: host.Namespace, Name: bootstrapTokenSecretName(host.Name)}
-	if err := r.Get(ctx, key, secret); err != nil {
+	if err := reader.Get(ctx, key, secret); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}

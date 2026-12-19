@@ -37,6 +37,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 // A host that is powered off cannot be running the inspector. That state is
@@ -213,35 +214,142 @@ var _ = Describe("Beskar7Machine inspection when the host is powered off", func(
 			Expect(reason).NotTo(Equal(infrav1.WaitingForBootHookReason))
 		})
 
+		// mintClaimNonce mints the claim's credentials as triggerInspection does and returns their nonce.
+		mintClaimNonce := func() string {
+			creds, err := r.ensureBootstrapCredentials(ctx, r.Log, b7m, host, time.Now())
+			Expect(err).NotTo(HaveOccurred())
+
+			return creds.nonce
+		}
+
+		// failSecretUpdates makes every Secret update of r fail, as an API server outage would.
+		failSecretUpdates := func() {
+			base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			r.Client = interceptor.NewClient(base, interceptor.Funcs{
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if _, ok := obj.(*corev1.Secret); ok {
+						return errors.New("the API server is unavailable")
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			})
+		}
+
+		// handle runs one pass of r over the host as the API server holds it now.
+		handle := func(rec *Beskar7MachineReconciler) error {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(host), host)).To(Succeed())
+			_, err := rec.handlePhysicalHostState(ctx, rec.Log, b7m, host)
+
+			return err
+		}
+
 		It("expires the claim's nonce when the power-on fails after the mint", func() {
 			claimed()
 			key := client.ObjectKeyFromObject(host)
+			minted := mintClaimNonce()
 			mockRf.PowerState = schemas.OffPowerState
 			mockRf.ShouldFail["SetPowerState"] = errors.New("power-on refused")
 
-			_, err := r.handlePhysicalHostState(ctx, r.Log, b7m, host)
-			Expect(err).To(HaveOccurred())
+			Expect(handle(r)).To(MatchError(ContainSubstring("power-on refused")))
 
 			Expect(bootNonce(key)).To(BeEmpty())
 			Expect(callbackTokenOf(key)).NotTo(BeEmpty(), "the claim's token must outlive a failed boot")
-			expectBootServesNothing(key)
+			expectBootRefuses(key, minted)
 
-			By("serving nothing while a hook holds the retry")
+			By("minting a fresh nonce for the boot after a hold")
 			delete(mockRf.ShouldFail, "SetPowerState")
 			setBootHook(key, fixtureHookOwner)
-			Expect(k8sClient.Get(ctx, key, host)).To(Succeed())
-			_, err = r.handlePhysicalHostState(ctx, r.Log, b7m, host)
-			Expect(err).NotTo(HaveOccurred())
+			Expect(handle(r)).To(Succeed())
 			Expect(mockRf.PowerState).To(Equal(schemas.OffPowerState))
-			expectBootServesNothing(key)
 
-			By("minting a fresh nonce for the boot after the hold")
 			removeBootHook(key, fixtureHookOwner)
-			Expect(k8sClient.Get(ctx, key, host)).To(Succeed())
-			_, err = r.handlePhysicalHostState(ctx, r.Log, b7m, host)
-			Expect(err).NotTo(HaveOccurred())
+			Expect(handle(r)).To(Succeed())
 			Expect(mockRf.PowerState).To(Equal(schemas.OnPowerState))
 			Expect(bootNonce(key)).NotTo(BeEmpty())
+			Expect(bootNonce(key)).NotTo(Equal(minted))
+		})
+
+		It("expires the claim's nonce when Reset fails after the mint", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			minted := mintClaimNonce()
+			mockRf.PowerState = schemas.OnPowerState
+			mockRf.ShouldFail["Reset"] = errors.New("reset refused")
+
+			Expect(handle(r)).To(MatchError(ContainSubstring("reset refused")))
+
+			Expect(bootNonce(key)).To(BeEmpty())
+			Expect(callbackTokenOf(key)).NotTo(BeEmpty())
+			expectBootRefuses(key, minted)
+		})
+
+		It("keeps the claim's nonce when GetPowerState fails after the host was booted", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			mockRf.PowerState = schemas.OffPowerState
+			Expect(handle(r)).To(Succeed())
+			Expect(mockRf.PowerState).To(Equal(schemas.OnPowerState))
+			sent := bootNonce(key)
+			Expect(sent).NotTo(BeEmpty())
+
+			mockRf.ShouldFail["GetPowerState"] = errors.New("BMC busy")
+			Expect(handle(r)).To(MatchError(ContainSubstring("BMC busy")))
+
+			Expect(bootNonce(key)).To(Equal(sent), "the nonce of the boot already sent must survive")
+		})
+
+		It("returns the BMC error when expiring the claim's nonce fails", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			minted := mintClaimNonce()
+			failSecretUpdates()
+			mockRf.PowerState = schemas.OffPowerState
+			mockRf.ShouldFail["SetPowerState"] = errors.New("power-on refused")
+
+			Expect(handle(r)).To(MatchError(ContainSubstring("power-on refused")))
+
+			Expect(bootNonce(key)).To(Equal(minted), "the expiry was refused")
+		})
+
+		It("expires a live claim nonce while a hook holds a host this claim has not booted", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			minted := mintClaimNonce()
+			failSecretUpdates()
+			mockRf.PowerState = schemas.OffPowerState
+			mockRf.ShouldFail["SetPowerState"] = errors.New("power-on refused")
+			Expect(handle(r)).To(HaveOccurred())
+			Expect(bootNonce(key)).To(Equal(minted), "the expiry after the failed boot was refused")
+
+			r.Client = k8sClient
+			setBootHook(key, fixtureHookOwner)
+			Expect(handle(r)).To(Succeed())
+
+			Expect(conditions.GetReason(b7m, infrav1.InfrastructureReadyCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(bootNonce(key)).To(BeEmpty())
+			expectBootRefuses(key, minted)
+		})
+
+		It("keeps the nonce of a boot already sent when a hook comes after a restart", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			mockRf.PowerState = schemas.OffPowerState
+			Expect(handle(r)).To(Succeed())
+			sent := bootNonce(key)
+			Expect(sent).NotTo(BeEmpty())
+
+			restarted := &Beskar7MachineReconciler{
+				Client:               k8sClient,
+				Scheme:               k8sClient.Scheme(),
+				Log:                  r.Log,
+				RedfishClientFactory: r.RedfishClientFactory,
+			}
+			setBootHook(key, fixtureHookOwner)
+			Expect(handle(restarted)).To(Succeed())
+
+			Expect(conditions.GetReason(b7m, infrav1.InfrastructureReadyCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(bootNonce(key)).To(Equal(sent), "the signed inspect request shows the boot was sent")
 		})
 	})
 

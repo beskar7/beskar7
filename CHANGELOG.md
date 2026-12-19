@@ -14,8 +14,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   inspection boot wait with `WaitingForBootHook`, and the run's boot timeout starts when the last key goes. A host with
   a key starts no onboarding run, so it takes no `--max-concurrent-host-inspections` slot, and the cap applies once the
   keys go. A new claim takes a host without a hook first. If a hook comes after a run's credentials were minted,
-  Beskar7 retires them, and a failed inspection boot of a claimed host expires its boot nonce, so `/boot` serves a held
-  host nothing (#475). See [Holding a boot](docs/physicalhost.md#holding-a-boot).
+  Beskar7 retires them, and a claimed host loses its boot nonce when its inspection boot fails or is held before it
+  was sent, so `/boot` serves a held host nothing (#475). See [Holding a boot](docs/physicalhost.md#holding-a-boot).
 - **A default cluster template: kubeadm on a cloud image (#418).** Releases attach `cluster-template.yaml`, so
   `clusterctl generate cluster --infrastructure beskar7` without `--flavor` renders a cluster with a
   `KubeadmControlPlane` and a worker `MachineDeployment` on hosts with `targetImageLayout: Generic`; until now

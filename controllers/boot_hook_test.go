@@ -17,6 +17,8 @@ limitations under the License.
 package controllers
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -63,13 +65,17 @@ func bootNonce(key client.ObjectKey) string {
 	return creds.nonce
 }
 
-// expectBootServesNothing checks that /boot finds no valid nonce for the host, so it answers 404.
-func expectBootServesNothing(key client.ObjectKey) {
-	creds, _, err := bootCredentials(ctx, claimReader{Reader: k8sClient}, getPhysicalHost(key))
-	if err != nil {
-		return
-	}
-	Expect(creds.nonceValid(time.Now())).To(BeFalse(), "/boot would serve the held host")
+// expectBootRefuses checks that the real /boot handler answers nonce for the host with the opaque 404.
+func expectBootRefuses(key client.ObjectKey, nonce string) {
+	Expect(nonce).NotTo(BeEmpty(), "a nonce to ask /boot with")
+	server := httptest.NewServer(buildBootMux(bootTestConfig()))
+	defer server.Close()
+
+	resp := doBoot(server.URL, key.Namespace, key.Name, nonce)
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	Expect(resp.StatusCode).To(Equal(http.StatusNotFound), "/boot served the held host")
 }
 
 // hookedHost returns a host in memory that carries the hooks of owners.

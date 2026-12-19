@@ -677,13 +677,14 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 			r := newReconciler()
 			key := pendingHost(r, "onboard-hook-retire")
 			reconcile(r, key)
-			Expect(bootNonce(key)).NotTo(BeEmpty(), "the run minted no nonce before the hook")
+			held := bootNonce(key)
+			Expect(held).NotTo(BeEmpty(), "the run minted no nonce before the hook")
 			setBootHook(key, fixtureHookOwner)
 
 			reconcile(r, key)
 
+			expectBootRefuses(key, held)
 			Expect(callbackTokenOf(key)).To(BeEmpty())
-			expectBootServesNothing(key)
 			Expect(getPhysicalHost(key).Status.Bootstrap.BootNonceHash).To(BeEmpty(), "the status mirror kept the nonce")
 			Expect(bmc.SetBootSourcePXECalled).To(BeFalse())
 		})

@@ -112,8 +112,11 @@ func (r *Beskar7MachineReconciler) triggerInspection(ctx context.Context, logger
 		return ctrl.Result{}, fmt.Errorf("sign the inspection request: %w", err)
 	}
 
-	// A boot that fails from here leaves no live nonce, so a host that PXE boots on its own gets nothing.
+	// A boot that fails before one was sent for the claim leaves no live nonce for a host that PXE boots on its own.
 	bootFailed := func(err error) (ctrl.Result, error) {
+		if r.bootedForClaim(physicalHost, b7machine) || inspectRequestPending(physicalHost, signer) {
+			return ctrl.Result{}, err
+		}
 		if expErr := r.expireClaimNonce(ctx, physicalHost, creds); expErr != nil {
 			logger.Error(expErr, "Failed to expire the claim's boot nonce after a failed boot")
 		}

@@ -703,13 +703,14 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 			Expect(err).To(HaveOccurred())
 			Expect(readBootstrapCredentials(getCredentialSecret(key)).forCleaning()).To(BeTrue())
-			Expect(bootNonce(key)).NotTo(BeEmpty(), "the run minted no nonce before the hook")
+			held := bootNonce(key)
+			Expect(held).NotTo(BeEmpty(), "the run minted no nonce before the hook")
 			setBootHook(key, fixtureHookOwner)
 
 			reconcile(r, key)
 
+			expectBootRefuses(key, held)
 			Expect(callbackTokenOf(key)).To(BeEmpty())
-			expectBootServesNothing(key)
 			Expect(getPhysicalHost(key).Status.Bootstrap.BootNonceHash).To(BeEmpty(), "the status mirror kept the nonce")
 		})
 

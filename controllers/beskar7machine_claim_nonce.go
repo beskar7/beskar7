@@ -18,12 +18,14 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
@@ -64,4 +66,34 @@ func (r *Beskar7MachineReconciler) expireClaimNonce(ctx context.Context, host *i
 	}
 
 	return nil
+}
+
+// expireUnbootedClaimNonce expires the claim's live boot nonce on a held host that no boot of this claim was sent to.
+func (r *Beskar7MachineReconciler) expireUnbootedClaimNonce(ctx context.Context, b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost) error {
+	if r.bootedForClaim(host, b7machine) {
+		return nil
+	}
+
+	creds, err := readOwnedCredentials(ctx, r.liveReader(), host)
+	if apierrors.IsNotFound(err) || errors.Is(err, errBootstrapSecretNotOwned) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !creds.forProvision() || !creds.nonceValid(time.Now()) {
+		return nil
+	}
+
+	// The pending inspect request is on the host itself, so it shows a boot sent before a restart.
+	live := &infrav1.PhysicalHost{}
+	if err := r.liveReader().Get(ctx, client.ObjectKeyFromObject(host), live); err != nil {
+		return fmt.Errorf("read the PhysicalHost before expiring the claim's boot nonce: %w", err)
+	}
+	signer, err := newCallbackBinder(live, creds)
+	if err == nil && inspectRequestPending(live, signer) {
+		return nil
+	}
+
+	return r.expireClaimNonce(ctx, live, creds)
 }
