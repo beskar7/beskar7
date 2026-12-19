@@ -940,6 +940,13 @@ jobs:
         for i in $(seq 30); do [ "$(up_to_date)" = False ] && break; sleep 3; done
         expect "$name old control-plane Machine UpToDate" "$(up_to_date)" "False"
 
+        # The endpoint cannot change: Cluster API sets the Cluster's only once.
+        out=$(kubectl -n $name patch cluster $name --type json -p '[
+          {"op": "test", "path": "/spec/topology/variables/0/name", "value": "controlPlaneEndpoint"},
+          {"op": "replace", "path": "/spec/topology/variables/0/value", "value": {"host": "192.0.2.51", "port": 6443}}]' 2>&1) && rejected=no || rejected=yes
+        expect "$name endpoint change rejected" "$rejected $(grep -qF 'controlPlaneEndpoint is immutable' <<< "$out" && echo with-message || echo "$out")" "yes with-message"
+        expect "$name endpoint after the rejected change" "$(kubectl -n $name get beskar7cluster -l "cluster.x-k8s.io/cluster-name=$name" -o jsonpath='{.items[0].spec.controlPlaneEndpoint.host}')" "192.0.2.50"
+
         # Deleting a cluster leaves the class usable.
         kubectl -n $name delete cluster $name --timeout=300s
         clusterctl generate cluster $name-b --infrastructure "beskar7:${OVERRIDE_VERSION}" --flavor clusterclass \
