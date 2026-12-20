@@ -514,9 +514,6 @@ func (h *BootHandler) renderBootScript(
 // bootLayoutGeneric is the beskar7.layout value of a Generic machine (contract v5 §5).
 const bootLayoutGeneric = "generic"
 
-// bootHandoffPowerOff is the beskar7.handoff value every claim boot carries (contract v5.2 §5).
-const bootHandoffPowerOff = "power-off"
-
 // genericHostname is the owner Machine's name, which the Node of a Generic machine must carry.
 func (h *BootHandler) genericHostname(ctx context.Context, b7m *infrav1.Beskar7Machine) (string, error) {
 	machine, err := util.GetOwnerMachine(ctx, h.Client, b7m.ObjectMeta)
@@ -558,10 +555,9 @@ type bootScriptParams struct {
 // script. All inputs are caller-resolved; this function performs no I/O.
 // Package-level so tests can call it directly for golden-string assertions.
 //
-// The parameter order on the kernel cmdline follows contract v5.2 §4.1/§5
+// The parameter order on the kernel cmdline follows contract v5 §4.1/§5
 // exactly: beskar7.api, beskar7.namespace, beskar7.host, beskar7.token,
-// beskar7.target, beskar7.target-digest, beskar7.provider-id,
-// beskar7.handoff=power-off, beskar7.ca[,
+// beskar7.target, beskar7.target-digest, beskar7.provider-id, beskar7.ca[,
 // beskar7.layout=generic beskar7.hostname=<machine>][, beskar7.disk][,
 // beskar7.ip=<ip>][, BOOTIF=<bootif>].
 //
@@ -569,12 +565,11 @@ type bootScriptParams struct {
 // beskar7.target-digest and before beskar7.ca (contract v4.2). It MUST be the
 // same value providerID(ph.Namespace, ph.Name) computes and handleReadyHost
 // stamps onto Beskar7Machine.Spec.ProviderID; the caller (renderBootScript) is
-// responsible for that reuse, not this function. beskar7.handoff=power-off is
-// always rendered too, right before beskar7.ca (contract v5.2).
+// responsible for that reuse, not this function.
 //
 // The bracketed parameters are rendered only when their field is set, so a
-// Kairos machine with none of them renders byte-identically to
-// golden_boot_cmdline.txt. beskar7.layout and beskar7.hostname go together
+// Kairos machine with none of them renders byte-identically to contract v4.2
+// (golden_boot_cmdline.txt). beskar7.layout and beskar7.hostname go together
 // (contract v5); beskar7.ip is the static-network override (contract v3);
 // BOOTIF is last of them. loglevel=5 and one console= per Console entry come
 // after, in the order given, so the last entry is the kernel's /dev/console.
@@ -595,9 +590,7 @@ func buildBootIPXEScript(p bootScriptParams) string {
 		optional.WriteString(" BOOTIF=" + p.Bootif)
 	}
 	return fmt.Sprintf(
-		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s "+
-			"beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.handoff=%s "+
-			"beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
+		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
 		p.InspectionImageURL,
 		p.APIBase,
 		p.Namespace,
@@ -606,7 +599,6 @@ func buildBootIPXEScript(p bootScriptParams) string {
 		p.TargetImageURL,
 		p.TargetDigest,
 		p.ProviderID,
-		bootHandoffPowerOff,
 		p.CABase64,
 		optional.String(),
 		kernelConsoleParams(p.Console),

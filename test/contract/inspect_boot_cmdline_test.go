@@ -38,7 +38,6 @@ func TestGoldenInspectBootCmdline_MatchesProvisioningRender(t *testing.T) {
 		"beskar7.target":        true,
 		"beskar7.target-digest": true,
 		"beskar7.provider-id":   true,
-		"beskar7.handoff":       true,
 		"beskar7.disk":          true,
 		"beskar7.ip":            true,
 	}
