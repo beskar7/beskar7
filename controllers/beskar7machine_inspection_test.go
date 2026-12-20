@@ -236,6 +236,16 @@ var _ = Describe("Beskar7Machine inspection when the host is powered off", func(
 			})
 		}
 
+		// restartedReconciler is r as a new manager process starts it, with no boot remembered.
+		restartedReconciler := func() *Beskar7MachineReconciler {
+			return &Beskar7MachineReconciler{
+				Client:               k8sClient,
+				Scheme:               k8sClient.Scheme(),
+				Log:                  r.Log,
+				RedfishClientFactory: r.RedfishClientFactory,
+			}
+		}
+
 		// handle runs one pass of r over the host as the API server holds it now.
 		handle := func(rec *Beskar7MachineReconciler) error {
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(host), host)).To(Succeed())
@@ -299,6 +309,20 @@ var _ = Describe("Beskar7Machine inspection when the host is powered off", func(
 			Expect(bootNonce(key)).To(Equal(sent), "the nonce of the boot already sent must survive")
 		})
 
+		It("keeps the claim's nonce when GetPowerState fails on the first pass after a restart", func() {
+			claimed()
+			key := client.ObjectKeyFromObject(host)
+			mockRf.PowerState = schemas.OffPowerState
+			Expect(handle(r)).To(Succeed())
+			sent := bootNonce(key)
+			Expect(sent).NotTo(BeEmpty())
+
+			mockRf.ShouldFail["GetPowerState"] = errors.New("BMC busy")
+			Expect(handle(restartedReconciler())).To(MatchError(ContainSubstring("BMC busy")))
+
+			Expect(bootNonce(key)).To(Equal(sent), "the signed inspect request shows the boot was sent")
+		})
+
 		It("returns the BMC error when expiring the claim's nonce fails", func() {
 			claimed()
 			key := client.ObjectKeyFromObject(host)
@@ -339,14 +363,8 @@ var _ = Describe("Beskar7Machine inspection when the host is powered off", func(
 			sent := bootNonce(key)
 			Expect(sent).NotTo(BeEmpty())
 
-			restarted := &Beskar7MachineReconciler{
-				Client:               k8sClient,
-				Scheme:               k8sClient.Scheme(),
-				Log:                  r.Log,
-				RedfishClientFactory: r.RedfishClientFactory,
-			}
 			setBootHook(key, fixtureHookOwner)
-			Expect(handle(restarted)).To(Succeed())
+			Expect(handle(restartedReconciler())).To(Succeed())
 
 			Expect(conditions.GetReason(b7m, infrav1.InfrastructureReadyCondition)).To(Equal(infrav1.WaitingForBootHookReason))
 			Expect(bootNonce(key)).To(Equal(sent), "the signed inspect request shows the boot was sent")
