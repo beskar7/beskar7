@@ -531,7 +531,8 @@ func setupControllers(mgr ctrl.Manager, cfg managerConfig) error {
 
 	if cfg.hostPools() {
 		if err := (&controllers.PhysicalHostPoolReconciler{
-			Client: mgr.GetClient(),
+			Client:                  mgr.GetClient(),
+			MaxConcurrentReconciles: cfg.maxConcurrentReconciles,
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("unable to create controller %s: %w", "PhysicalHostPool", err)
 		}
