@@ -277,10 +277,11 @@ inspector's retries of a `POST /provisioned` whose `202` was lost (§4.4, §9.1)
 and no longer (D-031). From `v5.2` the cut comes when the host applies the
 `/provisioned` report of a `v5.2` inspector, not when it is `Ready`, since a
 pre-boot hook can hold the first boot in between (§4.4). Not implemented yet:
-comes with the controller side of #467. It does the same, with the same 5 minutes, when the
-machine fails terminally (D-036): the inspector may still be retrying a
-`POST /provision-failed` (§4.5), and without the cut a failed machine that still
-holds the host would leave its token usable for up to an hour. The failure cut
+comes with the controller side of #467. It does the same, with the same 5
+minutes, when the machine fails terminally (D-036): the inspector may still be
+retrying a `POST /provision-failed` (§4.5), and without the cut a failed
+machine that still holds the host would leave its token usable for up to an
+hour. The failure cut
 is not made while the host is in an `Error` about its BMC rather than one the
 run reported, because a `/provisioned` report lands on such a host (§4.4) and
 authenticates with this token; it follows once the host leaves that `Error`.
@@ -543,11 +544,10 @@ before the power-off of a `v5.2` handoff (§9.1 step 7).
   §4.2: a response lost after the controller took the call must not stop a host that
   deployed. Any other status, or a call still failing once the retries are exhausted,
   is a failure that **propagates as an error**, and the inspector MUST NOT continue to
-  `reboot(2)` (§9.1 step 6). A `401`/`403` means the token expired during a long
-  deploy. Once the controller has taken the call and the host is `Ready` (v5.2: has
-applied the report), the token
-  keeps authenticating for 5 more minutes (§3), which covers the retries of §9.1
-  step 6.
+  `reboot(2)`, or to the power-off of the `v5.2` handoff (§9.1 step 6). A `401`/`403`
+  means the token expired during a long deploy. Once the controller has taken the
+  call and the host is `Ready` (v5.2: has applied the report), the token keeps
+  authenticating for 5 more minutes (§3), which covers the retries of §9.1 step 6.
 - **Controller action**: on a valid call, patches
   `ProvisionedRequestAnnotation="provisioned"` onto the `PhysicalHost` metadata. The
   `PhysicalHostReconciler` reads this on its next pass — before it contacts the
@@ -653,7 +653,8 @@ deployment-timeout.
   wire behaviour is unchanged from v4.1: the inspector sees `202` either way.
 - **Inspector MUST**: call this endpoint on any Phase 2 deploy-step error (image
   fetch, digest verify, disk write, `COS_OEM` mount/inject), then exit (do NOT
-  continue to the provisioned POST or `reboot(2)` after a failure). The inspector
+  continue to the provisioned POST, `reboot(2)` or the `v5.2` power-off after a
+  failure). The inspector
   SHOULD retry transient failures of this call as for §4.4. A provisioned callback
   that fails is not a deploy-step error: the disk is complete by then, and the
   controller may have taken the call (§9.1 step 6), so the inspector does not call
@@ -1305,7 +1306,8 @@ The inspector MUST:
       starting — 2.5 minutes at worst). Any other status,
       such as a `401`/`403` from a token that expired during a long deploy (§3), or a
       call still failing once the retries are exhausted, is fatal: the inspector MUST
-      NOT proceed to `reboot(2)`, and it stops with the disk as it is (step 8 does not
+      NOT proceed to `reboot(2)`, or to the power-off of the `v5.2` handoff, and it
+      stops with the disk as it is (step 8 does not
       apply). The controller then fails the machine with `DeploymentTimedOut`, or, if
       it took a call whose responses were all lost, has marked the machine provisioned
       for a host that never boots, which the `MachineHealthCheck`'s
