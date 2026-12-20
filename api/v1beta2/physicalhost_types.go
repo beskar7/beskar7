@@ -686,6 +686,20 @@ const (
 	BootTimedOutReason string = "BootTimedOut"
 )
 
+// First boot of the installed OS, which Beskar7 starts after an inspector of contract v5.2 or later powers the host off.
+const (
+	// InstalledOSBootedCondition reports whether Beskar7 has powered the host on into its installed OS, and its
+	// lastTransitionTime while False is when the /provisioned report was applied.
+	InstalledOSBootedCondition = "InstalledOSBooted"
+
+	// InstalledOSBootedReason marks InstalledOSBooted=True: the power-on went through.
+	InstalledOSBootedReason string = "InstalledOSBooted"
+	// WaitingForPowerOffReason marks a host whose inspector has not powered it off yet.
+	WaitingForPowerOffReason string = "WaitingForPowerOff"
+	// BootingInstalledOSReason marks a host Beskar7 is powering on, so a power state of On is its own.
+	BootingInstalledOSReason string = "BootingInstalledOS"
+)
+
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=physicalhosts,scope=Namespaced,categories=cluster-api,shortName=ph
 // +kubebuilder:subresource:status

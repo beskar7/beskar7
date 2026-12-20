@@ -234,8 +234,20 @@ func (r *Beskar7MachineReconciler) deploymentTimeout() time.Duration {
 // The transition to StateReady is driven by the provisioned callback handler setting
 // ProvisionedRequestAnnotation, which the PhysicalHostReconciler consumes and applies.
 // This function does NOT set StateReady — it only waits for it.
+//
+// A host whose inspector hands the first boot over (contract v5.2) stays Deploying after the
+// report until the PhysicalHostReconciler powers it on; that wait is not timed here.
 func (r *Beskar7MachineReconciler) handleDeployingHost(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine, physicalHost *infrav1.PhysicalHost) (ctrl.Result, error) {
 	logger.Info("Monitoring deployment phase", "deployingTimestamp", physicalHost.Status.DeployingTimestamp)
+
+	// The deployment is over once the report is applied, and the wait for the power-on has no timeout of its own.
+	if installedOSBootStarted(physicalHost) {
+		b7machine.Status.Phase = ptr.To(infrav1.PhaseProvisioning)
+		setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.PhysicalHostNotReadyReason,
+			"PhysicalHost %q is waiting for its first boot: %s", physicalHost.Name,
+			conditions.GetMessage(physicalHost, infrav1.InstalledOSBootedCondition))
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
 
 	// Enforce the deployment timeout measured from the DeployingTimestamp recorded by
 	// the PhysicalHost controller when it processed the inspect-complete annotation.
@@ -614,19 +626,7 @@ func (r *Beskar7MachineReconciler) limitBootstrapTokenAfterFailure(
 	return err
 }
 
-// cutBootstrapToken brings the expiry of the bearer token in the host's
-// bootstrap-token Secret forward to now + auth.TokenReadyGrace, if issuedTo
-// accepts the Secret's credentials, and reports whether it wrote the Secret.
-//
-// The token itself stays: replacing it would turn a lost-then-retried callback
-// into a 401, which the inspector treats as fatal. The expiry is only ever
-// brought forward, never extended or created, so a token that already expires
-// within the grace, has no expiry (and so never verifies), or is not the
-// caller's is left alone, and the Secret is written at most once: the next pass
-// finds the expiry already inside the grace and writes nothing. A Secret the
-// host does not own authenticates nothing (bootstrapSecretOwnedBy) and is left
-// alone too. Only the Secret is written; the PhysicalHost reconciler mirrors it
-// into status.
+// cutBootstrapToken calls cutBootstrapTokenSecret with this reconciler's client.
 func (r *Beskar7MachineReconciler) cutBootstrapToken(
 	ctx context.Context,
 	logger logr.Logger,
@@ -634,21 +634,14 @@ func (r *Beskar7MachineReconciler) cutBootstrapToken(
 	now time.Time,
 	issuedTo func(bootstrapCredentials) bool,
 ) (bool, error) {
-	secret, err := r.getBootstrapTokenSecret(ctx, physicalHost)
-	if err != nil || secret == nil || !bootstrapSecretOwnedBy(secret, physicalHost) {
-		return false, err
-	}
-	creds := readBootstrapCredentials(secret)
-	limit := now.Add(auth.TokenReadyGrace)
-	if !issuedTo(creds) || creds.token == "" ||
-		creds.tokenExpiresAt.IsZero() || !creds.tokenExpiresAt.After(limit) {
-		return false, nil
-	}
-	creds.tokenExpiresAt = limit
-	if err := r.writeBootstrapCredentials(ctx, logger, physicalHost, secret, creds); err != nil {
-		return false, fmt.Errorf("shorten bootstrap token: %w", err)
-	}
-	return true, nil
+	return cutBootstrapTokenSecret(ctx, cutTokenParams{
+		Client:   r.Client,
+		Scheme:   r.Scheme,
+		Logger:   logger,
+		Host:     physicalHost,
+		Now:      now,
+		IssuedTo: issuedTo,
+	})
 }
 
 // ensureBootstrapDataReady verifies that the bootstrap Secret named by

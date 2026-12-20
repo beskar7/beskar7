@@ -194,8 +194,9 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	// credentials the inspector does not hold. So a pass that may boot one goes
 	// ahead only on the current host, and otherwise leaves it untouched for the
 	// event of the write the cache is missing.
-	// An onboarding run powers the host on and off the same way.
-	if mayBootCleaning(physicalHost, r.HostPools) || physicalHost.Status.State == infrav1.StateOnboarding {
+	// An onboarding run powers the host on and off the same way, and so does the first boot of the installed OS.
+	if mayBootCleaning(physicalHost, r.HostPools) || physicalHost.Status.State == infrav1.StateOnboarding ||
+		installedOSBootPending(physicalHost) {
 		behind, err := r.hostReadBehind(ctx, physicalHost)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -480,6 +481,14 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 			"Claimed by %s %s", physicalHost.Spec.ConsumerRef.Kind, physicalHost.Spec.ConsumerRef.Name)
 		// Runs after the state is set, so the event names the claimed state.
 		r.ignoreInspectionRequest(logger, physicalHost)
+		if installedOSBootPending(physicalHost) {
+			return r.reconcileInstalledOSBoot(ctx, hostRunPass{
+				Logger:  logger,
+				Host:    physicalHost,
+				Redfish: rfClient,
+				Run:     runFirstBoot,
+			})
+		}
 	} else {
 		r.ignoreInspectionRequest(logger, physicalHost)
 		switch {

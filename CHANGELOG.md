@@ -59,12 +59,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   are none or they cannot be read. The controller decodes the field; recording it in `status.inspectionReport` and
   matching on it in `hardwareRequirements` come in a later release. Additive: older inspectors keep working. See
   [`docs/inspector-contract.md`](docs/inspector-contract.md) §6.
-- **Contract `v5.2`: Beskar7 starts the first boot of the installed OS (#467).** The spec adds
-  `beskar7.handoff=power-off` to every claim boot. After `/provisioned`, a `v5.2` inspector sets `BootNext` to the disk
-  it wrote and powers the host off instead of rebooting, so a pre-boot hook can hold that boot too. Older inspectors
-  ignore the parameter and reboot as before. Spec only for now: the controller does not render the parameter yet, and
-  the render, waiting for the power-off and powering the host on come with the controller side of #467. See
-  [`docs/inspector-contract.md`](docs/inspector-contract.md) §4.4 and §9.1.
+- **Contract `v5.2`: Beskar7 starts the first boot of the installed OS (#467).** Every claim boot now carries
+  `beskar7.handoff=power-off`. After `/provisioned`, a `v5.2` inspector sets `BootNext` to the disk it wrote and powers
+  the host off instead of rebooting. The host then stays `Deploying` with a new `InstalledOSBooted` condition: the
+  controller waits for the power-off (forcing it after 5 minutes), waits for any pre-boot hook, clears the boot
+  override and powers the host on, and only then moves it to `Ready`. The deployment timeout stops at the report, and
+  the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
+  inspectors ignore the parameter and reboot as before. See [`docs/inspector-contract.md`](docs/inspector-contract.md)
+  §4.4 and §9.1.
 
 ### Changed
 

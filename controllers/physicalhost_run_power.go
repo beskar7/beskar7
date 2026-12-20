@@ -34,12 +34,13 @@ const (
 	runOnboarding = "onboarding run"
 )
 
-// hostRunPass is one reconcile pass over an unclaimed host in a cleaning or onboarding run whose BMC answered.
+// hostRunPass is one reconcile pass whose BMC answered over a host in a run: a cleaning or onboarding run, or the
+// first boot of the installed OS.
 type hostRunPass struct {
 	Logger  logr.Logger
 	Host    *infrav1.PhysicalHost
 	Redfish internalredfish.Client
-	// Run names the run in messages: runCleaning or runOnboarding.
+	// Run names the run in messages: runCleaning, runOnboarding or runFirstBoot.
 	Run string
 }
 
