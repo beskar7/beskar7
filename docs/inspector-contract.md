@@ -1,6 +1,6 @@
 # Beskar7 Controller ↔ Inspector Contract
 
-**Contract version: `v5.1`**
+**Contract version: `v5.2`**
 
 > The wire contract was **frozen** as of `v0.4.0`. Within a major line, changes
 > MUST be additive and backward-compatible, as specified in
@@ -19,6 +19,21 @@ ramdisk (`beskar7-inspector`). Both repositories pin to a contract version; a
 change to the wire format, auth, endpoints, or cmdline parameters is a contract
 version bump and requires updating this document and the golden fixture
 (see [Versioning and anti-drift](#10-versioning-and-anti-drift)).
+
+> **v5.2 in one line:** Beskar7 starts the first boot of the installed OS
+> (#467), so a pre-boot hook can hold it like any other boot. Every claim boot
+> carries the new `beskar7.handoff=power-off` (§5). After a `2xx` on
+> `POST /provisioned`, a `v5.2` inspector sets the UEFI `BootNext` variable to
+> the boot entry of the disk it wrote and powers the host off instead of
+> rebooting (§9.1 step 7). The controller waits for the host to be off and for
+> any pre-boot hook, clears the one-time boot override and powers the host on;
+> only then is the host `Ready` (§4.4). `/boot` refuses a host whose
+> `/provisioned` report it has applied (§4.1). Additive and
+> backward-compatible: an older inspector ignores the parameter and reboots,
+> and the controller keeps the old path for a host whose report declares a
+> `contractVersion` below `v5.2`. **No endpoint or report field added.** The
+> controller does not render the parameter yet: the render, the claim boot
+> fixtures and the rest of the controller side come with #467.
 
 > **v5.1 in one line:** the §6 report gains a `pciDevices` list (#345): every
 > PCI function the kernel lists under `/sys/bus/pci/devices`, bridges and
@@ -181,10 +196,14 @@ inspector ramdisk — Phase 2: provision (when bootstrap data is available)
   │         body: {"reason":"<short description>"}   [advisory, v4.1 fast-fail path]
   ├─ POST provisioned → {api}/api/v1/provisioned/{ns}/{host}  (Bearer token, TLS-verified)  → 202
   └─ reboot(2) → host firmware boots the provisioned OS
+     [v5.2, beskar7.handoff=power-off: set BootNext to the disk's boot entry,
+      then power off instead of reboot(2) (§9.1 step 7)]
   │
 controller
   └─ host → StateReady, Beskar7Machine.Spec.ProviderID set, Ready=true,
             Initialization.Provisioned=true, ClearBootSourceOverride called
+     [v5.2: the host stays Deploying until the controller has seen it off,
+      waited for any pre-boot hook, cleared the override and powered it on (§4.4)]
 ```
 
 **Success signal is in-band (v4).** The inspector POSTs
@@ -222,7 +241,7 @@ Two distinct per-host secrets, by design (decision D-009). Do not conflate them.
 | Secret | Gates | Lifetime | Reuse | Delivered to host via |
 |---|---|---|---|---|
 | **Boot nonce** | `GET /api/v1/boot/...` | ~10 min | **single-use**: after its first fetch, served again only to the same client address, within 2 min (§4.1) | the operator's iPXE script URL (the nonce IS the capability) |
-| **Bearer token** | `POST /inspection`, `GET /bootstrap`, `GET /network-data` (v4.3), `POST /provisioned`, `POST /provision-failed` | 60 min (`auth.TokenLifetime`), cut to 5 min (`auth.TokenReadyGrace`) once the host is `Ready` or its machine has failed terminally | multi-use | rendered into the kernel cmdline by `/boot` |
+| **Bearer token** | `POST /inspection`, `GET /bootstrap`, `GET /network-data` (v4.3), `POST /provisioned`, `POST /provision-failed` | 60 min (`auth.TokenLifetime`), cut to 5 min (`auth.TokenReadyGrace`) once the host is `Ready` (v5.2: once it applies the `/provisioned` report) or its machine has failed terminally | multi-use | rendered into the kernel cmdline by `/boot` |
 
 The booting host holds no bearer token, so the endpoint that *hands out* the
 bearer token (`/boot`) cannot itself be bearer-gated. The boot nonce breaks that
@@ -255,10 +274,14 @@ inspection ends. When the claiming `Beskar7Machine` sees the host `Ready`, it
 brings the token's expiry forward to at most 5 minutes from then
 (`auth.TokenReadyGrace`) without changing the token: long enough for the
 inspector's retries of a `POST /provisioned` whose `202` was lost (§4.4, §9.1),
-and no longer (D-031). It does the same, with the same 5 minutes, when the
-machine fails terminally (D-036): the inspector may still be retrying a
-`POST /provision-failed` (§4.5), and without the cut a failed machine that still
-holds the host would leave its token usable for up to an hour. The failure cut
+and no longer (D-031). From `v5.2` the cut comes when the host applies the
+`/provisioned` report of a `v5.2` inspector, not when it is `Ready`, since a
+pre-boot hook can hold the first boot in between (§4.4). Not implemented yet:
+comes with the controller side of #467. It does the same, with the same 5
+minutes, when the machine fails terminally (D-036): the inspector may still be
+retrying a `POST /provision-failed` (§4.5), and without the cut a failed
+machine that still holds the host would leave its token usable for up to an
+hour. The failure cut
 is not made while the host is in an `Error` about its BMC rather than one the
 run reported, because a `/provisioned` report lands on such a host (§4.4) and
 authenticates with this token; it follows once the host leaves that `Error`.
@@ -313,6 +336,11 @@ else.
   newer mint has replaced), "expired", and "consumed, and not re-served to this
   request" — no oracle. The nonce, the URL, and the `{nonce}` path value MUST NOT
   be logged (the nonce hash MAY be).
+- **After the report** (v5.2): once the host has applied a `/provisioned`
+  report for the claim, `/boot` answers the claim's nonce with the opaque
+  failure, re-serve included. A host that PXE boots after the install, because
+  its firmware ignored `BootNext`, gets no inspector and the firmware moves on
+  to the disk. Not implemented yet: comes with the controller side of #467.
 - **Rate limiting**: this route is ungated; it MUST be rate-limited per source IP
   (and SHOULD be per `{namespace}/{hostName}`). The controller allows each
   client address 1 request per second with a burst of 5 and answers the excess
@@ -499,7 +527,8 @@ gatewayed winner on a multi-NIC host (§8.2).
 ### 4.4 `POST /api/v1/provisioned/{namespace}/{hostName}` — provisioning-complete signal
 
 Added in v4 (D-015). The inspector calls this endpoint after the verified
-whole-disk write and `COS_OEM` inject succeed, and **before** `reboot(2)`.
+whole-disk write and `COS_OEM` inject succeed, and **before** `reboot(2)`, or
+before the power-off of a `v5.2` handoff (§9.1 step 7).
 
 - **Auth**: `Authorization: Bearer <token>`; same per-host bearer token as §4.2
   and §4.3.
@@ -515,10 +544,10 @@ whole-disk write and `COS_OEM` inject succeed, and **before** `reboot(2)`.
   §4.2: a response lost after the controller took the call must not stop a host that
   deployed. Any other status, or a call still failing once the retries are exhausted,
   is a failure that **propagates as an error**, and the inspector MUST NOT continue to
-  `reboot(2)` (§9.1 step 6). A `401`/`403` means the token expired during a long
-  deploy. Once the controller has taken the call and the host is `Ready`, the token
-  keeps authenticating for 5 more minutes (§3), which covers the retries of §9.1
-  step 6.
+  `reboot(2)`, or to the power-off of the `v5.2` handoff (§9.1 step 6). A `401`/`403`
+  means the token expired during a long deploy. Once the controller has taken the
+  call and the host is `Ready` (v5.2: has applied the report), the token keeps
+  authenticating for 5 more minutes (§3), which covers the retries of §9.1 step 6.
 - **Controller action**: on a valid call, patches
   `ProvisionedRequestAnnotation="provisioned"` onto the `PhysicalHost` metadata. The
   `PhysicalHostReconciler` reads this on its next pass — before it contacts the
@@ -553,8 +582,29 @@ whole-disk write and `COS_OEM` inject succeed, and **before** `reboot(2)`.
   guard). The wire behaviour is unchanged from v4: the inspector sees `202` either
   way.
 
+**Power-off handoff (v5.2).** With `beskar7.handoff=power-off` the inspector
+powers the host off after a `2xx` instead of rebooting (§9.1 step 7). For a host
+whose inspection report declares a `contractVersion` of `v5.2` or later, the
+controller then:
+
+1. keeps the host `Deploying` when it applies the report, with the
+   `InstalledOSBooted` condition saying what it waits for, and stops the
+   deployment timeout;
+2. waits until the BMC reports the host off, and forces it off when it is still
+   on 5 minutes after the report (a lost `2xx` leaves the inspector parked);
+3. waits while the host carries a pre-boot hook;
+4. clears the one-time boot override, which would win over `BootNext`, and
+   powers the host on;
+5. moves the host to `Ready`.
+
+These steps need the BMC: a BMC fault makes the machine wait, not fail. For an
+older inspector, or a report without `contractVersion`, the host goes to `Ready`
+when the report is applied, as before, and the inspector reboots by itself.
+While the host waits, a later `/provision-failed` or a repeat of this report
+changes nothing. Not implemented yet: the controller side comes with #467.
+
 The inspector MUST call this endpoint after zeroing the in-memory user-data buffer
-and before `reboot(2)`. After the reboot the inspector is gone; a silent reboot
+and before `reboot(2)` or the `v5.2` power-off. After the reboot the inspector is gone; a silent reboot
 would leave the controller unable to confirm that OS deployment completed and the
 host would eventually fail with `DeploymentTimedOut`.
 
@@ -603,7 +653,8 @@ deployment-timeout.
   wire behaviour is unchanged from v4.1: the inspector sees `202` either way.
 - **Inspector MUST**: call this endpoint on any Phase 2 deploy-step error (image
   fetch, digest verify, disk write, `COS_OEM` mount/inject), then exit (do NOT
-  continue to the provisioned POST or `reboot(2)` after a failure). The inspector
+  continue to the provisioned POST, `reboot(2)` or the `v5.2` power-off after a
+  failure). The inspector
   SHOULD retry transient failures of this call as for §4.4. A provisioned callback
   that fails is not a deploy-step error: the disk is complete by then, and the
   controller may have taken the call (§9.1 step 6), so the inspector does not call
@@ -725,10 +776,11 @@ these from `/proc/cmdline`.
 | `beskar7.target-digest` | yes, except with `beskar7.mode` | `Beskar7Machine.Spec.TargetImageDigest` (or, when the machine sets `Spec.TargetImageDigestURL`, the `Status.TargetImageDigest` the controller pinned from it, D-038; the inspector cannot tell) — the expected SHA-256 of the bytes at `beskar7.target`, matching `^sha256:[0-9a-f]{64}$`. The inspector MUST verify the written image against this digest and MUST refuse to **boot** (mount/inject/reboot) a non-matching image (§8.1). Non-secret; it is the sole integrity **and authenticity** anchor for the OS image. |
 | `beskar7.provider-id` | yes (v4.2), except with `beskar7.mode` | `b7://{PhysicalHost.Namespace}/{PhysicalHost.Name}` — the exact string `providerID(ph.Namespace, ph.Name)` computes, which is also the value stamped onto `Beskar7Machine.Spec.ProviderID` once the host is ready. **Always rendered** (the controller always knows the host's identity); there is no omitted form, unlike the bracketed optional params below. The inspector MUST write it verbatim (no trailing newline, mode `0600`, root-owned) to `/oem/beskar7/provider-id` on the `COS_OEM` partition during the same mount session as `99_beskar7.yaml` (§9.1 step 5.4). This is the P2 mechanism that lets a *shared* bootstrap template produce a *per-host* kubelet `--provider-id`, so the workload Node's `ProviderID` matches its Machine's without a hand-authored-per-host config — required for templated `MachineDeployment` pools and multi-replica control planes (see D-014/D-017, `docs/beskar7machine.md`). Anchored server-side by `validateProviderID` (`^b7://[a-z0-9.-]+/[a-z0-9.-]+$`, SEC-7 defence-in-depth — the value is controller-computed from already-validated k8s object names, so this guard cannot fail in production). Non-secret. |
 | `beskar7.ca` | yes | Base64-encoded PEM of the CA the inspector uses to verify the callback's TLS cert. **Inline only.** `/boot` sources it from the manager's callback cert dir (`ca.crt` if present — cert-manager and the chart's self-signed path both provide it — else the self-signed `tls.crt`). Bounded by kernel cmdline length (~2–4 KiB): a single self-signed/issuer cert fits; a full multi-cert chain may not. A `beskar7.ca-url` fetch variant for chain delivery is deferred to a later contract version. See §8. Note: this CA verifies **only** the callback endpoints (`/inspection`, `/bootstrap`); it does NOT verify `beskar7.target` (§8.1). |
+| `beskar7.handoff` | no (v5.2) | What the inspector does after a `2xx` on `/provisioned` (§9.1 step 7). **Absent** means `reboot(2)`, as before `v5.2`. `power-off` means: set `BootNext` to the boot entry of the disk just written, then power the host off, so the controller starts the first boot of the installed OS (§4.4). Rendered on every claim boot, right after `beskar7.provider-id` and before `beskar7.ca`, and only as `power-off`. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. An older inspector ignores it and reboots, and the controller keeps the old path for its host (§4.4). Not rendered with `beskar7.mode`. Non-secret. Not rendered yet: comes with the controller side of #467. |
 | `beskar7.layout` | no (v5) | How the per-host data lands on the target disk. **Absent** means `kairos`: the `COS_OEM` inject of §9.1 step 5. `generic` means the `CIDATA` config drive of §9.5. Rendered right after `beskar7.ca`, and only as `generic` (from `Beskar7Machine.Spec.TargetImageLayout: Generic`); the controller never renders `kairos`, which the inspector MUST accept as the same as absent. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A `v4.x` inspector ignores the parameter, which is why `/bootstrap` gates a `Generic` machine on the reported `contractVersion` (§4.3). Not rendered with `beskar7.mode`. Non-secret. |
 | `beskar7.hostname` | with `beskar7.layout=generic` (v5) | The name of the Cluster API `Machine` that owns the `Beskar7Machine`, rendered right after `beskar7.layout=generic` and never without it. The inspector writes it as `local-hostname` in the config drive's `meta-data` (§9.5), so the installed OS names itself, and its Node, after the `Machine`. A single DNS label (`[a-z0-9-]`, at most 63 characters): cloud-init would use only the first label of a dotted name, and the controller finds the Node by the full `Machine` name. An inspector given `beskar7.layout=generic` without it MUST fail closed like an unknown layout. The controller refuses a `Generic` machine whose `Machine` name is not such a label before it claims a host (§9.5). Non-secret. |
 | `beskar7.disk` | no | Operator override pinning the target disk — a device path (`/dev/nvme0n1`, or a `/dev/disk/by-id/...` or `/dev/disk/by-path/...` link) or a kernel name (`sda`). A `/dev/disk/by-*` link resolves only where something creates it: the beskar7-inspector initramfs has no udev, so with that inspector a pin by one fails as missing and only a kernel name works (#350). When **absent**, the inspector auto-selects the smallest eligible disk (§9.1 step 2). When **present**, the inspector MUST resolve it once to its canonical whole-disk kernel device (`/dev/<kname>`, following any `by-id`/`by-path` symlink) and thereafter use *that resolved node* for both validation and the write, so the device validated is the device written (no TOCTOU re-lookup). It MUST use exactly that device and MUST abort — never silently falling back to auto-selection (a wrong pin fails loudly) — if the device is missing, not a block device, **not a whole disk** (a partition, `dm`/loop, or other non-whole-disk node), removable, read-only, **backs the running ramdisk**, or is smaller than the image. The image's size is known only once it streams, so that last check is the §8.1 size bound: the write is capped at the pinned disk's capacity, and an image that does not fit aborts as a size-limit breach. Sourced from the optional `Beskar7Machine.Spec.TargetDisk` field, rendered by `/boot` after `beskar7.ca` when set. Non-secret. |
-| `beskar7.mode` | no (v4.4) | `clean` on a cleaning boot (§4.1, §9.3), or `inspect` on an onboarding boot (v4.5; §4.1, §9.4). **Absent** means a provisioning run, as before v4.4. A cleaning or inspect boot carries none of `beskar7.target`, `beskar7.target-digest`, `beskar7.provider-id`, `beskar7.disk`, `beskar7.ip`, `beskar7.layout` (v5) or `beskar7.hostname` (v5), so the inspector MUST NOT require them in either mode, and MUST NOT act on them if present. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A v4.4 inspector therefore refuses `inspect`. Non-secret. |
+| `beskar7.mode` | no (v4.4) | `clean` on a cleaning boot (§4.1, §9.3), or `inspect` on an onboarding boot (v4.5; §4.1, §9.4). **Absent** means a provisioning run, as before v4.4. A cleaning or inspect boot carries none of `beskar7.target`, `beskar7.target-digest`, `beskar7.provider-id`, `beskar7.disk`, `beskar7.ip`, `beskar7.layout` (v5), `beskar7.hostname` (v5) or `beskar7.handoff` (v5.2), so the inspector MUST NOT require them in either mode, and MUST NOT act on them if present. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A v4.4 inspector therefore refuses `inspect`. Non-secret. |
 | `beskar7.timeout` | no | Inspector-side overall timeout (seconds). The controller does not render it today. |
 | `beskar7.debug` | no | `true` asks for verbose console logging. The log format is not part of the contract, and the inspector has no shell to drop to. The controller does not render it today. |
 | `BOOTIF` | no | The provisioning NIC's MAC in the pxelinux/iPXE form `01-aa-bb-cc-dd-ee-ff` (a `01` hardware-type prefix + the MAC with dashes). **Not** a `beskar7.*` key — it is the established netboot convention. `/boot` renders it from a `?mac=<mac>` query the operator's first-stage iPXE appends (e.g. `${net0/mac}`); see §4.1, §8.2. The inspector DHCP-configures the matching interface. **Absent** → a single-NIC host uses its one NIC; a multi-NIC host DHCP-races all links and applies the gatewayed winner (§8.2). `BOOTIF` is the deterministic pin and is the way to select a specific network. Non-secret. |
@@ -1254,7 +1306,8 @@ The inspector MUST:
       starting — 2.5 minutes at worst). Any other status,
       such as a `401`/`403` from a token that expired during a long deploy (§3), or a
       call still failing once the retries are exhausted, is fatal: the inspector MUST
-      NOT proceed to `reboot(2)`, and it stops with the disk as it is (step 8 does not
+      NOT proceed to `reboot(2)`, or to the power-off of the `v5.2` handoff, and it
+      stops with the disk as it is (step 8 does not
       apply). The controller then fails the machine with `DeploymentTimedOut`, or, if
       it took a call whose responses were all lost, has marked the machine provisioned
       for a host that never boots, which the `MachineHealthCheck`'s
@@ -1263,6 +1316,12 @@ The inspector MUST:
       every path. The host firmware boots the provisioned OS; Kairos applies the
       injected config on first boot. (`kexec` is an optional future speed
       optimization — see §11 — not a contract requirement.)
+      **With `beskar7.handoff=power-off` (v5.2)** the inspector does not reboot.
+      It sets the UEFI `BootNext` variable to the boot entry of the disk it
+      wrote, then powers the host off. A `BootNext` it cannot write is logged
+      and does not stop the power-off: the disk's boot entry and the `/boot`
+      refusal (§4.1) still bring the host to the disk. If the power-off fails,
+      the inspector parks, and the controller forces the host off (§4.4).
    8. **Failure cleanup.** If a step fails while `COS_OEM` is mounted (the
       `99_beskar7.yaml` write, the `provider-id` write, the `network-data` write,
       `fsync`), the inspector MUST remove the partial `99_beskar7.yaml` (and, if
@@ -1598,6 +1657,7 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
 | **v4.6** | **Kernel consoles (#343). §6 report schema unchanged; both cmdline golden fixtures gain `loglevel=5`. Additive; no endpoint added.** `/boot` renders `loglevel=5` (§5) on every boot, so the kernel's print of its command line, token included, stays off every console, then one `console=` (§5) per entry of the optional `PhysicalHost.spec.inspector.console` on a claim's, a cleaning and an inspect boot, after every other parameter, in the order given. It is the kernel's own parameter, so the inspector does not parse it and ignores it as an unknown key (§14); it only decides which devices the kernel lists in `/sys/class/tty/console/active`, where the kernel and the inspector write their console output. **Controller side**: `PhysicalHost.spec.inspector.console`, `validateConsole` and the render in `controllers/boot_handler.go`. Inspector side: no code change, only `CONTRACT_VERSION="v4.6"`. |
 | **v5** | **`Generic` image layout (#330). Major: a `v4.x` inspector cannot serve a `Generic` machine, and the controller refuses to let it try. No endpoint and no §6 field added; existing golden fixtures unchanged.** `Beskar7Machine.Spec.TargetImageLayout` (`Kairos` default, `Generic`). A `Generic` machine renders `beskar7.layout=generic beskar7.hostname=<owner Machine>` after `beskar7.ca` (§4.1, §5); a `Kairos` one renders exactly the `v4.6` script. With `generic` the inspector adds an 8 MiB vfat `CIDATA` partition at the end of the target disk and writes `user-data`, `meta-data` (`instance-id`, `provider-id`, `local-hostname`) and `network-config` to it, instead of the `COS_OEM` inject (§9.5). The controller records the report's `contractVersion` on the host (#364), fails a `Generic` machine whose report declares less than `v5` with `InspectorContractUnsupported` (§6), and serves `/bootstrap` for a `Generic` machine only after a `v5` report (§4.3). The controller also refuses a `Generic` machine whose bootstrap Secret's `format` is not `cloud-config` (or absent), with `BootstrapFormatUnsupported`, and one whose owner `Machine` name is not a single DNS label, with `InvalidMachineHostname` (§9.5); its Node gets the `ProviderID` from the template or from the opt-in #297 (§9.5). New fixtures `test/contract/golden_generic_boot_cmdline.txt` and `test/contract/golden_config_drive_artifact.json`. **Controller side**: the spec and fixtures came first (#376); the `TargetImageLayout` API, the `Generic` render, the `/bootstrap` gate, `InspectorContractUnsupported`, `BootstrapFormatUnsupported` and `InvalidMachineHostname` landed with #330's implementation PR. Inspector side: `CONTRACT_VERSION="v5"`, the config drive. A `v5` controller keeps serving `v4.x` inspectors for `Kairos` machines. |
 | **v5.1** | **PCI devices in the report (#345). §6 gains `pciDevices`, always sent; the golden report fixture gains it and `contractVersion` `v5.1`. Additive; no endpoint or cmdline parameter added.** The inspector reports every PCI function under `/sys/bus/pci/devices`, bridges and SR-IOV virtual functions included, sorted by address, as `address`, `vendorID`, `deviceID`, `classCode` (lower-case hex, no `0x`) and `numaNode` (`-1` when unknown), reading only `vendor`, `device`, `class` and `numa_node` (§6). `[]` means no PCI devices or an unreadable `/sys/bus/pci/devices`; a report without the field comes from an older inspector. The list is complete or `[]`: a function removed mid-scan is skipped, any other read error sends `[]`. A list over 2048 entries or with an entry that breaks §6.1 never fails the report: the controller treats it as `[]` and never truncates (§4.2). **Controller side**: `InspectionReportRequest.PCIDevices` (this change); `status.inspectionReport.pciDevices`, the §4.2 check and `Beskar7Machine.spec.hardwareRequirements.pciDevices` follow in a later PR (#345). Inspector side: `CONTRACT_VERSION="v5.1"`, the PCI probe. A `v5` controller ignores the field, and a `v5.1` controller serves any older inspector, whose report simply has no PCI devices. |
+| **v5.2** | **Beskar7 starts the first boot of the installed OS (#467). §5 gains `beskar7.handoff`. Additive; no endpoint or report field added.** Every claim boot carries `beskar7.handoff=power-off` (§5). After a `2xx` on `/provisioned` a `v5.2` inspector sets `BootNext` to the boot entry of the disk it wrote and powers the host off instead of rebooting (§9.1 step 7). For a host whose report declares `v5.2` or later, the controller keeps it `Deploying`, waits for it to be off (forcing it off after 5 minutes) and for any pre-boot hook, clears the one-time boot override, powers it on and only then moves it to `Ready` (§4.4). `/boot` refuses a host once its `/provisioned` report is applied (§4.1), and the bearer token is cut when the report is applied rather than at `Ready` (§3). An older inspector ignores the parameter and reboots; the controller keeps the old path for its host. **Controller side**: the spec only (this change). The render in `buildBootIPXEScript`, the claim boot fixtures `golden_boot_cmdline.txt` and `golden_generic_boot_cmdline.txt` gaining `beskar7.handoff=power-off` before `beskar7.ca`, the first boot, the `/boot` refusal and the token cut come with #467, and the `contract/v5.2` tag follows them. Inspector side: `CONTRACT_VERSION="v5.2"`, `BootNext` and the power-off. |
 
 ### 10.2 Clarifications (no version bump)
 
@@ -1870,6 +1930,11 @@ and re-implement CAPI.
   margin for that, for slow POST, large-disk expansion and a control plane that is slow to admit, and
   for waiting before inspection. See
   [Beskar7Machine → Remediating with a `MachineHealthCheck`](beskar7machine.md#remediating-with-a-machinehealthcheck).
+- **Pre-boot hooks (v5.2).** With a `v5.2` inspector the first boot of the
+  installed OS waits for the host's pre-boot hooks, and `InfrastructureReady`
+  stays `False` meanwhile. CAPI counts `nodeStartupTimeoutSeconds` from the
+  `Machine`'s creation until that condition turns `True`, so size it for
+  provisioning plus the longest hold. Not implemented yet: comes with #467.
 - **Timeout envelope.** Inspection (10 min) and deploy (20 min) are beskar7-owned and in-band; the
   node-join is CAPI-owned and happens *after* the inspector is gone, so no token is needed. Allowing
   15 min for the join, the worst-case provisioning envelope is ≈45 min — the recommended
