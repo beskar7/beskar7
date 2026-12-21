@@ -163,6 +163,10 @@ renders the same `/boot` script as before, so any `v4.x` inspector keeps working
 
 ### Fixed
 
+- **Pre-boot hold cleared after a BMC outage (#474).** If a BMC outage cleared `InspectorBooted` while an onboarding
+  or cleaning run was held by a pre-boot hook and the hook owner removed its annotation during the outage, the run's
+  `HardwareInventoried` / `HostCleaned` condition and `status.inspection.message` stayed on `WaitingForBootHook` once
+  the BMC returned. `bootHoldWait` now checks the run condition too and ends the hold once the BMC answers again.
 - **No more `unknown namespace for the cache` errors with host pools and a namespace scope.** With both
   `--enable-host-pools` and `--watch-namespaces` (or `--namespace`) set, the Beskar7Machine controller logged one
   error per namespace outside the watched set at startup and whenever such a namespace's labels changed. Namespace

@@ -704,6 +704,57 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 			Expect(bootNonce(key)).NotTo(Equal(held))
 			Expect(callbackTokenOf(key)).NotTo(BeEmpty())
 		})
+
+		It("clears the hold message when a hook is removed during a BMC outage", func() {
+			r := newReconciler()
+			gate := &bmcGate{reachable: true}
+			r.RedfishClientFactory = gate.factory()
+			key := pendingHost(r, "onboard-hook-outage")
+			setBootHook(key, fixtureHookOwner)
+
+			reconcile(r, key)
+			host := getPhysicalHost(key)
+			Expect(conditions.GetReason(host, infrav1.HardwareInventoriedCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(host.Status.Inspection.Message).To(HavePrefix(bootHeldMessagePrefix + fixtureHookOwner))
+
+			By("taking the BMC away so the outage clears InspectorBooted while HardwareInventoried stays held")
+			gate.setReachable(false)
+			reconcile(r, key)
+			Expect(conditions.Get(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeNil())
+
+			By("removing the hook during the outage and bringing the BMC back")
+			removeBootHook(key, fixtureHookOwner)
+			gate.setReachable(true)
+			reconcile(r, key)
+
+			host = getPhysicalHost(key)
+			Expect(conditions.GetReason(host, infrav1.HardwareInventoriedCondition)).To(Equal(infrav1.OnboardingInProgressReason))
+			Expect(host.Status.Inspection.Message).To(Equal(onboardingPendingMessage))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+		})
+
+		It("restarts the hold on a fresh clock when a hook stays through a BMC outage", func() {
+			r := newReconciler()
+			gate := &bmcGate{reachable: true}
+			r.RedfishClientFactory = gate.factory()
+			key := pendingHost(r, "onboard-hook-outage-kept")
+			setBootHook(key, fixtureHookOwner)
+
+			reconcile(r, key)
+			Expect(conditions.GetReason(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+
+			gate.setReachable(false)
+			reconcile(r, key)
+			Expect(conditions.Get(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeNil())
+
+			gate.setReachable(true)
+			reconcile(r, key)
+
+			host := getPhysicalHost(key)
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(conditions.GetReason(host, infrav1.HardwareInventoriedCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+			Expect(host.Status.Inspection.Message).To(HavePrefix(bootHeldMessagePrefix + fixtureHookOwner))
+		})
 	})
 
 	It("clears the boot override and forces the host off when the BMC errors on the power-on", func() {

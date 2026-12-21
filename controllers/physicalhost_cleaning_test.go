@@ -734,6 +734,32 @@ var _ = Describe("Cleaning a released PhysicalHost (spec.cleaning.mode Metadata)
 			Expect(bootNonce(key)).NotTo(BeEmpty())
 			Expect(bootNonce(key)).NotTo(Equal(held))
 		})
+
+		It("clears the hold message when a hook is removed during a BMC outage", func() {
+			r := newReconciler()
+			gate := &bmcGate{reachable: true}
+			r.RedfishClientFactory = gate.factory()
+			key := releasedHost("clean-hook-outage", infrav1.CleaningModeMetadata)
+			setBootHook(key, fixtureHookOwner)
+			startCleaning(r, key)
+			reconcile(r, key)
+			Expect(conditions.GetReason(getPhysicalHost(key), infrav1.HostCleanedCondition)).To(Equal(infrav1.WaitingForBootHookReason))
+
+			By("taking the BMC away so the outage clears InspectorBooted while HostCleaned stays held")
+			gate.setReachable(false)
+			reconcile(r, key)
+			Expect(conditions.Get(getPhysicalHost(key), infrav1.InspectorBootedCondition)).To(BeNil())
+
+			By("removing the hook during the outage and bringing the BMC back")
+			removeBootHook(key, fixtureHookOwner)
+			gate.setReachable(true)
+			Expect(reconcile(r, key).RequeueAfter).To(Equal(requeueShortly))
+
+			host := getPhysicalHost(key)
+			Expect(conditions.GetReason(host, infrav1.HostCleanedCondition)).To(Equal(infrav1.CleaningPendingReason))
+			Expect(conditions.GetMessage(host, infrav1.HostCleanedCondition)).To(Equal(cleaningPendingMessage))
+			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
+		})
 	})
 
 	It("makes the host Available without a wipe when the owner sets spec.cleaning.mode Disabled mid-run", func() {
