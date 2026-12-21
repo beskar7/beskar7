@@ -159,8 +159,8 @@ func (r *PhysicalHostReconciler) waitForInspectorPowerOff(ctx context.Context, p
 func (r *PhysicalHostReconciler) powerOnInstalledOS(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	if err := pass.Redfish.ClearBootSourceOverride(ctx); err != nil {
-		setFalse(host, infrav1.InstalledOSBootedCondition, conditions.GetReason(host, infrav1.InstalledOSBootedCondition),
-			overrideClearRefusedMessage)
+		// Back to WaitingForPowerOff, so the retry reads the power state again and no hold shows after its hooks went.
+		setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.WaitingForPowerOffReason, overrideClearRefusedMessage)
 		return ctrl.Result{}, fmt.Errorf("clear the boot source override before the %s: %w", pass.Run, err)
 	}
 

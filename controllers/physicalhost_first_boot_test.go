@@ -324,6 +324,28 @@ var _ = Describe("The first boot of the installed OS", func() {
 		Expect(bmc.mock.PowerState).To(Equal(schemas.OffPowerState))
 	})
 
+	It("waits for the power-off again, not for hooks, when the clear is refused after the hold", func() {
+		key := reportedHost("refused-after-hold", contractV52)
+		setBootHook(key, firstBootHookOwner)
+		bmc.mock.PowerState = schemas.OffPowerState
+		reconcileOK(key)
+		reconcileOK(key)
+		expectWaiting(getPhysicalHost(key), infrav1.WaitingForBootHookReason)
+
+		removeBootHook(key, firstBootHookOwner)
+		bmc.mock.ShouldFail["ClearBootSourceOverride"] = errors.New("BMC refused the clear")
+		_, err := reconcileHost(key)
+		Expect(err).To(HaveOccurred())
+		host := getPhysicalHost(key)
+		expectWaiting(host, infrav1.WaitingForPowerOffReason)
+		Expect(conditions.GetMessage(host, infrav1.InstalledOSBootedCondition)).To(Equal(overrideClearRefusedMessage))
+
+		delete(bmc.mock.ShouldFail, "ClearBootSourceOverride")
+		reconcileOK(key)
+		_, host = reconcileOK(key)
+		expectBooted(host)
+	})
+
 	It("shows a held first boot on the machine as WaitingForBootHook", func() {
 		key := reportedHost("held-on-machine", contractV52)
 		setBootHook(key, firstBootHookOwner)
