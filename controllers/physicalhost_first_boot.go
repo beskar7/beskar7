@@ -49,6 +49,8 @@ const (
 	waitingForPowerOffMessage = "Waiting for the inspector to power the host off"
 	bootingInstalledOSMessage = "Powering the host on into the installed OS"
 	firstBootHeldMessage      = "First boot of the installed OS held by "
+	// overrideClearRefusedMessage is fixed, since the BMC's error text belongs in the log, not the status.
+	overrideClearRefusedMessage = "The BMC refused to clear the boot override; retrying"
 )
 
 // installedOSBootStarted reports whether the host's /provisioned report started the first boot of the installed
@@ -157,6 +159,8 @@ func (r *PhysicalHostReconciler) waitForInspectorPowerOff(ctx context.Context, p
 func (r *PhysicalHostReconciler) powerOnInstalledOS(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	if err := pass.Redfish.ClearBootSourceOverride(ctx); err != nil {
+		setFalse(host, infrav1.InstalledOSBootedCondition, conditions.GetReason(host, infrav1.InstalledOSBootedCondition),
+			overrideClearRefusedMessage)
 		return ctrl.Result{}, fmt.Errorf("clear the boot source override before the %s: %w", pass.Run, err)
 	}
 

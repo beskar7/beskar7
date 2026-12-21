@@ -242,8 +242,13 @@ func (r *Beskar7MachineReconciler) handleDeployingHost(ctx context.Context, logg
 
 	// The deployment is over once the report is applied, and the wait for the power-on has no timeout of its own.
 	if installedOSBootStarted(physicalHost) {
+		// A held first boot shows as WaitingForBootHook, like a held inspection boot.
+		reason := infrav1.PhysicalHostNotReadyReason
+		if conditions.GetReason(physicalHost, infrav1.InstalledOSBootedCondition) == infrav1.WaitingForBootHookReason {
+			reason = infrav1.WaitingForBootHookReason
+		}
 		b7machine.Status.Phase = ptr.To(infrav1.PhaseProvisioning)
-		setFalse(b7machine, infrav1.InfrastructureReadyCondition, infrav1.PhysicalHostNotReadyReason,
+		setFalse(b7machine, infrav1.InfrastructureReadyCondition, reason,
 			"PhysicalHost %q is waiting for its first boot: %s", physicalHost.Name,
 			conditions.GetMessage(physicalHost, infrav1.InstalledOSBootedCondition))
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil

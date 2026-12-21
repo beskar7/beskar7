@@ -336,8 +336,13 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	// was reported broken would stay. Weighed after inspect-complete, a success
 	// report kept while the host was Inspecting would be applied in the pass that
 	// moves the host to Deploying, one pass ahead of a failure report kept with it.
+	firstBootWaited := installedOSBootStarted(physicalHost)
 	r.applyProvisionFailedRequestAnnotation(ctx, logger, physicalHost)
 	r.applyProvisionedRequestAnnotation(ctx, logger, physicalHost)
+	// A first boot this pass started powers the host only in a pass the read-behind guard above covers.
+	if !firstBootWaited && installedOSBootPending(physicalHost) {
+		return ctrl.Result{RequeueAfter: requeueShortly}, nil
+	}
 
 	// Needs nothing from the BMC either, so a BMC failure below never hides it.
 	r.reconcileNetworkData(ctx, logger, physicalHost)

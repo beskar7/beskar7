@@ -229,6 +229,7 @@ var _ = Describe("The first boot of the installed OS", func() {
 		key := reportedHost("held", contractV52)
 		setBootHook(key, firstBootHookOwner)
 		bmc.mock.PowerState = schemas.OffPowerState
+		reconcileOK(key)
 
 		result, host := reconcileOK(key)
 		expectWaiting(host, infrav1.WaitingForBootHookReason)
@@ -243,6 +244,7 @@ var _ = Describe("The first boot of the installed OS", func() {
 		setBootHook(key, firstBootHookOwner)
 		bmc.mock.PowerState = schemas.OffPowerState
 		reconcileOK(key)
+		reconcileOK(key)
 
 		removeBootHook(key, firstBootHookOwner)
 		reconcileOK(key)
@@ -254,6 +256,7 @@ var _ = Describe("The first boot of the installed OS", func() {
 		key := reportedHost("power-on-fails", contractV52)
 		bmc.mock.PowerState = schemas.OffPowerState
 		bmc.mock.ShouldFail["SetPowerState"] = errors.New("BMC refused the power-on")
+		reconcileOK(key)
 
 		_, err := reconcileHost(key)
 		Expect(err).To(HaveOccurred())
@@ -272,6 +275,74 @@ var _ = Describe("The first boot of the installed OS", func() {
 		_, host := reconcileOK(key)
 		Expect(bmc.mock.ForcePowerOffCalled).To(BeFalse())
 		Expect(host.Status.State).To(Equal(infrav1.StateReady))
+	})
+
+	It("does not touch the BMC in the pass that applies the report", func() {
+		key := reportedHost("applying-pass", contractV52)
+		bmc.mock.PowerState = schemas.OffPowerState
+
+		result, host := reconcileOK(key)
+		expectWaiting(host, infrav1.WaitingForPowerOffReason)
+		Expect(result.RequeueAfter).To(Equal(requeueShortly))
+		Expect(bmc.mock.ClearBootSourceOverrideCalled).To(BeFalse())
+		Expect(bmc.mock.SetPowerStateCalled).To(BeFalse())
+	})
+
+	It("does not power on a released host read from a cache that has not seen the release", func() {
+		key := reportedHost("stale-release", contractV52)
+		bmc.mock.PowerState = schemas.OffPowerState
+		view := &staleHostView{namespace: ns.Name}
+		view.catchUp()
+		releasePhysicalHost(key)
+
+		lagging := &PhysicalHostReconciler{
+			Client:               view.client(),
+			APIReader:            k8sClient,
+			Scheme:               k8sClient.Scheme(),
+			Log:                  ctrl.Log.WithName("first-boot-lagging"),
+			Recorder:             events.NewFakeRecorder(100),
+			RedfishClientFactory: bmc.factory(),
+		}
+		// The pass may fail to write status from its stale copy; it must not reach the BMC either way.
+		_, _ = lagging.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		Expect(bmc.mock.ClearBootSourceOverrideCalled).To(BeFalse())
+		Expect(bmc.mock.SetPowerStateCalled).To(BeFalse())
+	})
+
+	It("says so when the BMC refuses to clear the boot override", func() {
+		key := reportedHost("override-refused", contractV52)
+		bmc.mock.PowerState = schemas.OffPowerState
+		bmc.mock.ShouldFail["ClearBootSourceOverride"] = errors.New("BMC refused the clear")
+		reconcileOK(key)
+
+		_, err := reconcileHost(key)
+		Expect(err).To(HaveOccurred())
+		host := getPhysicalHost(key)
+		expectWaiting(host, infrav1.WaitingForPowerOffReason)
+		Expect(conditions.GetMessage(host, infrav1.InstalledOSBootedCondition)).To(Equal(overrideClearRefusedMessage))
+		Expect(bmc.mock.SetPowerStateCalled).To(BeFalse())
+		Expect(bmc.mock.PowerState).To(Equal(schemas.OffPowerState))
+	})
+
+	It("shows a held first boot on the machine as WaitingForBootHook", func() {
+		key := reportedHost("held-on-machine", contractV52)
+		setBootHook(key, firstBootHookOwner)
+		bmc.mock.PowerState = schemas.OffPowerState
+		reconcileOK(key)
+		_, host := reconcileOK(key)
+		expectWaiting(host, infrav1.WaitingForBootHookReason)
+
+		machine := &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{Name: firstBootMachine, Namespace: ns.Name}}
+		machineReconciler := &Beskar7MachineReconciler{
+			Client: k8sClient,
+			Scheme: k8sClient.Scheme(),
+			Log:    ctrl.Log.WithName("first-boot-held-machine"),
+		}
+		_, err := machineReconciler.handleDeployingHost(ctx, machineReconciler.Log, machine, host)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(conditions.GetReason(machine, infrav1.InfrastructureReadyCondition)).
+			To(Equal(infrav1.WaitingForBootHookReason))
+		Expect(conditions.GetMessage(machine, infrav1.InfrastructureReadyCondition)).To(ContainSubstring(firstBootHookOwner))
 	})
 
 	It("does not time out the deployment while the first boot waits", func() {
@@ -299,6 +370,7 @@ var _ = Describe("The first boot of the installed OS", func() {
 	It("keeps the host Deploying when the BMC fails after the report", func() {
 		key := reportedHost("bmc-down", contractV52)
 		bmc.down.Store(true)
+		reconcileOK(key)
 
 		_, host := reconcileOK(key)
 		expectWaiting(host, infrav1.WaitingForPowerOffReason)
