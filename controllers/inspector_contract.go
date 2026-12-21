@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,8 +29,14 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
 
-// genericLayoutMinContractMajor is the first inspector contract major that writes the Generic config drive.
-const genericLayoutMinContractMajor = 5
+const (
+	// genericLayoutMinContractMajor is the first inspector contract major that writes the Generic config drive.
+	genericLayoutMinContractMajor = 5
+	// powerOffHandoffMinContractMajor and powerOffHandoffMinContractMinor are the first inspector contract
+	// that powers the host off after /provisioned (§4.4).
+	powerOffHandoffMinContractMajor = 5
+	powerOffHandoffMinContractMinor = 2
+)
 
 // reportContractVersionPattern is the contractVersion form a report may declare (contract §6.1), major captured.
 var reportContractVersionPattern = regexp.MustCompile(`^v([0-9]{1,4})(\.[0-9]{1,4}){0,2}$`)
@@ -79,6 +86,39 @@ func contractMajor(version string) (int, bool) {
 		return 0, false
 	}
 	return major, true
+}
+
+// contractVersionAtLeast reports whether version, in the §6.1 form, is major.minor or later; a missing minor
+// counts as 0.
+func contractVersionAtLeast(version string, major, minor int) bool {
+	if !reportContractVersionPattern.MatchString(version) {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
+	got := [2]int{}
+	for i := 0; i < len(got) && i < len(parts); i++ {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil {
+			return false
+		}
+		got[i] = n
+	}
+	if got[0] != major {
+		return got[0] > major
+	}
+
+	return got[1] >= minor
+}
+
+// reportHandsOffFirstBoot reports whether the inspector that sent report powers the host off after /provisioned,
+// leaving the first boot of the installed OS to the controller (§4.4).
+func reportHandsOffFirstBoot(report *infrav1.InspectionReport) bool {
+	if report == nil {
+		return false
+	}
+
+	return contractVersionAtLeast(report.ContractVersion, powerOffHandoffMinContractMajor,
+		powerOffHandoffMinContractMinor)
 }
 
 // reportSupportsGenericLayout reports whether the inspector that sent report can write the config drive (§9.5).

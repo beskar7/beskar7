@@ -177,7 +177,8 @@ func (r *PhysicalHostReconciler) applyRunAnnotations(ctx context.Context, logger
 func (r *PhysicalHostReconciler) clearProvisioningRunState(logger logr.Logger, physicalHost *infrav1.PhysicalHost) {
 	if physicalHost.Status.InspectionTimestamp == nil &&
 		physicalHost.Status.DeployingTimestamp == nil &&
-		physicalHost.Status.InspectionPhase == "" {
+		physicalHost.Status.InspectionPhase == "" &&
+		conditions.Get(physicalHost, infrav1.InstalledOSBootedCondition) == nil {
 		return
 	}
 
@@ -191,6 +192,8 @@ func (r *PhysicalHostReconciler) clearProvisioningRunState(logger logr.Logger, p
 	// HostInspected describes the run that just ended, not the host. Leaving it
 	// True would tell the next consumer the box had already been inspected.
 	setFalse(physicalHost, infrav1.HostInspectedCondition, infrav1.HostReleasedReason, "Host released; previous inspection no longer applies")
+	// It describes the installed OS of the run that just ended.
+	conditions.Delete(physicalHost, infrav1.InstalledOSBootedCondition)
 }
 
 // dropRetiredAnnotations removes the bootstrap-token, boot-nonce and
@@ -236,6 +239,9 @@ func (r *PhysicalHostReconciler) dropRetiredAnnotations(logger logr.Logger, phys
 //     host Deploying for a deployment that was over. The inspector does not need the BMC
 //     and finished deploying; dropped, the report would leave the host to go back to
 //     InUse once the BMC answers, and its machine would boot the inspector again.
+//     From an inspector of contract v5.2 or later (reportHandsOffFirstBoot) the host stays
+//     Deploying instead, and waits for Beskar7 to power it on (startInstalledOSBoot); a repeat
+//     changes nothing.
 //   - Ready: cleared. Status shows the report, or this is a duplicate of it.
 //   - Claimed, still Inspecting, and in possession of this run's inspection report
 //     (inspectionReportReceived): kept, and applied once the host is Deploying. The
@@ -269,6 +275,14 @@ func (r *PhysicalHostReconciler) applyProvisionedRequestAnnotation(ctx context.C
 	case physicalHost.Spec.ConsumerRef == nil:
 		logger.Info("Provisioned annotation on a released host; clearing without transition",
 			"host", physicalHost.Name, "state", state)
+	case state == infrav1.StateDeploying && installedOSBootStarted(physicalHost):
+		// Applied already: a repeat changes nothing, and the token cut is retried.
+		r.startInstalledOSBoot(ctx, logger, physicalHost)
+		return
+	case (state == infrav1.StateDeploying || deployInterruptedByBMCError(physicalHost)) &&
+		reportHandsOffFirstBoot(physicalHost.Status.InspectionReport):
+		r.startInstalledOSBoot(ctx, logger, physicalHost)
+		return
 	case state == infrav1.StateDeploying || deployInterruptedByBMCError(physicalHost):
 		logger.Info("Applying provisioned annotation: transitioning to Ready", "host", physicalHost.Name, "state", state)
 		physicalHost.Status.State = infrav1.StateReady
@@ -321,7 +335,8 @@ func (r *PhysicalHostReconciler) applyProvisionedRequestAnnotation(ctx context.C
 //     over that verdict.
 //   - Anything else is cleared without a transition: a released host (the claim the
 //     report was about has ended, and the host cannot be claimed again before a pass
-//     that clears it), a run that has already failed (the first failure stands), a
+//     that clears it), a host whose /provisioned report is applied and waits for its
+//     first boot (installedOSBootStarted), a run that has already failed (the first failure stands), a
 //     host that is InUse or Ready, an Error that did not interrupt a deployment, and
 //     a report that came before this run's inspection report, which is not about
 //     this run's deployment.
@@ -339,6 +354,9 @@ func (r *PhysicalHostReconciler) applyProvisionFailedRequestAnnotation(ctx conte
 	switch state := physicalHost.Status.State; {
 	case physicalHost.Spec.ConsumerRef == nil:
 		logger.Info("Provision-failed annotation on a released host; clearing without transition",
+			"host", physicalHost.Name, "state", state)
+	case installedOSBootStarted(physicalHost):
+		logger.Info("Provision-failed annotation on a host whose provisioned report is applied; clearing without transition",
 			"host", physicalHost.Name, "state", state)
 	case state == infrav1.StateDeploying || deployInterruptedByBMCError(physicalHost):
 		logger.Info("Applying provision-failed annotation: transitioning to Error",
