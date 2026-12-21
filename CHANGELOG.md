@@ -80,6 +80,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **The one-time PXE boot asks for UEFI.** Beskar7 sent the PXE override without `BootSourceOverrideMode`. A BMC
+  with Legacy stored (seen on Supermicro) then tried a legacy PXE boot on a UEFI-only host, the host booted its disk
+  and the run timed out. When the BMC reports a boot mode, the override now sets it to `UEFI`. A BMC that refuses
+  the mode gets the override without it, as before.
 - **The Kairos ClusterClasses reject a `controlPlaneEndpoint` change.** Cluster API copies the endpoint into the
   `Cluster` only while the `Cluster` has none, so changing the variable on a cluster of `beskar7-kairos-k0s` or
   `beskar7-kairos-k3s` reached kube-vip, the workers' `serverAddress` and the `Beskar7Cluster` but left the `Cluster`

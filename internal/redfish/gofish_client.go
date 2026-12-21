@@ -418,56 +418,6 @@ func (c *gofishClient) ForcePowerOff(ctx context.Context) error {
 	return nil
 }
 
-// SetBootSourcePXE configures the system to boot from PXE/network for iPXE.
-func (c *gofishClient) SetBootSourcePXE(ctx context.Context) error {
-	system, err := c.getSystemService(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get system to set PXE boot: %w", err)
-	}
-
-	boot := schemas.Boot{
-		BootSourceOverrideTarget:  schemas.PxeBootSource,
-		BootSourceOverrideEnabled: schemas.OnceBootSourceOverrideEnabled,
-	}
-	log.Info("Attempting to set boot source override to PXE", "target", boot.BootSourceOverrideTarget, "enabled", boot.BootSourceOverrideEnabled)
-	if err := doWithCtx(ctx, func() error { return system.SetBoot(&boot) }); err != nil {
-		log.Error(err, "Failed to set boot source override to PXE")
-		return fmt.Errorf("failed to set boot source override to PXE: %w", err)
-	}
-
-	log.Info("Successfully set boot source to PXE")
-	return nil
-}
-
-// ClearBootSourceOverride disables any pending one-shot or persistent boot
-// source override so the next claimant is not surprised by a stale PXE-once
-// setting left from the previous provisioning run.
-func (c *gofishClient) ClearBootSourceOverride(ctx context.Context) error {
-	system, err := c.getSystemService(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get system to clear boot source override: %w", err)
-	}
-
-	// Clearing a boot override requires BOTH fields: Enabled=Disabled AND
-	// Target=None. Sending Enabled=Disabled alone is rejected by spec-strict
-	// Redfish implementations (sushy-tools returns
-	// "400: Missing the BootSourceOverrideTarget ... element"), which silently
-	// stranded the post-provision boot-to-disk transition (D-015 #2) and the
-	// release-path override clear. Target=None is the Redfish-canonical "no
-	// override" target and reverts the host to its normal boot order.
-	boot := schemas.Boot{
-		BootSourceOverrideEnabled: schemas.DisabledBootSourceOverrideEnabled,
-		BootSourceOverrideTarget:  schemas.NoneBootSource,
-	}
-	log.Info("Clearing boot source override")
-	if err := doWithCtx(ctx, func() error { return system.SetBoot(&boot) }); err != nil {
-		log.Error(err, "Failed to clear boot source override")
-		return fmt.Errorf("failed to clear boot source override: %w", err)
-	}
-	log.Info("Successfully cleared boot source override")
-	return nil
-}
-
 // Reset performs a system reset.
 func (c *gofishClient) Reset(ctx context.Context) error {
 	system, err := c.getSystemService(ctx)

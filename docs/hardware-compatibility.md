@@ -340,7 +340,7 @@ A: Beskar7 won't work. Consider BMC firmware update or hardware upgrade.
 A: No. Beskar7 drives the BMC only through Redfish.
 
 **Q: Does Beskar7 support Legacy BIOS boot?**
-A: Your iPXE infrastructure determines the boot mode. The DHCP examples in the [iPXE Setup Guide](ipxe-setup.md) are written for UEFI, and nothing in this repository has been validated on legacy BIOS hosts.
+A: No. When the BMC reports a `BootSourceOverrideMode`, Beskar7 sets the one-time PXE boot to `UEFI`, whatever mode the BMC has stored. The DHCP examples in the [iPXE Setup Guide](ipxe-setup.md) are written for UEFI, and nothing in this repository has been validated on legacy BIOS hosts.
 
 **Q: What about ARM servers?**
 A: Not supported. The inspector is an `x86_64-unknown-linux-musl` binary, and the iPXE setup examples cover x86_64 UEFI.
