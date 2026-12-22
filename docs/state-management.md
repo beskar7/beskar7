@@ -2,9 +2,9 @@
 
 > **Audience:** Operators
 >
-> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.0*, and
-> everything about pre-boot hooks (`WaitingForBootHook`), are not in v0.16.0; for the release you run, read the docs
-> at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
+> This page describes `main`, which can be ahead of the latest release. Items marked *after v0.16.1*, and
+> everything about pre-boot hooks (`WaitingForBootHook`), are not in v0.16.1; for the release you run, read the docs
+> at its tag, for example [v0.16.1](https://github.com/beskar7/beskar7/tree/v0.16.1/docs).
 
 This page describes the lifecycle of a `PhysicalHost` — the states it moves through, what triggers each transition, and how to recover when it gets stuck.
 

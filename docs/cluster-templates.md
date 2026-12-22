@@ -1,22 +1,22 @@
 # Cluster templates for clusterctl
 
 Releases from v0.16.0 on ship workload cluster templates and ClusterClasses next to `infrastructure-components.yaml`,
-so `clusterctl generate cluster` can render a Beskar7 cluster. v0.16.0, the latest release, ships the four Kairos
+so `clusterctl generate cluster` can render a Beskar7 cluster. v0.16.1, the latest release, ships the four Kairos
 templates and the two ClusterClasses below. The default `cluster-template.yaml` (kubeadm) and the kubeadm ClusterClass
-`beskar7` are on `main` and ship from the first release after v0.16.0:
+`beskar7` are on `main` and ship from the first release after v0.16.1:
 
 | Template | Flavor | Distribution | ClusterClass |
 |---|---|---|---|
-| `cluster-template.yaml` | none (the default; after v0.16.0) | kubeadm on a cloud image | none |
-| `cluster-template-clusterclass.yaml` | `clusterclass` (after v0.16.0) | kubeadm on a cloud image | `beskar7` (`clusterclass-beskar7.yaml`) |
+| `cluster-template.yaml` | none (the default; after v0.16.1) | kubeadm on a cloud image | none |
+| `cluster-template-clusterclass.yaml` | `clusterclass` (after v0.16.1) | kubeadm on a cloud image | `beskar7` (`clusterclass-beskar7.yaml`) |
 | `cluster-template-kairos-k0s.yaml` | `kairos-k0s` | k0s | none |
 | `cluster-template-kairos-k3s.yaml` | `kairos-k3s` | k3s | none |
 | `cluster-template-kairos-k0s-clusterclass.yaml` | `kairos-k0s-clusterclass` | k0s | `beskar7-kairos-k0s` (`clusterclass-beskar7-kairos-k0s.yaml`) |
 | `cluster-template-kairos-k3s-clusterclass.yaml` | `kairos-k3s-clusterclass` | k3s | `beskar7-kairos-k3s` (`clusterclass-beskar7-kairos-k3s.yaml`) |
 
-From the first release after v0.16.0, `cluster-template.yaml` is the default: `clusterctl generate cluster` without
-`--flavor` renders it. With v0.16.0, `--flavor` is required; without it clusterctl fails with `failed to get file
-"cluster-template.yaml" from "v0.16.0" release`. The default template renders a
+From the first release after v0.16.1, `cluster-template.yaml` is the default: `clusterctl generate cluster` without
+`--flavor` renders it. With v0.16.0 and v0.16.1, `--flavor` is required; without it clusterctl fails with `failed to get file
+"cluster-template.yaml" from "v0.16.1" release`. The default template renders a
 `Cluster`, a `Beskar7Cluster`, a `KubeadmControlPlane` with its `Beskar7MachineTemplate`, and a worker
 `MachineDeployment` with its own `Beskar7MachineTemplate` and `KubeadmConfigTemplate`. The control plane runs kube-vip
 for the endpoint.
@@ -168,7 +168,7 @@ that reports `v1.34.8+k0s`, so use `v1.34.8+k0s`. k3s reports its release name, 
 
 ## Generate and apply
 
-The default template, a kubeadm cluster (after v0.16.0; with v0.16.0 use a Kairos flavor below):
+The default template, a kubeadm cluster (after v0.16.1; with v0.16.0 or v0.16.1 use a Kairos flavor below):
 
 ```bash
 export CONTROL_PLANE_ENDPOINT_HOST=192.0.2.50
@@ -235,7 +235,7 @@ output from `clusterclass-<class>.yaml`: the `ClusterClass`, its `Beskar7Cluster
 (`KubeadmControlPlaneTemplate` or `KairosControlPlaneTemplate`) and `Beskar7MachineTemplate`s, and its bootstrap
 templates. Every later cluster in that namespace uses the class already there.
 
-`beskar7`, which ships with the default template from the first release after v0.16.0, generates what the default
+`beskar7`, which ships with the default template from the first release after v0.16.1, generates what the default
 template renders, and a test keeps the two in step. The `clusterclass` flavor sets the pod and service networks on the
 `Cluster` (`spec.clusterNetwork`) from `POD_CIDR` and `SERVICE_CIDR`.
 

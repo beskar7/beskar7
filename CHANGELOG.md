@@ -80,6 +80,23 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
+  `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
+  `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
+  such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
+  now saves its new boot clock first and boots one pass later.
+
+## [v0.16.1] - 2026-12-22
+
+Patch release with 2 fixes from `main`. No CRD, API, RBAC, chart template, manager flag or contract change (still
+`v5`), so from `v0.16.0` it is an in-place controller upgrade and you keep your inspector. To get the
+`controlPlaneEndpoint` rule on a Kairos ClusterClass you already applied, apply the class from this release again.
+Details are in
+[`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.16.1/docs/upgrading.md#v0160--v0161-uefi-pxe-boot-kairos-endpoint-rule),
+section `v0.16.0` → `v0.16.1`.
+
+### Fixed
+
 - **The one-time PXE boot asks for UEFI.** Beskar7 sent the PXE override without `BootSourceOverrideMode`. A BMC
   with Legacy stored (seen on Supermicro) then tried a legacy PXE boot on a UEFI-only host, the host booted its disk
   and the run timed out. When the BMC reports a boot mode, the override now sets it to `UEFI`. A BMC that refuses
@@ -90,11 +107,6 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   and its kubeconfig on the old address. A CEL rule on the variable now refuses the update with `controlPlaneEndpoint is
   immutable`; create another cluster for another endpoint. CI checks it for both classes. The rule does not cover a
   control-plane or MachineDeployment override of the variable, so do not set one.
-- **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
-  `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
-  `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
-  such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
-  now saves its new boot clock first and boots one pass later.
 
 ## [v0.16.0] - 2026-12-17
 
@@ -3111,7 +3123,8 @@ For detailed implementation information, see the examples directory and document
 - CI: lint, tests, container build, CRD generation, Kind sanity checks.
 - Core controllers and CRDs for `PhysicalHost`, `Beskar7Machine`, `Beskar7Cluster`.
 
-[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.16.1...HEAD
+[v0.16.1]: https://github.com/beskar7/beskar7/compare/v0.16.0...v0.16.1
 [v0.16.0]: https://github.com/beskar7/beskar7/compare/v0.15.1...v0.16.0
 [v0.15.1]: https://github.com/beskar7/beskar7/compare/v0.15.0...v0.15.1
 [v0.15.0]: https://github.com/beskar7/beskar7/compare/v0.14.0...v0.15.0

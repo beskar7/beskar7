@@ -31,7 +31,7 @@ make install-controller-gen
 make docker-build docker-push IMG=my-registry/my-repo:dev
 ```
 
-The default `IMG` value in the Makefile is `ghcr.io/beskar7/manager:v0.16.0`. Override it to push to your own registry.
+The default `IMG` value in the Makefile is `ghcr.io/beskar7/manager:v0.16.1`. Override it to push to your own registry.
 
 ## Regenerate CRDs and RBAC
 
