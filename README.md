@@ -26,7 +26,7 @@ A Kubernetes operator that implements the Cluster API infrastructure provider fo
 
 ## Current Status
 
-**Version:** v0.16.0. Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos (Ubuntu, Debian, RHEL-like) through a cloud-init config drive. The controller now starts onboarding runs (`spec.inspection.request`, new flag `--onboarding-timeout`), and releases attach `clusterctl` cluster templates and ClusterClasses for Kairos on k0s and k3s. Apply the CRDs before the controller. Coming from an older release, the steps of the releases in between apply too: read [upgrading](docs/upgrading.md).  
+**Version:** v0.16.1. Patch release: the one-time PXE boot asks the BMC for UEFI, and the Kairos ClusterClasses reject a `controlPlaneEndpoint` change. From v0.16.0 it is an in-place controller upgrade. v0.16.0 implemented contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos (Ubuntu, Debian, RHEL-like) through a cloud-init config drive. The controller now starts onboarding runs (`spec.inspection.request`, new flag `--onboarding-timeout`), and releases attach `clusterctl` cluster templates and ClusterClasses for Kairos on k0s and k3s. Apply the CRDs before the controller. Coming from an older release, the steps of the releases in between apply too: read [upgrading](docs/upgrading.md).  
 **API:** `infrastructure.cluster.x-k8s.io/v1beta2` is the only served version — the `v1beta1` schema renamed in place, with no conversion webhook: `v1beta1` CRDs and objects must be recreated (see [Upgrading](docs/upgrading.md)). From here the schema evolves **additive-only**.  
 **Contract:** controller↔inspector wire contract **v5, frozen** ([contract](docs/inspector-contract.md)). A `Kairos` machine, the default, gets the `v4.6` script, so any `v4.x` [inspector release](https://github.com/beskar7/beskar7-inspector/releases) still works for it. A `Generic` machine needs `v0.8.0` or later, the first `contract-v5` one.  
 **Upgrading:** v0.4.0 is **not** compatible with v0.3.x, and the alpha series contains breaking API changes — see [Upgrading](docs/upgrading.md) and the [CHANGELOG](CHANGELOG.md).
@@ -62,7 +62,7 @@ clusterctl init --infrastructure beskar7   # v0.5.0 and later publish the cluste
 **Using Release Manifests:**
 
 ```bash
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.0/beskar7-manifests-v0.16.0.yaml
+kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.1/beskar7-manifests-v0.16.1.yaml
 ```
 
 See [Installation](docs/installation.md) for detailed install steps, or the [Quick Start](docs/quick-start.md) for the first provisioning flow.

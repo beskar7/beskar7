@@ -6,6 +6,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [v0.16.1] - 2026-12-22
+
+Patch release with 2 fixes from `main`. No CRD, API, RBAC, chart template, manager flag or contract change (still
+`v5`), so from `v0.16.0` it is an in-place controller upgrade and you keep your inspector. To get the
+`controlPlaneEndpoint` rule on a Kairos ClusterClass you already applied, apply the class from this release again.
+Details are in
+[`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.16.1/docs/upgrading.md#v0160--v0161-uefi-pxe-boot-kairos-endpoint-rule),
+section `v0.16.0` → `v0.16.1`.
+
 ### Fixed
 
 - **The one-time PXE boot asks for UEFI.** Beskar7 sent the PXE override without `BootSourceOverrideMode`. A BMC
@@ -19,7 +28,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   immutable`; create another cluster for another endpoint. CI checks it for both classes. The rule does not cover a
   control-plane or MachineDeployment override of the variable, so do not set one.
 
-## [v0.16.0] - 2026-12-15
+## [v0.16.0] - 2026-12-17
 
 Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos
 (Ubuntu, Debian, RHEL-like) through a cloud-init config drive. The controller now starts onboarding runs, and releases
@@ -3034,7 +3043,8 @@ For detailed implementation information, see the examples directory and document
 - CI: lint, tests, container build, CRD generation, Kind sanity checks.
 - Core controllers and CRDs for `PhysicalHost`, `Beskar7Machine`, `Beskar7Cluster`.
 
-[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.16.1...HEAD
+[v0.16.1]: https://github.com/beskar7/beskar7/compare/v0.16.0...v0.16.1
 [v0.16.0]: https://github.com/beskar7/beskar7/compare/v0.15.1...v0.16.0
 [v0.15.1]: https://github.com/beskar7/beskar7/compare/v0.15.0...v0.15.1
 [v0.15.0]: https://github.com/beskar7/beskar7/compare/v0.14.0...v0.15.0
