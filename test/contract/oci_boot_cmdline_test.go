@@ -43,7 +43,7 @@ func TestGoldenOCIBootCmdline_MatchesProvisioningRender(t *testing.T) {
 	}
 
 	if want := strings.Join(fields, " "); string(oci) != want {
-		t.Errorf("golden_oci_boot_cmdline.txt is not the provisioning render with an oci:// target\n got: %q\nwant: %q",
-			oci, want)
+		t.Errorf("golden_oci_boot_cmdline.txt is not the provisioning render with an oci:// target\n"+
+			" got: %q\nwant: %q", oci, want)
 	}
 }

@@ -18,6 +18,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   counts failed machines by `reason`, and `beskar7_controller_beskar7machine_provisioning_stage_duration_seconds` splits
   the provisioning time into `pending`, `inspection` and `deployment`, so waiting for a host can be told from a slow
   install. See [Metrics](docs/metrics.md#beskar7machine-metrics).
+- **Target images from an OCI registry (#372, contract `v5.3`).** `Beskar7Machine.spec.targetImageURL` takes
+  `oci://<registry>/<repository>[:<tag>]` for a raw disk image in the
+  [OCI disk image format](docs/oci-disk-image.md), in both layouts. KubeSwift's `swiftctl image publish` writes it in
+  chunks, and empty parts of the disk are not stored or downloaded. `oras push` writes it as one layer, zeros included.
+  `targetImageDigest` is then the manifest digest and the tag is informational. The registry must allow
+  anonymous pulls, and `targetImageDigestURL` cannot be used. It needs an inspector at contract `v5.3`: with an older
+  one the machine fails with `InspectorContractUnsupported` before anything is written. `http(s)` images work as
+  before with any inspector. Every ClusterClass's `image.url` variable takes `oci://` too. See
+  [Images from an OCI registry](docs/beskar7machine.md#images-from-an-oci-registry-oci).
 
 ### Changed
 
@@ -54,14 +63,6 @@ working for what they already did.
   keys go. A new claim takes a host without a hook first. If a hook comes after a run's credentials were minted,
   Beskar7 retires them, and a claimed host loses its boot nonce when its inspection boot fails or is held before it
   was sent, so `/boot` serves a held host nothing (#475). See [Holding a boot](docs/physicalhost.md#holding-a-boot).
-- **Target images from an OCI registry (#372, contract `v5.3`).** `Beskar7Machine.spec.targetImageURL` takes
-  `oci://<registry>/<repository>[:<tag>]` for a raw disk image published with KubeSwift's `swiftctl image publish`, in
-  both layouts. `targetImageDigest` is then the manifest digest and the tag is informational. Empty parts of the disk
-  are not stored or downloaded. The registry must allow anonymous pulls, and `targetImageDigestURL` cannot be used. It
-  needs an inspector at contract `v5.3`: with an older one the machine fails with `InspectorContractUnsupported` before
-  anything is written. `http(s)` images work as before with any inspector. Every ClusterClass's `image.url` variable
-  takes `oci://` too. See
-  [Images from an OCI registry](docs/beskar7machine.md#images-from-an-oci-registry-oci).
 - **A default cluster template: kubeadm on a cloud image (#418).** Releases attach `cluster-template.yaml`, so
   `clusterctl generate cluster --infrastructure beskar7` without `--flavor` renders a cluster with a
   `KubeadmControlPlane` and a worker `MachineDeployment` on hosts with `targetImageLayout: Generic`; until now

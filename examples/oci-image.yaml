@@ -1,8 +1,14 @@
 # A target image from an OCI registry instead of a web server.
 #
-# targetImageURL names a raw disk image published in KubeSwift's format:
+# targetImageURL names a raw disk image in the format of docs/oci-disk-image.md.
+# Publish it in chunks, without the empty parts of the disk:
 #
 #   swiftctl image publish ubuntu.qcow2 --to <registry>/vm-images --tag noble-24.04
+#
+# or as one layer, which has to be a raw disk:
+#
+#   oras push --artifact-type application/vnd.rawdisk.image.v1 \
+#     <registry>/vm-images:noble-24.04 ubuntu.raw:application/vnd.rawdisk.chunk.v1
 #
 # targetImageDigest is the manifest digest that command prints. It is what picks
 # the image; the tag is informational.
@@ -27,5 +33,5 @@ spec:
     spec:
       inspectionImageURL: "https://<boot-server>/inspector"
       targetImageURL: "oci://<registry>/vm-images:noble-24.04"
-      targetImageDigest: "sha256:<manifest-digest-printed-by-swiftctl>"
+      targetImageDigest: "sha256:<manifest-digest>"
       targetImageLayout: Generic

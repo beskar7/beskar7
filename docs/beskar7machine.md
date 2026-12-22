@@ -90,9 +90,9 @@ spec:
   targetImageLayout: Generic      # or Kairos, for a Kairos image
 ```
 
-The image has to be in the format `swiftctl image publish` from [KubeSwift](https://github.com/kubeswift-io/kubeswift) writes; see [Publish to an OCI registry](building-images.md#publish-to-an-oci-registry). An ordinary container image does not work. The disk is stored in chunks and all-zero chunks are left out, so a host downloads only the parts that hold data. The inspector writes zeros everywhere else, so nothing from the disk's previous use ends up in the new OS.
+The image has to be in the [OCI disk image format](oci-disk-image.md). `swiftctl image publish` from [KubeSwift](https://github.com/kubeswift-io/kubeswift) and `oras push` can both write it; see [Publish to an OCI registry](building-images.md#publish-to-an-oci-registry). An ordinary container image does not work. `swiftctl` stores the disk in chunks and leaves out all-zero ones, so a host downloads only the parts that hold data. `oras push` stores it as one layer, with [some limits](oci-disk-image.md#one-layer-images): the host downloads the zeros too, a broken download starts again from byte 0, and ghcr.io takes at most 10 GB per layer. The inspector writes zeros everywhere else, so nothing from the disk's previous use ends up in the new OS.
 
-- **The digest picks the image, not the tag.** `targetImageDigest` is the digest of the manifest, which `swiftctl` prints as `digest:`. The tag is there for people to read. Moving it changes nothing. A reference with a digest in it (`@sha256:...`) is refused.
+- **The digest picks the image, not the tag.** `targetImageDigest` is the digest of the manifest, which `swiftctl` prints as `digest:` and `oras` as `Digest:`. The tag is there for people to read. Moving it changes nothing. A reference with a digest in it (`@sha256:...`) is refused.
 - **`targetImageDigestURL` cannot be used** with an `oci://` image.
 - **The registry must allow anonymous pulls.** There is no way to give the inspector registry credentials. The registry may speak plain HTTP, since the digest is what vouches for the image.
 - **The inspector must be at contract `v5.3` or later.** With an older one the machine fails with `InspectorContractUnsupported` before anything is written to the disk, in either layout.

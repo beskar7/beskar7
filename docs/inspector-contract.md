@@ -22,8 +22,8 @@ version bump and requires updating this document and the golden fixture
 
 > **v5.3 in one line:** `beskar7.target` may be an `oci://` reference to a raw
 > disk image stored in chunks in an OCI registry (§8.3, #372), so a host downloads
-> only the parts of the disk that hold data. `beskar7.target-digest` is then the
-> digest of the image's manifest. Additive: an `http(s)` image is rendered and
+> only the parts of the disk that hold data, or as one layer.
+> `beskar7.target-digest` is then the digest of the image's manifest. Additive: an `http(s)` image is rendered and
 > written as before. An older inspector refuses the scheme before it writes
 > anything, and the controller does not let it get that far: a machine with an
 > `oci://` image is served `/bootstrap` only after a report that declared
@@ -1203,24 +1203,34 @@ Deferred (§11): VLAN-tagged provisioning networks.
 ### 8.3 OCI image source (v5.3)
 
 With `beskar7.target=oci://<registry>[:<port>]/<repository>[:<tag>]` the image is
-a raw disk stored in chunks as an OCI artifact. The trust model is §8.1's: the
-manifest is pinned by `beskar7.target-digest`, the manifest pins every blob by
+a raw disk stored as an OCI artifact, in chunks or as one layer. The trust model is
+§8.1's: the manifest is pinned by `beskar7.target-digest`, the manifest pins every blob by
 digest, and neither TLS nor the registry is trusted. Where this section and §8.1
 differ, this one applies to an `oci://` image.
 
 **The artifact.** It is an OCI image manifest
-(`application/vnd.oci.image.manifest.v1+json`). The format is the one KubeSwift's
-`swiftctl image publish` writes, with its media types:
+(`application/vnd.oci.image.manifest.v1+json`) in the
+[OCI disk image format](oci-disk-image.md), which is the full specification:
 
 | Part | Type | Meaning |
 |---|---|---|
-| `artifactType` | `application/vnd.kubeswift.vmimage.v1` | Marks the manifest as a disk image. |
-| config | `application/vnd.kubeswift.vmimage.config.v1+json` | JSON: `totalSize` (disk bytes), `chunkSize` (informational), `format` (`raw`), `osType` (optional, informational). |
-| layer | `application/vnd.kubeswift.vmdisk.chunk.v1` | Uncompressed bytes of one range of the disk. The `kubeswift.io/chunk-offset` annotation holds its byte offset as a decimal string. |
+| `artifactType` | `application/vnd.rawdisk.image.v1` | Marks the manifest as a disk image. |
+| config | `application/vnd.rawdisk.config.v1+json` | JSON: `totalSize` (disk bytes), `chunkSize` (informational), `format` (`raw`), `osType` (optional, informational). |
+| layer | `application/vnd.rawdisk.chunk.v1` | Uncompressed bytes of one range of the disk. The `rawdisk.chunk.offset` annotation holds its byte offset as a decimal string. |
 
 Layer order has no meaning. A range no layer covers is all zeros. An all-zero disk
 has only the `application/vnd.oci.empty.v1+json` placeholder layer, which carries
 no data.
+
+The inspector MUST also accept the names KubeSwift's `swiftctl image publish`
+writes, as [aliases](oci-disk-image.md#kubeswift-names), and MUST refuse a manifest
+that mixes the two sets, offset annotations included.
+
+With the neutral names the image MAY be a
+[single layer](oci-disk-image.md#one-layer-images). A lone chunk without an offset
+starts at 0. The config MAY be the empty one (`application/vnd.oci.empty.v1+json`)
+if there is exactly one chunk and it is at offset 0; `totalSize` is then the size
+of that layer. In every other case a missing offset or an empty config is an error.
 
 **Resolving it.** The inspector MUST:
 
@@ -1229,9 +1239,10 @@ no data.
 2. Check that the manifest bytes hash to `beskar7.target-digest` before it parses
    them, and refuse a manifest over 4 MiB, an image index, and any other
    `artifactType`, config or layer type.
-3. Fetch the config, at most 64 KiB, and check its size and digest.
-4. Refuse the image, **before it writes anything**, unless `format` is `raw`,
-   `totalSize` is above zero and no larger than the target disk, and every chunk
+3. Fetch the config, at most 64 KiB, and check its size and digest. The empty
+   config of a one-layer image is not fetched.
+4. Refuse the image, **before it writes anything**, unless `format` is `raw`
+   (when there is a config), `totalSize` is above zero and no larger than the target disk, and every chunk
    has a valid offset, ends within `totalSize` and overlaps no other chunk.
    `totalSize` and every offset MUST be multiples of 512.
 
@@ -1765,7 +1776,7 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
 | **v5** | **`Generic` image layout (#330). Major: a `v4.x` inspector cannot serve a `Generic` machine, and the controller refuses to let it try. No endpoint and no §6 field added; existing golden fixtures unchanged.** `Beskar7Machine.Spec.TargetImageLayout` (`Kairos` default, `Generic`). A `Generic` machine renders `beskar7.layout=generic beskar7.hostname=<owner Machine>` after `beskar7.ca` (§4.1, §5); a `Kairos` one renders exactly the `v4.6` script. With `generic` the inspector adds an 8 MiB vfat `CIDATA` partition at the end of the target disk and writes `user-data`, `meta-data` (`instance-id`, `provider-id`, `local-hostname`) and `network-config` to it, instead of the `COS_OEM` inject (§9.5). The controller records the report's `contractVersion` on the host (#364), fails a `Generic` machine whose report declares less than `v5` with `InspectorContractUnsupported` (§6), and serves `/bootstrap` for a `Generic` machine only after a `v5` report (§4.3). The controller also refuses a `Generic` machine whose bootstrap Secret's `format` is not `cloud-config` (or absent), with `BootstrapFormatUnsupported`, and one whose owner `Machine` name is not a single DNS label, with `InvalidMachineHostname` (§9.5); its Node gets the `ProviderID` from the template or from the opt-in #297 (§9.5). New fixtures `test/contract/golden_generic_boot_cmdline.txt` and `test/contract/golden_config_drive_artifact.json`. **Controller side**: the spec and fixtures came first (#376); the `TargetImageLayout` API, the `Generic` render, the `/bootstrap` gate, `InspectorContractUnsupported`, `BootstrapFormatUnsupported` and `InvalidMachineHostname` landed with #330's implementation PR. Inspector side: `CONTRACT_VERSION="v5"`, the config drive. A `v5` controller keeps serving `v4.x` inspectors for `Kairos` machines. |
 | **v5.1** | **PCI devices in the report (#345). §6 gains `pciDevices`, always sent; the golden report fixture gains it and `contractVersion` `v5.1`. Additive; no endpoint or cmdline parameter added.** The inspector reports every PCI function under `/sys/bus/pci/devices`, bridges and SR-IOV virtual functions included, sorted by address, as `address`, `vendorID`, `deviceID`, `classCode` (lower-case hex, no `0x`) and `numaNode` (`-1` when unknown), reading only `vendor`, `device`, `class` and `numa_node` (§6). `[]` means no PCI devices or an unreadable `/sys/bus/pci/devices`; a report without the field comes from an older inspector. The list is complete or `[]`: a function removed mid-scan is skipped, any other read error sends `[]`. A list over 2048 entries or with an entry that breaks §6.1 never fails the report: the controller treats it as `[]` and never truncates (§4.2). **Controller side**: `InspectionReportRequest.PCIDevices` came with the spec (#421); `status.inspectionReport.pciDevices`, the §4.2 check and `Beskar7Machine.spec.hardwareRequirements.pciDevices` landed with #345's controller PR. Inspector side: `CONTRACT_VERSION="v5.1"`, the PCI probe. A `v5` controller ignores the field, and a `v5.1` controller serves any older inspector, whose report simply has no PCI devices. |
 | **v5.2** | **Beskar7 starts the first boot of the installed OS (#467). §5 gains `beskar7.handoff`; the claim boot fixtures `golden_boot_cmdline.txt` and `golden_generic_boot_cmdline.txt` gain `beskar7.handoff=power-off` before `beskar7.ca`. Additive; no endpoint or report field added.** Every claim boot carries `beskar7.handoff=power-off` (§5). After a `2xx` on `/provisioned` a `v5.2` inspector sets `BootNext` to the boot entry of the disk it wrote and powers the host off instead of rebooting (§9.1 step 7). For a host whose report declares `v5.2` or later, the controller keeps it `Deploying`, waits for it to be off (forcing it off after 5 minutes) and for any pre-boot hook, clears the one-time boot override, powers it on and only then moves it to `Ready` (§4.4). `/boot` refuses a host once its `/provisioned` report is applied (§4.1), and the bearer token is cut when the report is applied rather than at `Ready` (§3). An older inspector ignores the parameter and reboots; the controller keeps the old path for its host. **Controller side**: the spec came first (#484); the render in `buildBootIPXEScript`, the `InstalledOSBooted` condition and the first boot on the `PhysicalHost` reconciler, the `/boot` refusal and the token cut at report apply landed with #467's controller PR. Inspector side: `CONTRACT_VERSION="v5.2"`, `BootNext` and the power-off. |
-| **v5.3** | **OCI image source (#372). Additive; no endpoint, cmdline parameter or §6 field added; existing golden fixtures unchanged.** `beskar7.target` may be `oci://<registry>/<repository>[:<tag>]`, with `beskar7.target-digest` the manifest digest (§5). The inspector resolves the manifest by digest, writes each chunk at its offset, verifies it, and zeroes every range the image does not carry (§8.3). Anonymous registries only. The controller compares the major and minor of the report's `contractVersion`: a machine with an `oci://` image on an inspector below `v5.3` fails with `InspectorContractUnsupported` (§6) and is never served `/bootstrap` (§4.3), in either layout. New fixture `test/contract/golden_oci_boot_cmdline.txt`. **Controller side**: the `targetImageURL` pattern and the `targetImageDigestURL` rule in `api/v1beta2`, `controllers/target_image_oci.go`, `controllers/inspector_contract.go`. Inspector side: `CONTRACT_VERSION="v5.3"`, the registry client and the chunked write. |
+| **v5.3** | **OCI image source (#372). Additive; no endpoint, cmdline parameter or §6 field added; existing golden fixtures unchanged.** `beskar7.target` may be `oci://<registry>/<repository>[:<tag>]`, with `beskar7.target-digest` the manifest digest (§5). The inspector resolves the manifest by digest, writes each chunk at its offset, verifies it, and zeroes every range the image does not carry (§8.3). The image uses the neutral names of the [OCI disk image format](oci-disk-image.md) or KubeSwift's, and with the neutral names can be one layer. Anonymous registries only. The controller compares the major and minor of the report's `contractVersion`: a machine with an `oci://` image on an inspector below `v5.3` fails with `InspectorContractUnsupported` (§6) and is never served `/bootstrap` (§4.3), in either layout. New fixture `test/contract/golden_oci_boot_cmdline.txt`. **Controller side**: the `targetImageURL` pattern and the `targetImageDigestURL` rule in `api/v1beta2`, `controllers/target_image_oci.go`, `controllers/inspector_contract.go`. Inspector side: `CONTRACT_VERSION="v5.3"`, the registry client and the chunked write. |
 
 ### 10.2 Clarifications (no version bump)
 
