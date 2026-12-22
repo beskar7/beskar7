@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
@@ -527,6 +528,14 @@ func setupControllers(mgr ctrl.Manager, cfg managerConfig) error {
 		MaxConcurrentHostInspections: cfg.maxConcurrentHostInspections,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create controller %s: %w", "PhysicalHost", err)
+	}
+
+	if err := mgr.Add(&internalmetrics.StateCollector{
+		Reader:   mgr.GetCache(),
+		Registry: ctrlmetrics.Registry,
+		Log:      ctrl.Log.WithName("metrics"),
+	}); err != nil {
+		return fmt.Errorf("unable to add the state metrics collector: %w", err)
 	}
 
 	if cfg.hostPools() {
