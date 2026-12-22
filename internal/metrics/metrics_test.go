@@ -257,23 +257,23 @@ func TestRecordFailureDomains(t *testing.T) {
 func TestRecordError(t *testing.T) {
 	// Record different types of errors
 	RecordError("test-controller", "test-namespace", ErrorTypeConnection)
-	RecordError("test-controller", "test-namespace", ErrorTypeTimeout)
+	RecordError("test-controller", "test-namespace", ErrorTypeTransient)
 	RecordError("test-controller", "test-namespace", ErrorTypeValidation)
 
 	// Verify counters
 	connectionCounter := ControllerErrorsTotal.WithLabelValues("test-controller", "connection", "test-namespace")
-	timeoutCounter := ControllerErrorsTotal.WithLabelValues("test-controller", "timeout", "test-namespace")
+	transientCounter := ControllerErrorsTotal.WithLabelValues("test-controller", "transient", "test-namespace")
 	validationCounter := ControllerErrorsTotal.WithLabelValues("test-controller", "validation", "test-namespace")
 
 	connectionMetric := &dto.Metric{}
-	timeoutMetric := &dto.Metric{}
+	transientMetric := &dto.Metric{}
 	validationMetric := &dto.Metric{}
 
 	if err := connectionCounter.Write(connectionMetric); err != nil {
 		t.Fatalf("Failed to write connection metric: %v", err)
 	}
-	if err := timeoutCounter.Write(timeoutMetric); err != nil {
-		t.Fatalf("Failed to write timeout metric: %v", err)
+	if err := transientCounter.Write(transientMetric); err != nil {
+		t.Fatalf("Failed to write transient metric: %v", err)
 	}
 	if err := validationCounter.Write(validationMetric); err != nil {
 		t.Fatalf("Failed to write validation metric: %v", err)
@@ -282,8 +282,8 @@ func TestRecordError(t *testing.T) {
 	if connectionMetric.GetCounter().GetValue() != 1 {
 		t.Errorf("Expected connection error counter to be 1, got %v", connectionMetric.GetCounter().GetValue())
 	}
-	if timeoutMetric.GetCounter().GetValue() != 1 {
-		t.Errorf("Expected timeout error counter to be 1, got %v", timeoutMetric.GetCounter().GetValue())
+	if transientMetric.GetCounter().GetValue() != 1 {
+		t.Errorf("Expected transient error counter to be 1, got %v", transientMetric.GetCounter().GetValue())
 	}
 	if validationMetric.GetCounter().GetValue() != 1 {
 		t.Errorf("Expected validation error counter to be 1, got %v", validationMetric.GetCounter().GetValue())

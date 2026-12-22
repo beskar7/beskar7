@@ -230,7 +230,6 @@ type ReconciliationOutcome string
 const (
 	ReconciliationOutcomeSuccess  ReconciliationOutcome = "success"
 	ReconciliationOutcomeError    ReconciliationOutcome = "error"
-	ReconciliationOutcomeRequeue  ReconciliationOutcome = "requeue"
 	ReconciliationOutcomeNotFound ReconciliationOutcome = "not_found"
 )
 
@@ -239,10 +238,8 @@ type ErrorType string
 
 const (
 	ErrorTypeTransient  ErrorType = "transient"
-	ErrorTypePermanent  ErrorType = "permanent"
 	ErrorTypeValidation ErrorType = "validation"
 	ErrorTypeConnection ErrorType = "connection"
-	ErrorTypeTimeout    ErrorType = "timeout"
 	ErrorTypeUnknown    ErrorType = "unknown"
 )
 
@@ -252,7 +249,6 @@ type ProvisioningOutcome string
 const (
 	ProvisioningOutcomeSuccess ProvisioningOutcome = "success"
 	ProvisioningOutcomeFailed  ProvisioningOutcome = "failed"
-	ProvisioningOutcomeRetry   ProvisioningOutcome = "retry"
 )
 
 // PowerOperation represents different power operations
@@ -416,8 +412,6 @@ type ConflictReason string
 
 const (
 	ConflictReasonOptimisticLock ConflictReason = "optimistic_lock"
-	ConflictReasonAlreadyClaimed ConflictReason = "already_claimed"
-	ConflictReasonInvalidState   ConflictReason = "invalid_state"
 	ConflictReasonNone           ConflictReason = "none"
 )
 

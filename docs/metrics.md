@@ -31,7 +31,6 @@ These metrics track the overall performance and health of the Beskar7 controller
 **Outcomes:**
 - `success` - Reconciliation completed successfully
 - `error` - Reconciliation failed with an error
-- `requeue` - Reconciliation was requeued for later processing
 - `not_found` - Resource was not found (likely deleted)
 
 #### `beskar7_controller_reconciliation_duration_seconds`
@@ -44,12 +43,10 @@ These metrics track the overall performance and health of the Beskar7 controller
 **Labels:** `controller`, `error_type`, `namespace`  
 **Description:** Total number of errors encountered by controller type.
 
-**Error Types** (all six are defined; the PhysicalHost controller emits `validation`, `connection` and `transient`):
+**Error Types** (the PhysicalHost controller emits `validation`, `connection` and `transient`, the Beskar7Machine controller `transient`, the Beskar7Cluster controller `unknown` or an empty value):
 - `transient` - Temporary errors that may resolve automatically
-- `permanent` - Persistent errors requiring intervention
 - `validation` - Input validation errors
 - `connection` - Network/connectivity errors
-- `timeout` - Operation timeout errors
 - `unknown` - Unclassified errors
 
 ### PhysicalHost Metrics
