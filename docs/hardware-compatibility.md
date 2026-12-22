@@ -17,7 +17,7 @@ A host has to be compatible in two places:
 Beskar7 has no vendor-specific code paths: one code path drives every BMC through a small set of standard Redfish operations on the first `ComputerSystem` it finds:
 
 - **Power management** - `ComputerSystem.Reset` with `On`, `GracefulShutdown`, `ForceOff` and `ForceRestart`
-- **PXE boot override** - `Boot` set to target `Pxe`, enabled `Once`; cleared with enabled `Disabled` and target `None`
+- **PXE boot override** - `Boot` set to target `Pxe`, enabled `Once`, and mode `UEFI` when the BMC reports a mode; cleared with enabled `Disabled` and target `None`
 - **System information** - power state, manufacturer, model, serial, and addresses from `EthernetInterfaces` (with `NetworkInterfaces` as a fallback)
 
 ## Requirements
@@ -84,6 +84,10 @@ are not physical BMCs:
 - **sushy-tools** (a libvirt-backed Redfish emulator) in the maintainers' VM
   lab, for the full loop: claim → PXE → inspect → whole-disk write → callback →
   `Ready` node.
+  If a libvirt domain names its firmware with a manual `<loader>` instead of
+  `firmware='efi'`, the first PXE boot that sets the UEFI mode resets the VM's
+  NVRAM: sushy-tools rebuilds the loader and points the VM at a new NVRAM file
+  made from its template.
 
 Emulators are faithful to the spec, which is exactly why they cannot surface
 the firmware quirks real BMCs have.
@@ -108,10 +112,12 @@ The first field report against a physical BMC was a failure:
 ### Redfish behaviour the code depends on
 
 - **One-time boot override** — Beskar7 sets `BootSourceOverrideEnabled=Once` and
-  relies on firmware to consume it after the provisioning boot. Clearing the
-  override sends both `BootSourceOverrideEnabled=Disabled` and
-  `BootSourceOverrideTarget=None`: strict implementations such as sushy-tools
-  reject `Disabled` alone.
+  relies on firmware to consume it after the provisioning boot. When the BMC
+  reports a `BootSourceOverrideMode`, the same `PATCH` sets it to `UEFI`. If the
+  BMC refuses that `PATCH`, Beskar7 retries without the mode, and the host boots
+  in the mode the BMC has stored. Clearing the override sends both
+  `BootSourceOverrideEnabled=Disabled` and `BootSourceOverrideTarget=None`:
+  strict implementations such as sushy-tools reject `Disabled` alone.
 
 ### Reporting real-hardware results
 
@@ -316,7 +322,7 @@ Submit to: https://github.com/beskar7/beskar7/issues
 |---------|-------------------|
 | **Power control** | `ComputerSystem.Reset` with `On`, `GracefulShutdown`, `ForceOff` or `ForceRestart` |
 | **Power status** | Reads the system's `PowerState` |
-| **Set PXE boot** | Sets `Boot.BootSourceOverrideTarget = Pxe` with `BootSourceOverrideEnabled = Once` |
+| **Set PXE boot** | Sets `Boot.BootSourceOverrideTarget = Pxe` with `BootSourceOverrideEnabled = Once`, and `BootSourceOverrideMode = UEFI` when the BMC reports a mode. Retries without the mode if the BMC refuses it |
 | **Clear boot override** | Sets `BootSourceOverrideEnabled = Disabled` and `BootSourceOverrideTarget = None` |
 | **System info** | Reads manufacturer, model and serial from the system |
 | **Network info** | Reads `EthernetInterfaces`, falling back to `NetworkInterfaces` |
@@ -340,7 +346,7 @@ A: Beskar7 won't work. Consider BMC firmware update or hardware upgrade.
 A: No. Beskar7 drives the BMC only through Redfish.
 
 **Q: Does Beskar7 support Legacy BIOS boot?**
-A: No. When the BMC reports a `BootSourceOverrideMode`, Beskar7 sets the one-time PXE boot to `UEFI`, whatever mode the BMC has stored. The DHCP examples in the [iPXE Setup Guide](ipxe-setup.md) are written for UEFI, and nothing in this repository has been validated on legacy BIOS hosts.
+A: No. When the BMC reports a `BootSourceOverrideMode`, Beskar7 sets the one-time PXE boot to `UEFI`, whatever mode the BMC has stored. If the BMC refuses the mode, the host boots in the stored one. The DHCP examples in the [iPXE Setup Guide](ipxe-setup.md) are written for UEFI, and nothing in this repository has been validated on legacy BIOS hosts.
 
 **Q: What about ARM servers?**
 A: Not supported. The inspector is an `x86_64-unknown-linux-musl` binary, and the iPXE setup examples cover x86_64 UEFI.
