@@ -73,27 +73,3 @@ func (c *gofishClient) SetBootSourcePXE(ctx context.Context) error {
 
 	return nil
 }
-
-// ClearBootSourceOverride disables any pending one-shot or persistent boot source override.
-func (c *gofishClient) ClearBootSourceOverride(ctx context.Context) error {
-	system, err := c.getSystemService(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get system to clear boot source override: %w", err)
-	}
-
-	// Spec-strict BMCs reject Enabled=Disabled without Target=None.
-	boot := schemas.Boot{
-		BootSourceOverrideEnabled: schemas.DisabledBootSourceOverrideEnabled,
-		BootSourceOverrideTarget:  schemas.NoneBootSource,
-	}
-	log.Info("Clearing boot source override")
-	if err := doWithCtx(ctx, func() error {
-		return system.SetBoot(&boot)
-	}); err != nil {
-		log.Error(err, "Failed to clear boot source override")
-		return fmt.Errorf("failed to clear boot source override: %w", err)
-	}
-
-	log.Info("Successfully cleared boot source override")
-	return nil
-}
