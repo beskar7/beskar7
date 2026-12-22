@@ -129,8 +129,8 @@ mode; see [Hardware compatibility](hardware-compatibility.md).
 The Kairos ClusterClasses `beskar7-kairos-k0s` and `beskar7-kairos-k3s` now reject a `controlPlaneEndpoint` change. A
 class you applied from `v0.16.0` doesn't have the rule: apply the class from the `v0.16.1` release again to get it.
 
-Coming from `v0.15.1` or earlier, go straight to `v0.16.1` and follow the sections below, including the CRDs of
-`v0.16.0`, which go before the controller.
+Coming from `v0.15.1` or earlier, go straight to `v0.16.1` and follow the sections below. Apply the CRDs from this
+release before the controller.
 
 ## `v0.15.1` → `v0.16.0`: contract `v5`, `targetImageLayout`, onboarding runs
 
