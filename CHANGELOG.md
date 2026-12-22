@@ -6,6 +6,13 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+
+- **The one-time PXE boot asks for UEFI.** Beskar7 sent the PXE override without `BootSourceOverrideMode`. A BMC
+  with Legacy stored (seen on Supermicro) then tried a legacy PXE boot on a UEFI-only host, the host booted its disk
+  and the run timed out. When the BMC reports a boot mode, the override now sets it to `UEFI`. A BMC that refuses
+  the mode gets the override without it, as before.
+
 ## [v0.16.0] - 2026-12-15
 
 Implements contract `v5`: `Beskar7Machine.spec.targetImageLayout: Generic` provisions cloud images that are not Kairos
