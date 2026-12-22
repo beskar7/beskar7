@@ -32,13 +32,15 @@ unless you ask us not to, and coordinate disclosure timing with you.
 
 ## Supported versions
 
-Only the latest release receives fixes; there is no backport branch. Upgrades
+Fixes land on `main` and ship in the next release. A fix that can't wait for it goes to a `release-X.Y` branch and
+ships as a patch release, as `v0.15.1` and `v0.16.1` did. Upgrades
 within the `v0.4.x` line are additive; `v0.5.0` renames the API to `v1beta2`
 without conversion (see `docs/upgrading.md`).
 
 | Version | Supported |
 |---|---|
-| `v0.16.0` (latest) | ✅ |
+| `v0.16.1` (latest) | ✅ |
+| `v0.16.0` | ✅ |
 | `v0.15.1` | ✅ |
 | `v0.15.0` | ✅ |
 | `v0.14.0` | ✅ |

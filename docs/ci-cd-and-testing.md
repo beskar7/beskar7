@@ -265,8 +265,8 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 
 1. **Create Release Tag**: the current release line is `v0.16.x`. Before 1.0, bump the minor for a release that changes operator-visible behaviour and the patch for the rest; a new minor also needs its `releaseSeries` entry in `metadata.yaml`. Use a `vX.Y.Z` (or `vX.Y.Z-pre`) format the `release.yml` workflow recognises.
    ```bash
-   git tag v0.16.0
-   git push origin v0.16.0
+   git tag v0.16.1
+   git push origin v0.16.1
    ```
 
 2. **Automated Release** - GitHub Actions automatically:

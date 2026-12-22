@@ -33,11 +33,11 @@ kubectl get pods -n cert-manager
 helm repo add beskar7 https://beskar7.github.io/beskar7
 helm repo update
 helm install beskar7 beskar7/beskar7 \
-  --version 0.16.0 \
+  --version 0.16.1 \
   --namespace capb7-system --create-namespace
 ```
 
-The chart version is the release version without the leading `v`. `helm search repo beskar7/beskar7 --versions` lists the published ones. The examples on this page pin `0.16.0`, the current release.
+The chart version is the release version without the leading `v`. `helm search repo beskar7/beskar7 --versions` lists the published ones. The examples on this page pin `0.16.1`, the current release.
 
 
 **Bootstrap URL.** The chart's default `bootstrap.urlBase` follows the release name and namespace: `https://<release>-controller-manager.<namespace>.svc:8082`, the callback Service the chart creates. Override it when hosts must reach the callback server through another address (see below).
@@ -55,7 +55,7 @@ For a real deployment, two things must line up:
 
 ```bash
 helm install beskar7 beskar7/beskar7 \
-  --version 0.16.0 \
+  --version 0.16.1 \
   --namespace capb7-system --create-namespace \
   --set callback.service.type=LoadBalancer \
   --set bootstrap.urlBase=https://beskar7.example.com:8082 \
@@ -96,12 +96,12 @@ A clusterctl install is the kustomize-based install: the `capb7-system` namespac
 
 Each release also ships workload cluster templates for `clusterctl generate cluster`; see [Cluster templates](cluster-templates.md).
 
-To install a build of the current tree instead of a release, run these commands in a checkout of the repository. They publish it into a clusterctl local repository first: `make clusterctl-override VERSION=v0.16.0` writes `~/.cluster-api/overrides/infrastructure-beskar7/v0.16.0/`, and `clusterctl init --infrastructure beskar7:v0.16.0` uses it without touching the network. CI does exactly that on every pull request and runs the smoke suite against the result.
+To install a build of the current tree instead of a release, run these commands in a checkout of the repository. They publish it into a clusterctl local repository first: `make clusterctl-override VERSION=v0.16.1` writes `~/.cluster-api/overrides/infrastructure-beskar7/v0.16.1/`, and `clusterctl init --infrastructure beskar7:v0.16.1` uses it without touching the network. CI does exactly that on every pull request and runs the smoke suite against the result.
 
 ## Install via release manifests
 
 ```bash
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.0/beskar7-manifests-v0.16.0.yaml
+kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.1/beskar7-manifests-v0.16.1.yaml
 ```
 
 This applies CRDs, RBAC, and the controller deployment in a single manifest. The release manifest always uses the `capb7-system` namespace and the default `bootstrap.urlBase`. It is the clusterctl components file with the variables above resolved to their defaults; do not `kubectl apply` `infrastructure-components.yaml` itself — it keeps the `${…}` placeholders for `clusterctl init` to fill in.
