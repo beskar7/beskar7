@@ -28,8 +28,7 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
 
-// reportContractVersionPattern is the contractVersion form a report may declare (contract §6.1).
-// It captures the major and minor numbers.
+// reportContractVersionPattern is the form of a reported contractVersion (contract §6.1), major and minor captured.
 var reportContractVersionPattern = regexp.MustCompile(`^v([0-9]{1,4})(?:\.([0-9]{1,4})(?:\.[0-9]{1,4})?)?$`)
 
 var (

@@ -24,7 +24,8 @@ import (
 )
 
 // ociTargetImagePattern is the oci:// half of the targetImageURL CRD pattern: registry, repository, optional tag.
-var ociTargetImagePattern = regexp.MustCompile(`^oci://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?` +
+var ociTargetImagePattern = regexp.MustCompile(`^oci://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?` +
+	`(:([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?` +
 	`(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?$`)
 
 // validateTargetImageURL checks the target image URL /boot is about to render (contract §5, SEC-7).

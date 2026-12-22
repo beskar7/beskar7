@@ -1711,7 +1711,9 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
     (v5.3): the byte-exact `/boot` render for an `oci://` image, the inputs of
     `golden_boot_cmdline.txt` with an `oci://` target.
     `TestBuildBootIPXEScript_GoldenOCICmdline` (`controllers/contract_test.go`)
-    pins the render to it byte for byte.
+    pins the render to it byte for byte, and
+    `TestGoldenOCIBootCmdline_MatchesProvisioningRender` (`test/contract/`)
+    checks it differs from the provisioning fixture only by the target.
   - [`test/contract/golden_config_drive_artifact.json`](../test/contract/golden_config_drive_artifact.json)
     (v5): the `CIDATA` config drive of §9.5 (placement, size, filesystem,
     partition types, mount options, the three files and the `meta-data` keys).

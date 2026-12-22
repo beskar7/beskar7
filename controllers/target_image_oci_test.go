@@ -41,6 +41,11 @@ var ociImageURLCases = map[string]bool{
 	"oci://ghcr.io/acme/vm-images":                    true,
 	"oci://192.0.2.10:5000/kairos:v1":                 true,
 	"oci://registry/a/b__c/d-e.f:latest":              true,
+	"oci://registry:65535/repo:v1":                    true,
+	"oci://registry:65536/repo:v1":                    false,
+	"oci://registry:70000/repo:v1":                    false,
+	"oci://registry:99999/repo:v1":                    false,
+	"oci://registry:123456/repo:v1":                   false,
 	"oci://registry/repo:" + strings.Repeat("t", 128): true,
 	"oci://registry/repo:" + strings.Repeat("t", 129): false,
 	"oci://":                 false,
@@ -102,9 +107,14 @@ var _ = Describe("oci:// targetImageURL admission rules", func() {
 			s.TargetImageDigestURL = ociTestDigestURL
 		})
 		tmpl := &infrav1.Beskar7MachineTemplate{
-			ObjectMeta: metav1.ObjectMeta{Name: "crd-oci-template", Namespace: "default"},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "crd-oci-template",
+				Namespace: "default",
+			},
 			Spec: infrav1.Beskar7MachineTemplateSpec{
-				Template: infrav1.Beskar7MachineTemplateResource{Spec: m.Spec},
+				Template: infrav1.Beskar7MachineTemplateResource{
+					Spec: m.Spec,
+				},
 			},
 		}
 		Expect(k8sClient.Create(ctx, m, client.DryRunAll)).To(MatchError(ContainSubstring(message)))
@@ -120,7 +130,9 @@ var _ = Describe("oci:// targetImageURL admission rules", func() {
 
 var _ = Describe("Boot GET handler, oci:// target image (contract v5.3)", func() {
 	It("renders the reference and the manifest digest unchanged", func() {
-		testNs := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "boot-oci-test-"}}
+		testNs := &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "boot-oci-test-"},
+		}
 		Expect(k8sClient.Create(ctx, testNs)).To(Succeed())
 		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, testNs)).To(Succeed()) })
 		server := httptest.NewServer(buildBootMux(bootTestConfig()))

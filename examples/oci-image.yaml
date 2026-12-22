@@ -27,5 +27,5 @@ spec:
     spec:
       inspectionImageURL: "https://<boot-server>/inspector"
       targetImageURL: "oci://<registry>/vm-images:noble-24.04"
-      targetImageDigest: "sha256:<sha256-of-the-image>"
+      targetImageDigest: "sha256:<manifest-digest-printed-by-swiftctl>"
       targetImageLayout: Generic

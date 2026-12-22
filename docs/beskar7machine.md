@@ -98,7 +98,7 @@ The image has to be in the format `swiftctl image publish` from [KubeSwift](http
 - **The inspector must be at contract `v5.3` or later.** With an older one the machine fails with `InspectorContractUnsupported` before anything is written to the disk, in either layout.
 - **The host reaches the registry itself**, from the provisioning network, and also any host the registry redirects downloads to, as ghcr.io does.
 
-See [`examples/oci-image.yaml`](../examples/oci-image.yaml), and [inspector contract §8.3](inspector-contract.md#83-oci-image-source-v52) for the wire details.
+See [`examples/oci-image.yaml`](../examples/oci-image.yaml), and [inspector contract §8.3](inspector-contract.md#83-oci-image-source-v53) for the wire details.
 
 ## Naming the digest by URL: `targetImageDigestURL`
 

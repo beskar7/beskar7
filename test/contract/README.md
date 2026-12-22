@@ -115,7 +115,10 @@ The byte-exact `/boot` script for a machine whose `spec.targetImageURL` is an
 changed. `beskar7.target-digest` is the manifest digest there (§8.3), which the
 script does not show. The inspector's cmdline parser must accept it.
 `TestBuildBootIPXEScript_GoldenOCICmdline` (`controllers/contract_test.go`) pins
-the controller's render to it byte for byte.
+the controller's render to it byte for byte, and
+`TestGoldenOCIBootCmdline_MatchesProvisioningRender`
+(`oci_boot_cmdline_test.go`) asserts it differs from the provisioning fixture
+only by the target URL.
 
 ## `golden_config_drive_artifact.json` (contract v5, Generic layout)
 

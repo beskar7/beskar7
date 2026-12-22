@@ -46,14 +46,15 @@ var repoRoot = filepath.Join("..", "..")
 // placeholders fills the <...> markers the examples ask readers to replace
 // with values the API server accepts; anything not listed becomes "example".
 var placeholders = map[string]string{
-	"<bmc-port>":                          "8443",
-	"<sha256-of-the-image>":               strings.Repeat("0", 64),
-	"<64 hex chars>":                      strings.Repeat("0", 64),
-	"<base64 of openssl rand -base64 32>": "ZXhhbXBsZQ==",
-	"<bmc-address>":                       "192.0.2.10",
-	"<bmc-of-cp-01>":                      "192.0.2.11",
-	"<bmc-of-worker-01>":                  "192.0.2.12",
-	"<node-ip>":                           "192.0.2.20",
+	"<bmc-port>":                            "8443",
+	"<sha256-of-the-image>":                 strings.Repeat("0", 64),
+	"<manifest-digest-printed-by-swiftctl>": strings.Repeat("0", 64),
+	"<64 hex chars>":                        strings.Repeat("0", 64),
+	"<base64 of openssl rand -base64 32>":   "ZXhhbXBsZQ==",
+	"<bmc-address>":                         "192.0.2.10",
+	"<bmc-of-cp-01>":                        "192.0.2.11",
+	"<bmc-of-worker-01>":                    "192.0.2.12",
+	"<node-ip>":                             "192.0.2.20",
 }
 
 var placeholderRE = regexp.MustCompile(`<[^<>\n]+>`)

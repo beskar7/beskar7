@@ -692,7 +692,8 @@ func TestBuildBootIPXEScript_GoldenOCICmdline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read golden oci boot cmdline at %s: %v", goldenOCIBootCmdlinePath, err)
 	}
-	if err := validateTargetImageURL(&infrav1.Beskar7MachineSpec{TargetImageURL: goldenOCITargetImageURL}); err != nil {
+	spec := &infrav1.Beskar7MachineSpec{TargetImageURL: goldenOCITargetImageURL}
+	if err := validateTargetImageURL(spec); err != nil {
 		t.Fatalf("the golden target is not one /boot renders: %v", err)
 	}
 
@@ -711,7 +712,8 @@ func TestBuildBootIPXEScript_GoldenOCICmdline(t *testing.T) {
 	})
 
 	if got != string(golden) {
-		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n--- got ---\n%q\n--- want ---\n%q",
+		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n"+
+			"--- got ---\n%q\n--- want ---\n%q",
 			goldenOCIBootCmdlinePath, got, string(golden))
 	}
 }

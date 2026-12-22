@@ -136,11 +136,7 @@ const (
 	// machine's bootstrap data Secret names a format other than cloud-config,
 	// which its config drive cannot place. The bootstrap config has to change.
 	BootstrapFormatUnsupportedReason string = "BootstrapFormatUnsupported"
-	// InspectorContractUnsupportedReason (terminal) indicates that the machine
-	// needs a newer inspector than the one whose report it got: v5 for
-	// targetImageLayout Generic, v5.3 for an oci:// targetImageURL. The host is
-	// not deployed and /bootstrap is never served for the run. Upgrade the
-	// inspector image.
+	// InspectorContractUnsupportedReason (terminal) indicates an inspector contract too old for the machine.
 	InspectorContractUnsupportedReason string = "InspectorContractUnsupported"
 	// InvalidMachineHostnameReason (terminal) indicates that a Generic machine's
 	// owner Machine name is not a single DNS label, so it cannot be the Node's hostname.
@@ -245,7 +241,7 @@ type Beskar7MachineSpec struct {
 	// informational and is never resolved. The registry must allow anonymous
 	// pulls. It needs an inspector at contract v5.3 or later.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Pattern="^(https?://[^\\s]+|oci://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?)$"
+	// +kubebuilder:validation:Pattern="^(https?://[^\\s]+|oci://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?)$"
 	TargetImageURL string `json:"targetImageURL"`
 
 	// TargetImageDigest is the expected SHA-256 digest of the bytes at

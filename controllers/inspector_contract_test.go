@@ -83,9 +83,9 @@ func TestInspectorRequirement_MetBy(t *testing.T) {
 		"v4.5":         {version: contractV45},
 		"v4.9":         {version: "v4.9"},
 		"v5":           {version: contractV5, generic: true},
-		"v5.1":         {version: "v5.1", generic: true},
+		"v5.1":         {version: contractV51, generic: true},
 		"v5.1.9":       {version: "v5.1.9", generic: true},
-		"v5.2":         {version: "v5.2", generic: true},
+		"v5.2":         {version: contractV52, generic: true},
 		"v5.2.9":       {version: "v5.2.9", generic: true},
 		"v5.3":         {version: contractV53, generic: true, oci: true},
 		"v5.3.1":       {version: "v5.3.1", generic: true, oci: true},
@@ -159,13 +159,23 @@ func TestValidateInspectionReport_FailsAGenericMachineOnAnOldInspector(t *testin
 }
 
 func TestValidateInspectionReport_FailsAnOCIMachineOnAnOldInspector(t *testing.T) {
-	for _, layout := range []infrav1.TargetImageLayout{infrav1.TargetImageLayoutKairos, infrav1.TargetImageLayoutGeneric} {
-		for _, version := range []string{"", contractV45, contractV5, "v5.1", "v5.2"} {
+	const wantMessage = "oci:// targetImageURL needs an inspector at contract v5.3"
+	layouts := []infrav1.TargetImageLayout{
+		infrav1.TargetImageLayoutKairos,
+		infrav1.TargetImageLayoutGeneric,
+	}
+	for _, layout := range layouts {
+		for _, version := range []string{"", contractV45, contractV5, contractV51, contractV52} {
 			t.Run(string(layout)+" contractVersion "+version, func(t *testing.T) {
 				g := NewWithT(t)
 				b7m, _ := layoutTestMachines(layout)
 				b7m.Spec.TargetImageURL = ociTestImageURL
-				host := &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: "oci-host", Namespace: b7m.Namespace}}
+				host := &infrav1.PhysicalHost{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "oci-host",
+						Namespace: b7m.Namespace,
+					},
+				}
 				host.Status.InspectionReport = &infrav1.InspectionReport{ContractVersion: version}
 
 				result, err := (&Beskar7MachineReconciler{}).validateInspectionReport(t.Context(), ctrl.Log, b7m, host)
@@ -174,7 +184,7 @@ func TestValidateInspectionReport_FailsAnOCIMachineOnAnOldInspector(t *testing.T
 				g.Expect(isTerminallyFailed(b7m)).To(BeTrue())
 				g.Expect(b7m.Status.Conditions).To(ContainElement(And(
 					HaveField("Reason", infrav1.InspectorContractUnsupportedReason),
-					HaveField("Message", ContainSubstring("oci:// targetImageURL needs an inspector at contract v5.3")),
+					HaveField("Message", ContainSubstring(wantMessage)),
 				)))
 			})
 		}
@@ -291,7 +301,7 @@ var _ = Describe("Bootstrap GET handler, Generic layout gate (contract v5 §4.3)
 
 	It("never serves an OCI machine to an inspector that declared less than v5.3", func() {
 		setOCIImage()
-		setReport(infrav1.InspectionPhaseComplete, contractV5)
+		setReport(infrav1.InspectionPhaseComplete, contractV52)
 		Expect(serve().Code).To(Equal(http.StatusNotFound))
 	})
 
