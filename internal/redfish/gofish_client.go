@@ -418,27 +418,6 @@ func (c *gofishClient) ForcePowerOff(ctx context.Context) error {
 	return nil
 }
 
-// SetBootSourcePXE configures the system to boot from PXE/network for iPXE.
-func (c *gofishClient) SetBootSourcePXE(ctx context.Context) error {
-	system, err := c.getSystemService(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get system to set PXE boot: %w", err)
-	}
-
-	boot := schemas.Boot{
-		BootSourceOverrideTarget:  schemas.PxeBootSource,
-		BootSourceOverrideEnabled: schemas.OnceBootSourceOverrideEnabled,
-	}
-	log.Info("Attempting to set boot source override to PXE", "target", boot.BootSourceOverrideTarget, "enabled", boot.BootSourceOverrideEnabled)
-	if err := doWithCtx(ctx, func() error { return system.SetBoot(&boot) }); err != nil {
-		log.Error(err, "Failed to set boot source override to PXE")
-		return fmt.Errorf("failed to set boot source override to PXE: %w", err)
-	}
-
-	log.Info("Successfully set boot source to PXE")
-	return nil
-}
-
 // ClearBootSourceOverride disables any pending one-shot or persistent boot
 // source override so the next claimant is not surprised by a stale PXE-once
 // setting left from the previous provisioning run.
