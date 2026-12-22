@@ -14,7 +14,7 @@ The [latest release](https://github.com/beskar7/beskar7/releases/latest) and the
 
 Work with an open pull request:
 
-- **Target images from an OCI registry** (contract v5.2): [#372](https://github.com/beskar7/beskar7/issues/372),
+- **Target images from an OCI registry** (contract v5.3): [#372](https://github.com/beskar7/beskar7/issues/372),
   with draft pull requests in both repositories
   ([#471](https://github.com/beskar7/beskar7/pull/471),
   [beskar7-inspector#106](https://github.com/beskar7/beskar7-inspector/pull/106)).

@@ -95,7 +95,7 @@ The image has to be in the format `swiftctl image publish` from [KubeSwift](http
 - **The digest picks the image, not the tag.** `targetImageDigest` is the digest of the manifest, which `swiftctl` prints as `digest:`. The tag is there for people to read. Moving it changes nothing. A reference with a digest in it (`@sha256:...`) is refused.
 - **`targetImageDigestURL` cannot be used** with an `oci://` image.
 - **The registry must allow anonymous pulls.** There is no way to give the inspector registry credentials. The registry may speak plain HTTP, since the digest is what vouches for the image.
-- **The inspector must be at contract `v5.2` or later.** With an older one the machine fails with `InspectorContractUnsupported` before anything is written to the disk, in either layout.
+- **The inspector must be at contract `v5.3` or later.** With an older one the machine fails with `InspectorContractUnsupported` before anything is written to the disk, in either layout.
 - **The host reaches the registry itself**, from the provisioning network, and also any host the registry redirects downloads to, as ghcr.io does.
 
 See [`examples/oci-image.yaml`](../examples/oci-image.yaml), and [inspector contract §8.3](inspector-contract.md#83-oci-image-source-v52) for the wire details.
@@ -256,7 +256,7 @@ A terminal failure is `status.phase: Failed`, `status.ready: false`, and the `In
 | Reason | Trigger |
 |---|---|
 | `BootstrapDataUnavailable` | The Secret named by `Machine.Spec.Bootstrap.DataSecretName` does not exist. Checked only until the machine is provisioned. |
-| `InspectorContractUnsupported` | The inspection report declared no `contractVersion`, or one too old for the machine: below `v5` for `targetImageLayout: Generic`, below `v5.2` for an `oci://` `targetImageURL`. That inspector cannot deploy it, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
+| `InspectorContractUnsupported` | The inspection report declared no `contractVersion`, or one too old for the machine: below `v5` for `targetImageLayout: Generic`, below `v5.3` for an `oci://` `targetImageURL`. That inspector cannot deploy it, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
 | `BootstrapFormatUnsupported` | A `targetImageLayout: Generic` machine's bootstrap data Secret has a `format` key naming something other than `cloud-config` (for example `ignition`), which the config drive cannot place. Checked only until the machine is provisioned. `Kairos` machines are not checked. |
 | `InvalidMachineHostname` | A `targetImageLayout: Generic` machine's owner `Machine` name is not a single DNS label (lowercase alphanumerics and `-`, at most 63 bytes, no dots), so it cannot be the host's `local-hostname`. Raised before any host is claimed. Rename the `Machine` (for example the `MachineDeployment`) and roll it. |
 | `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, disk, or PCI devices). |

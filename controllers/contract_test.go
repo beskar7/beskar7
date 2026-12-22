@@ -591,7 +591,7 @@ const (
 	goldenGenericTargetImageURL  = "http://images.example.invalid/generic.raw"
 	goldenGenericMachine         = "machine-01"
 
-	// goldenOCIBootCmdlinePath is the byte-exact /boot render of a machine on an OCI image (contract v5.2).
+	// goldenOCIBootCmdlinePath is the byte-exact /boot render of a machine on an OCI image (contract v5.3).
 	goldenOCIBootCmdlinePath = "../test/contract/golden_oci_boot_cmdline.txt"
 	goldenOCITargetImageURL  = "oci://registry.example.invalid/images/kairos:v1"
 )

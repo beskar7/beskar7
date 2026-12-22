@@ -38,7 +38,7 @@ var (
 	// powerOffHandoffMinContract is the first inspector contract that powers the host off after /provisioned (§4.4).
 	powerOffHandoffMinContract = contractVersion{major: 5, minor: 2}
 	// ociTargetImageMinContract is the first inspector contract that writes an image from an OCI registry (§8.3).
-	ociTargetImageMinContract = contractVersion{major: 5, minor: 2}
+	ociTargetImageMinContract = contractVersion{major: 5, minor: 3}
 )
 
 // recordableContractVersion is the report's contractVersion when it has the §6.1 form, else "", so status never
@@ -109,7 +109,7 @@ func (v contractVersion) atLeast(oldest contractVersion) bool {
 	return v.minor >= oldest.minor
 }
 
-// String renders v the way the contract names its versions: v5, v5.2.
+// String renders v the way the contract names its versions: v5, v5.3.
 func (v contractVersion) String() string {
 	if v.minor == 0 {
 		return fmt.Sprintf("v%d", v.major)

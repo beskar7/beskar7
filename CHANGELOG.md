@@ -54,11 +54,11 @@ working for what they already did.
   keys go. A new claim takes a host without a hook first. If a hook comes after a run's credentials were minted,
   Beskar7 retires them, and a claimed host loses its boot nonce when its inspection boot fails or is held before it
   was sent, so `/boot` serves a held host nothing (#475). See [Holding a boot](docs/physicalhost.md#holding-a-boot).
-- **Target images from an OCI registry (#372, contract `v5.2`).** `Beskar7Machine.spec.targetImageURL` takes
+- **Target images from an OCI registry (#372, contract `v5.3`).** `Beskar7Machine.spec.targetImageURL` takes
   `oci://<registry>/<repository>[:<tag>]` for a raw disk image published with KubeSwift's `swiftctl image publish`, in
   both layouts. `targetImageDigest` is then the manifest digest and the tag is informational. Empty parts of the disk
   are not stored or downloaded. The registry must allow anonymous pulls, and `targetImageDigestURL` cannot be used. It
-  needs an inspector at contract `v5.2`: with an older one the machine fails with `InspectorContractUnsupported` before
+  needs an inspector at contract `v5.3`: with an older one the machine fails with `InspectorContractUnsupported` before
   anything is written. `http(s)` images work as before with any inspector. The Kairos ClusterClasses' `image.url`
   variable takes `oci://` too. See
   [Images from an OCI registry](docs/beskar7machine.md#images-from-an-oci-registry-oci).

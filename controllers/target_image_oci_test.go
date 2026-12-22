@@ -118,7 +118,7 @@ var _ = Describe("oci:// targetImageURL admission rules", func() {
 	})
 })
 
-var _ = Describe("Boot GET handler, oci:// target image (contract v5.2)", func() {
+var _ = Describe("Boot GET handler, oci:// target image (contract v5.3)", func() {
 	It("renders the reference and the manifest digest unchanged", func() {
 		testNs := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "boot-oci-test-"}}
 		Expect(k8sClient.Create(ctx, testNs)).To(Succeed())

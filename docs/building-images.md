@@ -150,7 +150,7 @@ spec:
   targetImageDigest: "sha256:<the printed digest>"
 ```
 
-This needs an inspector at contract `v5.2` or later. See
+This needs an inspector at contract `v5.3` or later. See
 [Images from an OCI registry](beskar7machine.md#images-from-an-oci-registry-oci).
 
 ## k0s: the start gate

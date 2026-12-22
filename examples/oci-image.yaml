@@ -8,7 +8,7 @@
 # the image; the tag is informational.
 #
 # It needs:
-#   - an inspector at contract v5.2 or later. With an older one the machine
+#   - an inspector at contract v5.3 or later. With an older one the machine
 #     fails with InspectorContractUnsupported and the disk is not touched;
 #   - a registry that allows anonymous pulls and that the hosts can reach from
 #     the provisioning network. Plain HTTP is fine.

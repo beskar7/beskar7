@@ -138,7 +138,7 @@ const (
 	BootstrapFormatUnsupportedReason string = "BootstrapFormatUnsupported"
 	// InspectorContractUnsupportedReason (terminal) indicates that the machine
 	// needs a newer inspector than the one whose report it got: v5 for
-	// targetImageLayout Generic, v5.2 for an oci:// targetImageURL. The host is
+	// targetImageLayout Generic, v5.3 for an oci:// targetImageURL. The host is
 	// not deployed and /bootstrap is never served for the run. Upgrade the
 	// inspector image.
 	InspectorContractUnsupportedReason string = "InspectorContractUnsupported"
@@ -240,10 +240,10 @@ type Beskar7MachineSpec struct {
 	// OS image.
 	//
 	// An oci://<registry>/<repository>[:<tag>] URL names a raw disk image stored
-	// as a chunked OCI artifact (contract v5.2 §8.3). TargetImageDigest is then the
+	// as a chunked OCI artifact (contract v5.3 §8.3). TargetImageDigest is then the
 	// digest of the image's manifest, and is what selects it: the tag is
 	// informational and is never resolved. The registry must allow anonymous
-	// pulls. It needs an inspector at contract v5.2 or later.
+	// pulls. It needs an inspector at contract v5.3 or later.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Pattern="^(https?://[^\\s]+|oci://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?)$"
 	TargetImageURL string `json:"targetImageURL"`
