@@ -45,7 +45,9 @@ type bootBMC struct {
 	storedMode string
 	// rejectMode makes a PATCH that sets the mode fail with 400.
 	rejectMode bool
-	patches    []map[string]any
+	// rejectAll makes every PATCH fail with 400.
+	rejectAll bool
+	patches   []map[string]any
 }
 
 func (b *bootBMC) handler(t *testing.T) http.Handler {
@@ -114,6 +116,10 @@ func (b *bootBMC) patch(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	b.patches = append(b.patches, req.Boot)
 	b.mu.Unlock()
 
+	if b.rejectAll {
+		http.Error(w, "boot override is read-only", http.StatusBadRequest)
+		return
+	}
 	if _, ok := req.Boot[bootBMCModeField]; ok && b.rejectMode {
 		http.Error(w, "BootSourceOverrideMode is read-only", http.StatusBadRequest)
 		return
@@ -252,5 +258,24 @@ func TestSetBootSourcePXE_ModeRefusedRetriesWithoutMode(t *testing.T) {
 	}
 	if withMode == 0 {
 		t.Errorf("want a first PATCH with the UEFI mode, got %v", patches)
+	}
+}
+
+func TestSetBootSourcePXE_BothPatchesRefusedReturnsError(t *testing.T) {
+	t.Parallel()
+
+	patches, err := setBootSourcePXEAgainst(t, &bootBMC{storedMode: bootBMCModeLegacy, rejectAll: true})
+	if err == nil {
+		t.Fatal("SetBootSourcePXE: want an error when the BMC refuses both PATCHes, got nil")
+	}
+	if len(patches) != 2 {
+		t.Fatalf("want 2 PATCHes, got %d: %v", len(patches), patches)
+	}
+
+	if got := patches[0][bootBMCModeField]; got != bootBMCModeUEFI {
+		t.Errorf("first PATCH mode: want %q, got %v", bootBMCModeUEFI, got)
+	}
+	if got, ok := patches[1][bootBMCModeField]; ok {
+		t.Errorf("second PATCH: want no mode, got %v", got)
 	}
 }
