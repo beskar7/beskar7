@@ -33,11 +33,11 @@ kubectl get pods -n cert-manager
 helm repo add beskar7 https://beskar7.github.io/beskar7
 helm repo update
 helm install beskar7 beskar7/beskar7 \
-  --version 0.16.0 \
+  --version 0.16.1 \
   --namespace capb7-system --create-namespace
 ```
 
-The chart version is the release version without the leading `v`. `helm search repo beskar7/beskar7 --versions` lists the published ones. The examples on this page pin `0.16.0`, the current release.
+The chart version is the release version without the leading `v`. `helm search repo beskar7/beskar7 --versions` lists the published ones. The examples on this page pin `0.16.1`, the current release.
 
 
 **Bootstrap URL.** The chart's default `bootstrap.urlBase` is `https://<fullname>-controller-manager.<namespace>.svc:8082`, the callback Service the chart creates, where `<fullname>` is `fullnameOverride` (default `capb7`): `https://capb7-controller-manager.capb7-system.svc:8082` for the commands on this page. Override it when hosts must reach the callback server through another address (see below).
@@ -55,7 +55,7 @@ For a real deployment, two things must line up:
 
 ```bash
 helm install beskar7 beskar7/beskar7 \
-  --version 0.16.0 \
+  --version 0.16.1 \
   --namespace capb7-system --create-namespace \
   --set callback.service.type=LoadBalancer \
   --set bootstrap.urlBase=https://beskar7.example.com:8082 \
@@ -101,7 +101,7 @@ To install a build of the current tree instead of a release, publish it into a c
 ## Install via release manifests
 
 ```bash
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.0/beskar7-manifests-v0.16.0.yaml
+kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.1/beskar7-manifests-v0.16.1.yaml
 ```
 
 This applies CRDs, RBAC, and the controller deployment in a single manifest. The release manifest always uses the `capb7-system` namespace and the default `bootstrap.urlBase`. It is the clusterctl components file with the variables above resolved to their defaults; do not `kubectl apply` `infrastructure-components.yaml` itself — it keeps the `${…}` placeholders for `clusterctl init` to fill in.
@@ -150,7 +150,7 @@ What a release signs, and with which identity:
 |---|---|---|
 | Container images (`manager`, `mock-redfish`, `mock-inspector`) | keyless [cosign](https://docs.sigstore.dev/) signature | `v0.4.0-alpha.9` and later |
 | SPDX SBOM of the manager image | signed cosign attestation on the image; the same SBOM is the `sbom.spdx.json` asset | `v0.4.0-alpha.9` and later |
-| `checksums.txt` (SHA-256 of the manifests, `metadata.yaml` and the templates) | keyless cosign bundle, `checksums.txt.cosign.bundle` | releases after `v0.16.0`; earlier `checksums.txt` files are not signed |
+| `checksums.txt` (SHA-256 of the manifests, `metadata.yaml` and the templates) | keyless cosign bundle, `checksums.txt.cosign.bundle` | releases after `v0.16.1`; earlier `checksums.txt` files are not signed |
 | Build provenance (SLSA) | none: the images are built without a provenance attestation | none |
 
 Keyless signing binds each signature to the release workflow run that made it; there is no long-lived key. The
@@ -161,7 +161,7 @@ Images up to `v0.4.0-alpha.8` were not signed, so they do not verify; that is ex
 Verify an image before deploying it (`v0.13.0` and later):
 
 ```bash
-TAG=v0.16.0
+TAG=v0.16.1
 IMAGE=ghcr.io/beskar7/manager:$TAG
 IDENTITY=https://github.com/beskar7/beskar7/.github/workflows/release.yml@refs/tags/$TAG
 

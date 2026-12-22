@@ -78,7 +78,7 @@ args:
 - --deployment-timeout=20m            # default 20m: how long a host may stay Deploying
 - --cleaning-timeout=20m              # default 20m; must stay below 30m
 - --onboarding-timeout=10m            # default 10m
-# After v0.16.0 only; a v0.16.0 manager exits on this unknown flag:
+# After v0.16.1 only; a v0.16.0 or v0.16.1 manager exits on this unknown flag:
 # - --max-concurrent-host-inspections=5 # default 5: onboarding runs at once; 0 = no cap
 - --max-concurrent-reconciles=4       # default 1; raise for larger fleets
 # Scope informers to specific namespaces. Empty (default) watches all.
@@ -89,7 +89,7 @@ args:
 
 Other flags: `--bmc-proxy` (Helm: `bmcProxy`; the one `http(s)://` proxy every BMC connection goes through, empty means direct; see [Reaching BMCs through a proxy](security/configuration.md#reaching-bmcs-through-a-proxy)), `--controllers` (`all` by default; `none` runs a callback-only instance, see [iPXE setup](ipxe-setup.md)), `--bootstrap-url-base`, `--inspection-port` and `--metrics-bind-address`.
 
-After v0.16.0, `--max-concurrent-host-inspections` caps the onboarding runs in progress at once, so registering many hosts together does not boot them all into the inspector together (see [Onboarding cap](physicalhost.md#onboarding-cap)).
+After v0.16.1, `--max-concurrent-host-inspections` caps the onboarding runs in progress at once, so registering many hosts together does not boot them all into the inspector together (see [Onboarding cap](physicalhost.md#onboarding-cap)).
 
 `--max-concurrent-reconciles` sets the worker count of the `Beskar7Machine`, `Beskar7Cluster`, `PhysicalHost` and Node providerID controllers (default `1`, matching controller-runtime). There is no `--reconciliation-interval` flag; per-resource requeue intervals are encoded in the controllers (steady-state `PhysicalHost` resync is 5 minutes).
 
