@@ -64,6 +64,7 @@ power off).
 | Server | BMC (firmware) | Boot (BIOS) | Boot NIC | Disk | Beskar7 | Inspector |
 |---|---|---|---|---|---|---|
 | Gigabyte MC13-LE1-000, AMD Ryzen 5 7600X | AMI MegaRAC SP-X (`13.06.16`) | UEFI, AMI Aptio (`R14`), one-time PXE override | Intel X710 10GBASE-T (`i40e`) | NVMe | `v0.15.1` | `v0.7.0` |
+| Supermicro SYS-6029TP-H-EI012, 2x Intel Xeon Gold 6150 | Supermicro BMC (`01.74.14`, Redfish `1.8.0`) | UEFI, Supermicro BIOS (`4.3`), one-time PXE override | Intel 10 GbE (`i40e`) | NVMe (ADATA SX8200PNP) | `v0.16.1` | `v0.8.0` |
 
 Not tested on this hardware: Redfish virtual media.
 
@@ -161,7 +162,7 @@ controller should name a driver from that list.
 
 The inspector has been boot-tested on QEMU's emulated hardware: NVMe, AHCI, PIIX,
 PVSCSI and MegaRAID controllers, and igb, e1000e, e1000, vmxnet3 and virtio NICs.
-On physical hardware, only `i40e` (Intel X710) and NVMe have run, on the host in
+On physical hardware, only `i40e` and NVMe have run, on the hosts in
 [Tested hardware](#tested-hardware). The other drivers are the kernel's upstream
 drivers and **have not been validated on physical hardware**, and nor has
 firmware loading on a real card. Pilot on a few hosts first.
