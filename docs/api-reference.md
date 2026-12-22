@@ -175,8 +175,10 @@ The report is an array-of-structs shape — never a single flat object. Source: 
 | `systemUUID` | string | SMBIOS system UUID. |
 | `bootMACAddress` | string | MAC of the NIC the inspector brought up. |
 | `targetDisk` | string | Disk the inspector would write the image to. |
+| `pciDevices` | `[]PCIDevice` | *After v0.16.0.* Every PCI function of the host, bridges and SR-IOV virtual functions included, sorted by address (at most 2048). Missing from an inspector older than contract `v5.1`. `[]` means the inspector found none or could not read them, or the controller discarded the list. |
+| `pciDevicesError` | string | *After v0.16.0.* Why the controller discarded the list the inspector sent: the contract rule it broke and the first bad entry. |
 
-The last four come from contract `v4.5` and are optional: an older inspector doesn't send them, and a value the inspector can't determine is left out. They are stored as the inspector reports them. The contract (§6.1) asks for a lower-case 36-character UUID, a MAC from `nics[]` and a disk from `disks[]`, but the controller doesn't check that.
+`contractVersion`, `systemUUID`, `bootMACAddress` and `targetDisk` come from contract `v4.5` and are optional: an older inspector doesn't send them, and a value the inspector can't determine is left out. They are stored as the inspector reports them. The contract (§6.1) asks for a lower-case 36-character UUID, a MAC from `nics[]` and a disk from `disks[]`, but the controller doesn't check that.
 
 `CPUInfo`: `id`, `vendor`, `model`, `cores`, `threads`, `frequency`.
 
@@ -185,6 +187,8 @@ The last four come from contract `v4.5` and are optional: an older inspector doe
 `DiskInfo`: `name`, `model`, `sizeGB` (int32), `type` (`SSD`/`HDD`/`NVMe`), `serialNumber`.
 
 `NICInfo`: `name`, `macAddress`, `driver`, `speed`, `ipAddresses` (`[]string`).
+
+`PCIDevice`: `address` (`0000:17:00.0`), `vendorID` and `deviceID` (4 hex digits), `classCode` (6 hex digits: class, subclass, programming interface), `numaNode` (int32, `-1` when unknown). Hex is lower case without `0x`.
 
 #### `BootstrapStatus`
 
@@ -322,7 +326,10 @@ kind: Beskar7Machine
 | `minCPUCores` | int32 | Minimum CPU cores summed across all CPUs (`>= 1`). |
 | `minMemoryGB` | int32 | Minimum installed memory in decimal GB summed across all DIMMs (`>= 1`). The capacity parser accepts `GB`/`GiB`/`MB`/`MiB`/`TB`/`TiB`. |
 | `minDiskGB` | int32 | Minimum disk space summed across all disks (`>= 1`). |
-| `matchAt` | string | `Inspection` (default) or `Claim`. `Inspection` checks the minimums only against the claim run's own inspection report. `Claim` additionally claims only a host that already holds an inspection report meeting them; a host without one, or with one that falls short, is skipped and the machine waits with `NoMatchingPhysicalHost` (not terminal). No effect while no minimum is set. See [Beskar7Machine → Matching hardware at claim](beskar7machine.md#matching-hardware-at-claim-hardwarerequirementsmatchat-claim). |
+| `pciDevices` | `[]PCIDeviceRequirement` | *After v0.16.0.* PCI devices the host must have, at most 16 entries, every one of which must be met. Needs an inspector at contract `v5.1` or later. See [PCI devices](beskar7machine.md#pci-device-requirement). |
+| `matchAt` | string | `Inspection` (default) or `Claim`. `Inspection` checks the minimums only against the claim run's own inspection report. `Claim` additionally claims only a host that already holds an inspection report meeting them; a host without one, or with one that falls short, is skipped and the machine waits with `NoMatchingPhysicalHost` (not terminal). No effect while no requirement is set. See [Beskar7Machine → Matching hardware at claim](beskar7machine.md#matching-hardware-at-claim-hardwarerequirementsmatchat-claim). |
+
+`PCIDeviceRequirement`: `vendorID` and `deviceID` (4 lower-case hex digits), `classCode` (a prefix of 2, 4 or 6 lower-case hex digits) and `minCount` (int32, required, `>= 1`). At least one of the first three must be set, and a device counts when it matches every one that is.
 
 If the inspection report does not meet any of these, the controller marks the machine terminally failed: `status.phase = Failed`, `status.ready = false`, and the `InfrastructureReady` condition `False` with reason `HardwareRequirementsNotMet` (message carries the specific shortfall). This holds with `matchAt: Claim` too: the claim run's own fresh report is always validated. This is terminal — operator must lower requirements, allocate to different hardware, or delete-and-recreate.
 

@@ -164,7 +164,9 @@ A report outlives the claim that produced it: releasing a host clears the run st
 
 When no host qualifies the machine waits, which is **not** terminal: `PhysicalHostAssociated=False` with reason `NoMatchingPhysicalHost` and a requeue every minute, sooner when a host becomes `Available`. The message names the hardware constraint and says how many `Available` hosts were skipped for having no report, and how many for a report that falls short. An empty inventory reports `NoMatchingPhysicalHost` too, with the same constraint named, so the reason does not change when the first host appears.
 
-The claim run's own fresh report is still validated after inspection, and a miss there stays terminal: hardware can change between runs. `minDiskGB` keeps its meaning (the sum over all inspected disks; see [Disk capacity requirement](#disk-capacity-requirement)). `matchAt: Claim` does nothing while none of the three minimums is set.
+The claim run's own fresh report is still validated after inspection, and a miss there stays terminal: hardware can change between runs. `minDiskGB` keeps its meaning (the sum over all inspected disks; see [Disk capacity requirement](#disk-capacity-requirement)). `matchAt: Claim` does nothing while no minimum and no `pciDevices` entry is set.
+
+A `pciDevices` entry filters the claim too, so a host whose stored report lists no PCI devices is skipped. That includes every report stored before the upgrade to a controller and an inspector that handle `pciDevices`: inspect those hosts again, for example with a new [onboarding request](physicalhost.md#onboarding).
 
 ## Reconcile flow
 
@@ -236,7 +238,7 @@ A terminal failure is `status.phase: Failed`, `status.ready: false`, and the `In
 | `InspectorContractUnsupported` | A `targetImageLayout: Generic` machine's inspection report declared no `contractVersion`, or one below `v5`. That inspector cannot write the config drive, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
 | `BootstrapFormatUnsupported` | A `targetImageLayout: Generic` machine's bootstrap data Secret has a `format` key naming something other than `cloud-config` (for example `ignition`), which the config drive cannot place. Checked only until the machine is provisioned. `Kairos` machines are not checked. |
 | `InvalidMachineHostname` | A `targetImageLayout: Generic` machine's owner `Machine` name is not a single DNS label (lowercase alphanumerics and `-`, at most 63 bytes, no dots), so it cannot be the host's `local-hostname`. Raised before any host is claimed. Rename the `Machine` (for example the `MachineDeployment`) and roll it. |
-| `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, or disk). |
+| `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, disk, or PCI devices). |
 | `InvalidHostSelector` | `spec.hostSelector` cannot be parsed (for example an unknown `matchExpressions` operator). It can never match; fix the template and roll the machine. |
 | `InspectionTimedOut` | No inspection report received within the inspection timeout (default 10 min; `--inspection-timeout` flag). |
 | `InspectionFailed` | The claimed `PhysicalHost` has `Status.InspectionPhase = Failed`. No controller writes that value today, so a failed inspection ends as `InspectionTimedOut` instead. Check the host's `Status` and serial console. |
@@ -429,6 +431,36 @@ disk in the inspection report. For example, two 100 GB disks satisfy
 `minDiskGB: 150`, even though neither disk can hold a 150 GB image. The inspector
 writes the image to one disk; this field does not check the capacity of that
 target disk. There is currently no separate target-disk size requirement.
+
+## PCI device requirement
+
+*After v0.16.0.* `spec.hardwareRequirements.pciDevices` asks for PCI devices, such as GPUs or DPUs, by the raw IDs in the
+inspection report. It needs an inspector at contract `v5.1` or later.
+
+```yaml
+spec:
+  hardwareRequirements:
+    pciDevices:
+      - vendorID: "10de"     # NVIDIA
+        classCode: "0302"    # 3D controllers, any programming interface
+        minCount: 2
+      - vendorID: "15b3"     # Mellanox
+        deviceID: "101d"     # ConnectX-6 Dx
+        minCount: 1
+```
+
+- A device counts for an entry when it matches every field the entry sets. `vendorID` and `deviceID` match exactly;
+  `classCode` is a prefix of 2, 4 or 6 digits. All are lower-case hex without `0x`; quote them, since YAML reads
+  `0302` as a number.
+- Every entry must be met. Entries are counted apart, so one device can count towards several.
+- The report lists PCI functions, not cards. A GPU often has an audio function with the same vendor ID, and a two-port
+  NIC has two functions, so set `classCode` or `deviceID` too, not only `vendorID`. SR-IOV virtual functions count.
+- `lspci -nn` on a host prints the class, vendor and device IDs.
+
+A report that lists no PCI devices fails every entry with `report lists no PCI devices`, because it says nothing about
+the hardware: the inspector is older than `v5.1`, could not read the devices, or sent a list that breaks the contract.
+In the last case the message adds why the list was discarded, and so does
+`PhysicalHost.status.inspectionReport.pciDevicesError`.
 
 ## Example
 

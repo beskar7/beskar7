@@ -56,9 +56,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Contract `v5.1`: PCI devices in the inspection report (#345).** The report gains a `pciDevices` list: every
   PCI function, bridges and SR-IOV virtual functions included, as raw hex `vendorID`, `deviceID` and `classCode` with
   its `numaNode`, so GPUs, DPUs and accelerators can be told apart. The inspector always sends it, as `[]` when there
-  are none or they cannot be read. The controller decodes the field; recording it in `status.inspectionReport` and
-  matching on it in `hardwareRequirements` come in a later release. Additive: older inspectors keep working. See
+  are none or they cannot be read. Additive: older inspectors keep working. See
   [`docs/inspector-contract.md`](docs/inspector-contract.md) §6.
+- **Require PCI devices, such as GPUs or DPUs (#345).** `Beskar7Machine.spec.hardwareRequirements.pciDevices` asks for a
+  `minCount` of devices by `vendorID`, `deviceID` and `classCode` prefix, with both `matchAt` modes. The list is recorded
+  in `PhysicalHost.status.inspectionReport.pciDevices`. A list that breaks the contract is discarded, never shortened:
+  the rest of the report is kept, and the new `pciDevicesError` and the machine's failure message say why. It needs an
+  inspector at contract `v5.1` or later; with an older one the requirement fails with "report lists no PCI devices".
+  Apply the CRDs before the controller. See
+  [PCI device requirement](docs/beskar7machine.md#pci-device-requirement).
 - **Contract `v5.2`: Beskar7 starts the first boot of the installed OS (#467).** Every claim boot now carries
   `beskar7.handoff=power-off`. After `/provisioned`, a `v5.2` inspector sets `BootNext` to the disk it wrote and powers
   the host off instead of rebooting. The host then stays `Deploying` with a new `InstalledOSBooted` condition: the

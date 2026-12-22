@@ -70,6 +70,36 @@ spec:
                             format: int32
                             minimum: 1
                             type: integer
+                          pciDevices:
+                            items:
+                              properties:
+                                classCode:
+                                  maxLength: 6
+                                  pattern: ^([0-9a-f]{2}|[0-9a-f]{4}|[0-9a-f]{6})$
+                                  type: string
+                                deviceID:
+                                  maxLength: 4
+                                  pattern: ^[0-9a-f]{4}$
+                                  type: string
+                                minCount:
+                                  format: int32
+                                  minimum: 1
+                                  type: integer
+                                vendorID:
+                                  maxLength: 4
+                                  pattern: ^[0-9a-f]{4}$
+                                  type: string
+                              required:
+                              - minCount
+                              type: object
+                              x-kubernetes-validations:
+                              - message: set at least one of vendorID, deviceID and
+                                  classCode
+                                rule: has(self.vendorID) || has(self.deviceID) ||
+                                  has(self.classCode)
+                            maxItems: 16
+                            type: array
+                            x-kubernetes-list-type: atomic
                         type: object
                       hostSelector:
                         properties:

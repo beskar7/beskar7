@@ -267,6 +267,10 @@ func (h *InspectionHandler) processInspectionReport(
 	}
 
 	report := buildInspectionReport(req)
+	if report.PCIDevicesError != "" {
+		log.Info("Discarding the report's pciDevices, which break the contract; the rest of the report is kept",
+			"reason", report.PCIDevicesError)
+	}
 
 	cmName, stored, err := h.upsertResultConfigMap(ctx, log, physicalHost, report)
 	if err != nil {
@@ -340,6 +344,7 @@ func buildInspectionReport(req InspectionReportRequest) *infrav1.InspectionRepor
 			IPAddresses: nic.IPAddresses,
 		})
 	}
+	report.PCIDevices, report.PCIDevicesError = recordablePCIDevices(req.PCIDevices)
 	return report
 }
 

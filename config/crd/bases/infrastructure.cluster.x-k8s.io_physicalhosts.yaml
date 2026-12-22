@@ -358,6 +358,42 @@ spec:
                           type: string
                       type: object
                     type: array
+                  pciDevices:
+                    items:
+                      properties:
+                        address:
+                          maxLength: 16
+                          pattern: ^[0-9a-f]{4,8}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$
+                          type: string
+                        classCode:
+                          maxLength: 6
+                          pattern: ^[0-9a-f]{6}$
+                          type: string
+                        deviceID:
+                          maxLength: 4
+                          pattern: ^[0-9a-f]{4}$
+                          type: string
+                        numaNode:
+                          format: int32
+                          minimum: -1
+                          type: integer
+                        vendorID:
+                          maxLength: 4
+                          pattern: ^[0-9a-f]{4}$
+                          type: string
+                      required:
+                      - address
+                      - classCode
+                      - deviceID
+                      - numaNode
+                      - vendorID
+                      type: object
+                    maxItems: 2048
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  pciDevicesError:
+                    maxLength: 512
+                    type: string
                   serialNumber:
                     type: string
                   systemUUID:

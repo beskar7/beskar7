@@ -198,6 +198,15 @@ func TestBuildPayload_Defaults(t *testing.T) {
 	if p.NICs[0].Name != "eth0" {
 		t.Errorf("NIC[0].Name = %q, want eth0", p.NICs[0].Name)
 	}
+	if len(p.PCIDevices) != 3 {
+		t.Fatalf("want 3 PCI devices, got %d", len(p.PCIDevices))
+	}
+	for i := 1; i < len(p.PCIDevices); i++ {
+		if p.PCIDevices[i-1].Address >= p.PCIDevices[i].Address {
+			t.Errorf("PCI addresses do not strictly increase: %q before %q",
+				p.PCIDevices[i-1].Address, p.PCIDevices[i].Address)
+		}
+	}
 }
 
 func TestBuildPayload_SerialNumberComposition(t *testing.T) {
