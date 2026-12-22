@@ -38,8 +38,9 @@ version bump and requires updating this document and the golden fixture
 > PCI function the kernel lists under `/sys/bus/pci/devices`, bridges and
 > SR-IOV virtual functions included, as raw lower-case hex IDs with its NUMA
 > node, so `hardwareRequirements` can ask for GPUs, DPUs or other accelerators.
-> A `v5.1` inspector always sends it; `[]` means it found no PCI devices or
-> could not read them, and a report without it comes from an older inspector.
+> An inspector at `v5.1` or later always sends it; `[]` means it found no PCI
+> devices or could not read them, and a report without it comes from an older
+> inspector.
 > The list is complete or `[]`, never partial. A list with more than 2048
 > entries or an entry that breaks §6.1 never fails the report: the controller
 > treats it as `[]` (§4.2, not implemented yet). Additive and
@@ -476,7 +477,9 @@ gatewayed winner on a multi-NIC host (§8.2).
   with an entry that breaks the §6.1 `pciDevices` rules, never fails the
   report. The controller stores the rest of the report, answers `202` and
   treats the list as `[]`, not readable (§6). It never truncates the list,
-  since a shortened list would undercount a `pciDevices` requirement. Not
+  since a shortened list would undercount a `pciDevices` requirement. It logs
+  the rule the list broke and the first bad entry, and a `pciDevices`
+  requirement that fails on such a list says the list was discarded. Not
   implemented yet: until the controller side of #345, the list is decoded but
   not checked.
 - **Success**: **`202 Accepted`** with body `{"status":"accepted"}`. The 202 (not
@@ -799,9 +802,9 @@ parameters.
 
 The POST body in §4.2. This is the authoritative JSON shape; the controller
 decodes it into `InspectionReportRequest` (`controllers/inspection_handler.go`).
-Every field is optional except `pciDevices`, which a `v5.1` inspector always
-sends, `[]` included, and each of its entries has all five fields, `numaNode`
-`0` included. Unknown fields are ignored.
+Every field is optional except `pciDevices`, which an inspector at `v5.1` or
+later always sends, `[]` included, and each of its entries has all five fields,
+`numaNode` `0` included. Unknown fields are ignored.
 
 ```jsonc
 {
@@ -829,7 +832,7 @@ sends, `[]` included, and each of its entries has all five fields, `numaNode`
   "systemUUID": "string",      // v4.5, optional
   "bootMACAddress": "string",  // v4.5, optional
   "targetDisk": "string",      // v4.5, optional
-  "pciDevices": [              // v5.1, always sent; [] when none or not readable
+  "pciDevices": [              // v5.1 or later, always sent; [] when none or not readable
     { "address": "0000:17:00.0", "vendorID": "10de", "deviceID": "2331",
       "classCode": "030200", "numaNode": 0 }
   ]
@@ -865,8 +868,8 @@ A v4.5 controller decodes the four fields and tolerates their absence, whether
 from an older inspector or from a field the inspector could not determine.
 The controller records them in `status.inspectionReport` (#364).
 
-**PCI devices (v5.1).** The inspector MUST send `pciDevices` on every report,
-in a provisioning run and in inspect mode:
+**PCI devices (v5.1).** An inspector at `v5.1` or later MUST send `pciDevices`
+on every report, in a provisioning run and in inspect mode:
 
 - `pciDevices`: one entry per PCI function under `/sys/bus/pci/devices`,
   sorted by `address` as a plain string, so the report stays the same across
@@ -880,7 +883,8 @@ in a provisioning run and in inspect mode:
   - `classCode`: the `class` file, 6 lower-case hex digits without `0x`:
     class, subclass and programming interface (`030200`).
   - `numaNode`: the `numa_node` file, or `-1` when the kernel does not know
-    it or the file is missing. Always sent, since `0` is a real node.
+    it or the file cannot be read, whatever the error. Always sent, since `0`
+    is a real node.
 
   The probe reads only the `vendor`, `device`, `class` and `numa_node` files
   of each function. It MUST NOT open `config`, `resource*` or `rom`, load a
@@ -900,16 +904,17 @@ in a provisioning run and in inspect mode:
   | no `pciDevices` | an inspector older than `v5.1` |
 
   The list is complete or it is `[]`, never partial, since a partial list
-  would undercount a requirement. A function whose files return `ENOENT`
-  during the scan was removed (hot unplug, a VF torn down) and is skipped. Any
-  other error reading a function's `vendor`, `device` or `class` file makes
-  the whole list `[]`. A bare-metal host always has PCI functions, bridges at
-  least, so `[]` in practice means a read failed. The inspector SHOULD log the
-  read error.
+  would undercount a requirement. A function whose `vendor`, `device` or
+  `class` file returns `ENOENT` or `ENODEV` during the scan was removed (hot
+  unplug, a VF torn down) and is skipped. Any other error reading one of those
+  three files makes the whole list `[]`. An error reading `numa_node` never
+  does: it only sets that entry's `numaNode` to `-1`. A bare-metal host
+  always has PCI functions, bridges at least, so `[]` in practice means a read
+  failed. The inspector SHOULD log the read error.
 
-A v5.1 controller decodes `pciDevices` and keeps a missing list apart from an
-empty one, and a missing `numaNode` apart from node `0`. It treats a list that
-breaks §6.1 as `[]` (§4.2, not implemented yet). Once
+A controller at v5.1 or later decodes `pciDevices` and keeps a missing list
+apart from an empty one, and a missing `numaNode` apart from node `0`. It treats
+a list that breaks §6.1 as `[]` (§4.2, not implemented yet). Once
 `hardwareRequirements.pciDevices` exists (not implemented yet), a requirement
 checked against a missing or empty list fails with a reason that says the
 report lists no PCI devices, never as "found 0". A controller older than v5.1
@@ -963,9 +968,11 @@ produce data the controller can evaluate correctly:
   `disks[]` entry, `systemUUID` MUST be the 36-character lower-case form above,
   and `contractVersion` MUST be `v` followed by the version number (`v4.5`). A
   value the inspector cannot determine is omitted, never sent empty or guessed.
-- **PCI devices (v5.1)**: `pciDevices` is always present, sorted by `address`,
-  and lists every PCI function, bridges and virtual functions included. In each
-  entry `address` is lower-case `dddd:bb:dd.f` with a domain of 4 to 8 digits,
+- **PCI devices (v5.1)**: from an inspector at `v5.1` or later `pciDevices` is
+  always present and lists every PCI function, bridges and virtual functions
+  included. Each `address` appears once, and the addresses are strictly
+  increasing, compared as plain strings. In each entry `address` is
+  lower-case `dddd:bb:dd.f` with a domain of 4 to 8 digits,
   `vendorID` and `deviceID` are 4 and `classCode` is 6 lower-case hex digits
   without `0x`, and `numaNode` is always present and `-1` or more. At most
   2048 entries. The controller never truncates: a list over the cap or with an
@@ -1794,6 +1801,16 @@ change. These are not new contract versions.
   `BootstrapFormatUnsupported` and `InvalidMachineHostname` as not implemented
   yet. The controller side of #330 now implements them as specified, so the
   markers are gone. Nothing changed on the wire, and no fixture changed.
+- **PCI device probe (2026-12-22):** §6 skipped a removed function only on
+  `ENOENT`, but sysfs answers `ENODEV` too when a function goes away while its
+  file is open; both now skip it. §6 did not say what an unreadable `numa_node`
+  does; it gives `-1` and never blanks the list. §6.1 said the list is sorted;
+  it now says each `address` appears once, strictly increasing. §4.2 now says
+  that the controller logs the broken rule and the first bad entry, and that a
+  failed requirement says the list was discarded. The text named a `v5.1`
+  inspector as the sender; it now says `v5.1` or later. No inspector has
+  shipped `v5.1` yet, the fixtures already follow these rules, and the wire
+  format did not change, so there is no version bump.
 
 ---
 

@@ -331,7 +331,7 @@ func TestInspectorReportContract(t *testing.T) {
 		for i, d := range devices {
 			assertPCIDeviceFollowsRules(t, d)
 			if i > 0 && devices[i-1].Address >= d.Address {
-				t.Errorf("pciDevices not sorted by address: %q before %q", devices[i-1].Address, d.Address)
+				t.Errorf("pciDevices addresses do not strictly increase: %q before %q", devices[i-1].Address, d.Address)
 			}
 		}
 	})
@@ -452,7 +452,7 @@ func TestInspectorReportContract(t *testing.T) {
 			t.Errorf("total disk: got %d GB, want %d GB", totalDisk, goldenTotalDiskGB)
 		}
 
-		// Counted from req, since buildInspectionReport drops pciDevices until the controller side of #345.
+		// Counted from req, since buildInspectionReport drops pciDevices.
 		var nvidia3D, bridges int
 		for _, d := range req.PCIDevices {
 			if strings.HasPrefix(d.ClassCode, goldenBridgeClass) {
