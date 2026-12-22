@@ -37,11 +37,11 @@ func reportedGPU(address string) PCIDeviceData {
 func TestRecordablePCIDevices_KeepsMissingApartFromEmpty(t *testing.T) {
 	g := NewWithT(t)
 
-	missing, reason := recordablePCIDevices(nil)
+	missing, reason := recordablePCIDevices(InspectionReportRequest{})
 	g.Expect(missing).To(BeNil())
 	g.Expect(reason).To(BeEmpty())
 
-	empty, reason := recordablePCIDevices([]PCIDeviceData{})
+	empty, reason := recordablePCIDevices(InspectionReportRequest{PCIDevices: []PCIDeviceData{}})
 	g.Expect(empty).NotTo(BeNil())
 	g.Expect(empty).To(BeEmpty())
 	g.Expect(reason).To(BeEmpty())
@@ -53,11 +53,11 @@ func TestRecordablePCIDevices_AcceptsTheEdges(t *testing.T) {
 	unknownNode.NUMANode = ptr.To[int32](reportPCINUMANodeUnknown)
 
 	// A VMD domain is longer than 4 digits.
-	recorded, reason := recordablePCIDevices([]PCIDeviceData{
+	recorded, reason := recordablePCIDevices(InspectionReportRequest{PCIDevices: []PCIDeviceData{
 		reportedGPU("0000:17:00.0"),
 		unknownNode,
 		reportedGPU("10000:01:00.7"),
-	})
+	}})
 
 	g.Expect(reason).To(BeEmpty())
 	g.Expect(recorded).To(HaveLen(3))
@@ -92,7 +92,7 @@ func TestRecordablePCIDevices_DiscardsABadList(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			g := NewWithT(t)
-			recorded, reason := recordablePCIDevices(tc.devices)
+			recorded, reason := recordablePCIDevices(InspectionReportRequest{PCIDevices: tc.devices})
 			g.Expect(recorded).NotTo(BeNil(), "a discarded list is empty, not missing")
 			g.Expect(recorded).To(BeEmpty())
 			g.Expect(reason).To(ContainSubstring(tc.want))
@@ -106,8 +106,57 @@ func TestRecordablePCIDevices_KeepsAHostileValueShort(t *testing.T) {
 	bad := reportedGPU("0000:17:00.0")
 	bad.VendorID = strings.Repeat("\U0010ffff", 4096)
 
-	_, reason := recordablePCIDevices([]PCIDeviceData{bad})
+	_, reason := recordablePCIDevices(InspectionReportRequest{PCIDevices: []PCIDeviceData{bad}})
 
 	g.Expect(reason).To(ContainSubstring("entry 0: vendorID"))
 	g.Expect(len(reason)).To(BeNumerically("<=", statusFieldMax))
+}
+
+func TestDecodeInspectionReport_DiscardsOnlyAMistypedPCIList(t *testing.T) {
+	const good = `{"address":"0000:17:00.0","vendorID":"10de","deviceID":"2331","classCode":"030200","numaNode":0}`
+	cases := []struct {
+		name string
+		list string
+		want string
+	}{
+		{"string node", `[` + good + `,{"address":"0000:98:00.0","numaNode":"0"}]`, "entry 1: numaNode is not a valid int32"},
+		{"node over int32", `[{"numaNode":99999999999}]`, "entry 0: numaNode is not a valid int32"},
+		{"number vendor", `[{"vendorID":10}]`, "entry 0: vendorID is not a valid string"},
+		{"entry not an object", `["10de"]`, "entry 0: not a PCI device object"},
+		{"not a list", `{}`, "pciDevices is not a list"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewWithT(t)
+			req, err := decodeInspectionReport(strings.NewReader(`{"manufacturer":"Acme","pciDevices":` + tc.list + `}`))
+			g.Expect(err).NotTo(HaveOccurred())
+
+			report := buildInspectionReport(req)
+			g.Expect(report.Manufacturer).To(Equal("Acme"))
+			g.Expect(report.PCIDevices).NotTo(BeNil(), "a discarded list is empty, not missing")
+			g.Expect(report.PCIDevices).To(BeEmpty())
+			g.Expect(report.PCIDevicesError).To(Equal(tc.want))
+		})
+	}
+}
+
+func TestDecodeInspectionReport_KeepsMissingApartFromEmpty(t *testing.T) {
+	g := NewWithT(t)
+	for _, body := range []string{`{}`, `{"pciDevices":null}`} {
+		req, err := decodeInspectionReport(strings.NewReader(body))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(req.PCIDevices).To(BeNil())
+		g.Expect(req.PCIDevicesError).To(BeEmpty())
+	}
+
+	req, err := decodeInspectionReport(strings.NewReader(`{"pciDevices":[]}`))
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(req.PCIDevices).NotTo(BeNil())
+	g.Expect(req.PCIDevices).To(BeEmpty())
+}
+
+func TestDecodeInspectionReport_RefusesAWrongTypeElsewhere(t *testing.T) {
+	g := NewWithT(t)
+	_, err := decodeInspectionReport(strings.NewReader(`{"cpus":"many","pciDevices":[]}`))
+	g.Expect(err).To(HaveOccurred())
 }

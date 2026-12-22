@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -39,9 +40,44 @@ var (
 	reportPCIClassCodePattern = regexp.MustCompile(`^[0-9a-f]{6}$`)
 )
 
+// decodePCIDevices decodes the list entry by entry, so the error names the first one with a wrong JSON type.
+func decodePCIDevices(raw json.RawMessage) ([]PCIDeviceData, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, errors.New("pciDevices is not a list")
+	}
+	if entries == nil {
+		return nil, nil
+	}
+
+	devices := make([]PCIDeviceData, len(entries))
+	for i, entry := range entries {
+		if err := json.Unmarshal(entry, &devices[i]); err != nil {
+			return nil, fmt.Errorf("entry %d: %w", i, pciDecodeError(err))
+		}
+	}
+	return devices, nil
+}
+
+// pciDecodeError names the field with the wrong type and leaves out the reported value, which has no length limit.
+func pciDecodeError(err error) error {
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) || typeErr.Field == "" {
+		return errors.New("not a PCI device object")
+	}
+	return fmt.Errorf("%s is not a valid %s", typeErr.Field, typeErr.Type)
+}
+
 // recordablePCIDevices converts the reported list for status, keeping nil (not reported) apart from empty.
 // A list that breaks §6.1 comes back empty, with the reason: a shortened one would undercount a requirement.
-func recordablePCIDevices(devices []PCIDeviceData) ([]infrav1.PCIDevice, string) {
+func recordablePCIDevices(req InspectionReportRequest) ([]infrav1.PCIDevice, string) {
+	if req.PCIDevicesError != "" {
+		return []infrav1.PCIDevice{}, req.PCIDevicesError
+	}
+	devices := req.PCIDevices
 	if devices == nil {
 		return nil, ""
 	}

@@ -266,6 +266,8 @@ var _ = Describe("PCI devices from the report to the machine", func() {
 
 		It("waits, naming the PCI requirement, when no host meets it", func() {
 			createHost("a-one-gpu", recordedGPUs(pciTestAddressNode0))
+			createHost("b-no-list", &infrav1.InspectionReport{Timestamp: metav1.Now()})
+			createHost("c-empty-list", &infrav1.InspectionReport{Timestamp: metav1.Now(), PCIDevices: []infrav1.PCIDevice{}})
 			r := reconciler()
 			machine := createMachine(twoGPUs(infrav1.HardwareMatchAtClaim))
 
@@ -278,6 +280,10 @@ var _ = Describe("PCI devices from the report to the machine", func() {
 			cond := conditions.Get(machine, infrav1.PhysicalHostAssociatedCondition)
 			Expect(cond.Reason).To(Equal(infrav1.NoMatchingPhysicalHostReason))
 			Expect(cond.Message).To(ContainSubstring("pciDevices[vendorID=10de classCode=0302]>=2"))
+			Expect(cond.Message).To(ContainSubstring(
+				"1 Available PhysicalHost(s) skipped because their inspection report does not meet hardwareRequirements"))
+			Expect(cond.Message).To(ContainSubstring(
+				"2 Available PhysicalHost(s) skipped because their inspection report lists no PCI devices, inspect them again"))
 			Expect(getPhysicalHost(client.ObjectKey{Namespace: ns.Name, Name: "a-one-gpu"}).Spec.ConsumerRef).To(BeNil())
 		})
 	})

@@ -590,6 +590,7 @@ const (
 	claimSkipNetworkData
 	claimSkipNoReport
 	claimSkipHardware
+	claimSkipNoPCIDevices
 )
 
 // claimSkip says whether the claim passes over an Available host, and why.
@@ -604,10 +605,14 @@ func claimSkip(b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost) (c
 	if report == nil {
 		return claimSkipNoReport, "no inspection report"
 	}
-	if shortfall, _ := checkHardwareRequirements(b7machine.Spec.HardwareRequirements, report); shortfall != nil {
-		return claimSkipHardware, shortfall.message()
+	shortfall, _ := checkHardwareRequirements(b7machine.Spec.HardwareRequirements, report)
+	if shortfall == nil {
+		return claimSkipNone, ""
 	}
-	return claimSkipNone, ""
+	if shortfall.notReported != "" {
+		return claimSkipNoPCIDevices, shortfall.message()
+	}
+	return claimSkipHardware, shortfall.message()
 }
 
 // claimConstraintDescription names what a NoMatchingPhysicalHost wait is

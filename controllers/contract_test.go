@@ -121,8 +121,8 @@ func TestInspectorReportContract(t *testing.T) {
 	//    production (json.Decoder without DisallowUnknownFields). Proves the
 	//    fixture is accepted by the live handler.
 	t.Run("decodes leniently (production parity)", func(t *testing.T) {
-		var req InspectionReportRequest
-		if err := json.Unmarshal(golden, &req); err != nil {
+		req, err := decodeInspectionReport(bytes.NewReader(golden))
+		if err != nil {
 			t.Fatalf("lenient decode failed: %v", err)
 		}
 		if req.Manufacturer == "" || req.Model == "" || req.SerialNumber == "" {

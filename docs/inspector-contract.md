@@ -471,11 +471,12 @@ gatewayed winner on a multi-NIC host (§8.2).
   to `status.inspection.runID`, unexpired), on this route and no other. Once
   the run has ended, any report gets the opaque `401` above.
 - **Body**: JSON, the `InspectionReportRequest` schema in §6. Max 1 MiB
-  (`inspectionMaxBodyBytes`); over-limit → `413`; a body that is not valid JSON
-  → `400`.
-- **Invalid `pciDevices`** (v5.1): a list with more than 2048 entries, or
-  with an entry that breaks the §6.1 `pciDevices` rules, never fails the
-  report. The controller stores the rest of the report, answers `202` and
+  (`inspectionMaxBodyBytes`); over-limit → `413`; a body that is not valid JSON,
+  or has a field of the wrong JSON type outside `pciDevices`, → `400`.
+- **Invalid `pciDevices`** (v5.1): a value that is not a list, a list with
+  more than 2048 entries, or one with an entry that breaks the §6.1
+  `pciDevices` rules or has a wrong JSON type (`"numaNode": "0"`), never fails
+  the report. The controller stores the rest of the report, answers `202` and
   treats the list as `[]`, not readable (§6). It never truncates the list,
   since a shortened list would undercount a `pciDevices` requirement. It logs
   the rule the list broke and the first bad entry, and a `pciDevices`
@@ -1813,8 +1814,9 @@ change. These are not new contract versions.
 - **v5.1 controller side (2026-12-22):** the v5.1 summary, §4.2, §6 and §10.1
   marked recording `pciDevices`, the §4.2 check and
   `hardwareRequirements.pciDevices` as not implemented yet. The controller now
-  implements them as specified, so the markers are gone. Nothing changed on the
-  wire, and no fixture changed.
+  implements them as specified, so the markers are gone. §4.2 now says that a
+  wrong JSON type inside `pciDevices` discards the list too, and that one in any
+  other field is a `400`. Nothing changed on the wire, and no fixture changed.
 
 ---
 

@@ -146,7 +146,7 @@ const (
 	InvalidMachineHostnameReason string = "InvalidMachineHostname"
 	// HardwareRequirementsNotMetReason (Severity=Error, terminal) indicates that the
 	// inspection report shows the host does not meet the Beskar7Machine's
-	// HardwareRequirements (CPU/memory/disk). The BMC's hardware cannot change at
+	// HardwareRequirements (CPU/memory/disk/PCI devices). The BMC's hardware cannot change at
 	// runtime, so this is terminal — the operator must lower the requirements,
 	// allocate to a different host, or replace the hardware.
 	HardwareRequirementsNotMetReason string = "HardwareRequirementsNotMet"
