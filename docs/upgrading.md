@@ -135,6 +135,9 @@ The contract moves to `v5.2`. It only adds to `v5`, so the inspector you run tod
 into the installed OS itself, as before. Two features need inspector `v0.9.0` (`contract-v5.2`):
 
 - `hardwareRequirements.pciDevices`. With an older inspector the requirement fails with "report lists no PCI devices".
+  With `matchAt: Claim` the machine waits instead (`NoMatchingPhysicalHost`), because no report stored before the upgrade
+  lists PCI devices. After you upgrade the inspector, inspect those hosts again, for example with a new
+  [`spec.inspection.request`](physicalhost.md#onboarding).
 - The first boot started by Beskar7. The inspector powers the host off after it writes the disk, and the controller
   powers it on again once no [pre-boot hook](physicalhost.md#holding-a-boot) is left. The host stays `Deploying` until
   then, and the `InstalledOSBooted` condition says what it waits for. The BMC must be reachable at that point.

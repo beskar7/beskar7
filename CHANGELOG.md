@@ -92,6 +92,11 @@ working for what they already did.
   the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
   inspectors ignore the parameter and reboot as before. See [`docs/inspector-contract.md`](docs/inspector-contract.md)
   §4.4 and §9.1.
+- **Signed checksums.** `checksums.txt`, which covers the manifests, `metadata.yaml` and the templates of a release, now
+  comes with a keyless cosign bundle, `checksums.txt.cosign.bundle`. See
+  [Verify release artifacts](docs/installation.md#verify-release-artifacts-supply-chain).
+- **Third-party licences in the images.** The `manager`, `mock-redfish` and `mock-inspector` images carry the licence
+  and notice files of every Go module in the binary under `/licenses`.
 
 ### Changed
 
@@ -111,6 +116,10 @@ working for what they already did.
 
 ### Fixed
 
+- **Pre-boot hold cleared after a BMC outage (#474).** If a BMC outage cleared `InspectorBooted` while an onboarding
+  or cleaning run was held by a pre-boot hook and the hook owner removed its annotation during the outage, the run's
+  `HardwareInventoried` / `HostCleaned` condition and `status.inspection.message` stayed on `WaitingForBootHook` once
+  the BMC returned. `bootHoldWait` now checks the run condition too and ends the hold once the BMC answers again.
 - **Failed Beskar7Cluster reconciles are counted as errors.** When the pause check, failure domain discovery, the node
   provider ID annotation or the final status patch failed, `beskar7_controller_reconciliation_total` counted the pass
   as `outcome="success"` and `beskar7_controller_errors_total` got an empty `error_type`. They now count as `error`

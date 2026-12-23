@@ -96,7 +96,8 @@ func (r *PhysicalHostReconciler) bootHoldWait(ctx context.Context, pass hostRunP
 		return 0, err
 	}
 	wasHeld := bootHeld(host)
-	if len(owners) == 0 && !wasHeld {
+	condHeld := runConditionHeld(host, hold)
+	if len(owners) == 0 && !wasHeld && !condHeld {
 		return 0, nil
 	}
 	base := host.DeepCopy()
@@ -157,6 +158,14 @@ func endBootHold(host *infrav1.PhysicalHost, hold runBootHold) {
 func bootHeld(host *infrav1.PhysicalHost) bool {
 	return conditions.IsFalse(host, infrav1.InspectorBootedCondition) &&
 		conditions.GetReason(host, infrav1.InspectorBootedCondition) == infrav1.WaitingForBootHookReason
+}
+
+// runConditionHeld reports whether the run's own condition records a pre-boot hold.
+// During a BMC outage InspectorBooted is removed so outage time does not count against
+// the boot clock, while the run condition retains WaitingForBootHook.
+func runConditionHeld(host *infrav1.PhysicalHost, hold runBootHold) bool {
+	return conditions.IsFalse(host, hold.Condition) &&
+		conditions.GetReason(host, hold.Condition) == infrav1.WaitingForBootHookReason
 }
 
 // inspectionBootHeld reports whether the claimed host's inspection boot waits for pre-boot hooks, and says so on
