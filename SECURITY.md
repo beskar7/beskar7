@@ -61,7 +61,7 @@ Each component supports its latest stable release only:
 
 Fixes are made on `main` and ship in the next release of the affected component. The
 maintainers may also cut a patch release from a release branch, as they did for
-`v0.15.1`, but older releases get no fixes as a rule.
+`v0.15.1` and `v0.16.1`, but older releases get no fixes as a rule.
 
 Release candidates and other prereleases (`-rc.N`, `-alpha.N`) are for testing and
 get no fixes of their own. Their fixes come in the next release.
@@ -146,7 +146,7 @@ Container images published from `v0.4.0` onward are signed with
 [cosign](https://docs.sigstore.dev/) keyless signing, and the controller image
 carries a signed SPDX SBOM attestation. Verification commands are in
 [docs/installation.md](docs/installation.md#verify-release-artifacts-supply-chain).
-Releases after `v0.16.0` also sign `checksums.txt`, which covers the manifests,
+Releases from `v0.17.0` on also sign `checksums.txt`, which covers the manifests,
 `metadata.yaml` and the cluster templates. `beskar7-inspector` releases ship
 `sha256sums.txt` plus a cosign bundle.
 

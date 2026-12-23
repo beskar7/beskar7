@@ -2,7 +2,7 @@
 
 > **Audience:** Operators
 
-Beskar7 exposes Prometheus metrics for its controllers. The callback server (`:8082`) and onboarding runs have no metrics of their own; use the controller log and the `PhysicalHost` conditions and events for them. This page lists what's actually registered (source of truth: `internal/metrics/metrics.go`), how to scrape them, and which ones are useful for alerting.
+Beskar7 exposes Prometheus metrics for its controllers. The callback server (`:8082`) and onboarding runs have no metrics of their own; use the controller log and the `PhysicalHost` conditions and events for them. This page lists what's actually registered (source of truth: `internal/metrics/metrics.go` and `internal/metrics/state_collector.go`), how to scrape them, and which ones are useful for alerting.
 
 ## Overview
 
@@ -19,6 +19,13 @@ The metrics provide insights into:
 
 ## Metric Categories
 
+### How the State Gauges Are Computed
+
+`physicalhost_states_total`, `physicalhost_availability`, `beskar7machine_states_total`, `beskar7cluster_states_total` and `beskar7cluster_failure_domains_total` (all with the `beskar7_controller_` prefix) are computed from the manager's cache at each scrape:
+
+- Only the leader exports them. A standby replica and a callback-only manager (`--controllers=none`) have no such series, so a sum over all pods counts each object once.
+- A namespace has series while it holds at least one object of the kind. Every state is then exported, at 0 when no object is in it. When the last object is deleted, the series end instead of staying at 0; use `absent()` to alert on that.
+
 ### Controller Performance Metrics
 
 These metrics track the overall performance and health of the Beskar7 controllers.
@@ -31,7 +38,6 @@ These metrics track the overall performance and health of the Beskar7 controller
 **Outcomes:**
 - `success` - Reconciliation completed successfully
 - `error` - Reconciliation failed with an error
-- `requeue` - Reconciliation was requeued for later processing
 - `not_found` - Resource was not found (likely deleted)
 
 #### `beskar7_controller_reconciliation_duration_seconds`
@@ -44,12 +50,10 @@ These metrics track the overall performance and health of the Beskar7 controller
 **Labels:** `controller`, `error_type`, `namespace`  
 **Description:** Total number of errors encountered by controller type.
 
-**Error Types** (all six are defined; the PhysicalHost controller emits `validation`, `connection` and `transient`):
+**Error Types** (the PhysicalHost controller emits `validation`, `connection` and `transient`, the Beskar7Machine controller `transient`, the Beskar7Cluster controller `unknown`):
 - `transient` - Temporary errors that may resolve automatically
-- `permanent` - Persistent errors requiring intervention
 - `validation` - Input validation errors
 - `connection` - Network/connectivity errors
-- `timeout` - Operation timeout errors
 - `unknown` - Unclassified errors
 
 ### PhysicalHost Metrics
@@ -93,7 +97,7 @@ These metrics track the state and health of physical hosts managed by Beskar7.
 #### `beskar7_controller_physicalhost_availability`
 **Type:** Gauge  
 **Labels:** `namespace`  
-**Description:** Availability ratio of PhysicalHosts: hosts in the `Available` state divided by all PhysicalHosts in the namespace, or 0 when the namespace has none.
+**Description:** Availability ratio of PhysicalHosts: hosts in the `Available` state divided by all PhysicalHosts in the namespace. A namespace without hosts has no series.
 
 #### `beskar7_controller_physicalhost_cleaning_total`
 **Type:** Counter  
@@ -141,7 +145,7 @@ These metrics track cluster-level operations and failure domain discovery.
 #### `beskar7_controller_beskar7cluster_failure_domains_total`
 **Type:** Gauge  
 **Labels:** `cluster`, `namespace`  
-**Description:** Number of failure domains discovered per cluster.
+**Description:** Number of failure domains in the cluster's `status.failureDomains`, 0 when it has none. The series ends when the cluster is deleted.
 
 #### `beskar7_controller_beskar7cluster_failure_domain_discovery_total`
 **Type:** Counter  

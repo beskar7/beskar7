@@ -1,4 +1,4 @@
-# Inspector contract fixtures (contract: v5)
+# Inspector contract fixtures (contract: v5.2)
 
 This directory holds the **canonical golden fixtures** for the controller ↔
 inspector wire contract — the inbound inspection-report body and the outbound
@@ -15,7 +15,14 @@ The exact JSON body a `beskar7-inspector` run POSTs to
 (`namespace`/`hostName` are path parameters, not body fields, so they do **not**
 appear here). It models one representative dual-socket host. Since v4.5 it
 also carries the optional `contractVersion`, `systemUUID`, `bootMACAddress` and
-`targetDisk` fields (§6), each satisfying its §6.1 rule.
+`targetDisk` fields (§6), each satisfying its §6.1 rule. Since v5.1 it also
+carries the `pciDevices` list (§6): nine PCI functions, sorted by address,
+consistent with the host's two NVMe disks and three NICs (two `ixgbe` ports and
+one `mlx5_core` port of a ConnectX-6 Dx), plus two NVIDIA H100 PCIe GPUs behind
+their root ports (bridges). It has no SR-IOV virtual function, since the
+ramdisk never creates one; `controllers/contract_test.go` covers a VF entry
+instead. It is a sample, not the full list such a host has. The host is a Dell
+PowerEdge R750xa, which takes the H100 PCIe.
 
 Both repos assert against the **same bytes**:
 
@@ -45,6 +52,9 @@ The controller's hardware-requirements validation sums these from the fixture
 | Memory per DIMM | 34 GB | `"32GiB"` → 32 × 2³⁰ bytes ÷ 1e9, **truncated** |
 | Total memory | 136 GB | 4 × 34 |
 | Total disk | 1920 GB | 2 × 960 |
+| PCI devices | 9 | 2 root ports, 2 GPUs, 2 NVMe controllers, 2 X550 ports, 1 ConnectX-6 Dx port |
+| PCI devices with `classCode` `06*` | 2 | the two root ports (`060400`) |
+| PCI devices with `vendorID` `10de`, `classCode` `0302*` | 2 | the two GPUs (`030200`) |
 
 > **IEC vs decimal:** `parseMemoryCapacityGB` treats `GiB`/`MiB`/`TiB` as binary
 > (×1024) and `GB`/`MB`/`TB` as SI (×1000), then converts to **decimal GB**
@@ -62,7 +72,10 @@ the kernel cmdline param order and values, including `beskar7.provider-id=b7://{
 `buildBootIPXEScript`/`providerID()` and asserts byte-equality; the inspector's
 cmdline parser must accept every param present here. Since v4.6 the kernel line
 ends with the kernel's own `loglevel=5`, which the inspector ignores as an
-unknown key, and so do the inspect and Generic fixtures below.
+unknown key, and so do the inspect and Generic fixtures below. Since v5.2 it
+carries `beskar7.handoff=power-off` right before `beskar7.ca`. The Generic
+fixture carries it too; the inspect fixture does not, since it is a claim-only
+parameter.
 
 ## `golden_inspect_boot_cmdline.txt` (contract v4.5, inspect mode)
 
@@ -132,7 +145,7 @@ on `401`, and fails the deploy on `409`.
 ## `VERSION`
 
 A one-line plain-text marker: the contract version this checkout implements
-(currently `v5`). It is the root of truth for the version: beskar7 pins a
+(currently `v5.2`). It is the root of truth for the version: beskar7 pins a
 Go const to it (`contract.Version`, `version.go` in this directory), and
 `beskar7-inspector` pins its own Rust `CONTRACT_VERSION` to a vendored copy of
 the same bytes. `TestContractVersion` (`version_test.go`) is the intra-repo

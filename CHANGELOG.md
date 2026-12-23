@@ -6,6 +6,25 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [v0.17.0] - 2026-12-23
+
+Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
+too. Hosts can onboard on their own at registration, machines can require PCI devices such as GPUs, and
+`clusterctl generate cluster` has a default template: kubeadm on a cloud image. Inspectors of `v5` and `v4.x` keep
+working for what they already did.
+
+> **Upgrade notes.** Details are in
+> [`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.17.0/docs/upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7),
+> section `v0.16.1` to `v0.17.0`.
+>
+> 1. **Apply the CRDs before the controller.** `Beskar7Machine`, `Beskar7MachineTemplate` and `PhysicalHost` gain
+>    fields.
+> 2. **Controller first, then the inspector.** PCI device requirements and the first boot started by Beskar7 need
+>    inspector `v0.9.0` (`contract-v5.2`). Don't upgrade the controller while a host booted into `v0.9.0` by a `v0.16.x`
+>    controller is still being provisioned.
+> 3. **Onboarding cap.** At most 5 onboarding runs are in progress at once, requested ones included. Set
+>    `onboarding.maxConcurrent: 0` to keep the old behaviour.
+
 ### Added
 
 - **Pre-boot hooks (#466).** Another controller can hold every boot Beskar7 starts on a host with a
@@ -53,9 +72,35 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   passed since the run started, the run ends as if it never reported (`InspectorBooted=False`, `BootTimedOut`), and
   the controller tries once to force the host off. A BMC that does not answer at all is still waited out, and that
   wait does not count: the first boot the BMC refuses once it is back starts the timeout again.
+- **Contract `v5.1`: PCI devices in the inspection report (#345).** The report gains a `pciDevices` list: every
+  PCI function, bridges and SR-IOV virtual functions included, as raw hex `vendorID`, `deviceID` and `classCode` with
+  its `numaNode`, so GPUs, DPUs and accelerators can be told apart. The inspector always sends it, as `[]` when there
+  are none or they cannot be read. Additive: older inspectors keep working. See
+  [`docs/inspector-contract.md`](docs/inspector-contract.md) §6.
+- **Require PCI devices, such as GPUs or DPUs (#345).** `Beskar7Machine.spec.hardwareRequirements.pciDevices` asks for a
+  `minCount` of devices by `vendorID`, `deviceID` and `classCode` prefix, with both `matchAt` modes. The list is recorded
+  in `PhysicalHost.status.inspectionReport.pciDevices`. A list that breaks the contract is discarded, never shortened:
+  the rest of the report is kept, and the new `pciDevicesError` and the machine's failure message say why. It needs an
+  inspector at contract `v5.1` or later; with an older one the requirement fails with "report lists no PCI devices".
+  Apply the CRDs before the controller. See
+  [PCI device requirement](docs/beskar7machine.md#pci-device-requirement).
+- **Contract `v5.2`: Beskar7 starts the first boot of the installed OS (#467).** Every claim boot now carries
+  `beskar7.handoff=power-off`. After `/provisioned`, a `v5.2` inspector sets `BootNext` to the disk it wrote and powers
+  the host off instead of rebooting. The host then stays `Deploying` with a new `InstalledOSBooted` condition: the
+  controller waits for the power-off (forcing it after 5 minutes), waits for any pre-boot hook, clears the boot
+  override and powers the host on, and only then moves it to `Ready`. The deployment timeout stops at the report, and
+  the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
+  inspectors ignore the parameter and reboot as before. See [`docs/inspector-contract.md`](docs/inspector-contract.md)
+  §4.4 and §9.1.
 
 ### Changed
 
+- **The state gauges are computed when Prometheus scrapes (#491).** The host, machine and cluster state gauges, host
+  availability and the failure domain count were refreshed by listing the whole namespace on every reconcile. They now
+  come from the manager's cache at each scrape, on the leader only. The failure domain count is right after a manager
+  restart and ends with its cluster; until now it stayed at the last value. A namespace whose last object is deleted
+  has no series any more, where it had zeros. Names and labels do not change. See
+  [Metrics](docs/metrics.md#how-the-state-gauges-are-computed).
 - **The onboarding cap holds back `spec.inspection.request` runs too (#290).** With the default of 5, a new request on
   a sixth host waits for a free slot instead of starting at once; it is not used up while it waits. Set
   `onboarding.maxConcurrent: 0` to keep the old behaviour.
@@ -66,17 +111,37 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **Failed Beskar7Cluster reconciles are counted as errors.** When the pause check, failure domain discovery, the node
+  provider ID annotation or the final status patch failed, `beskar7_controller_reconciliation_total` counted the pass
+  as `outcome="success"` and `beskar7_controller_errors_total` got an empty `error_type`. They now count as `error`
+  and `unknown`, so an alert on either metric may fire for failures it missed before.
+- **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
+  `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
+  `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
+  such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
+  now saves its new boot clock first and boots one pass later.
+
+## [v0.16.1] - 2026-12-22
+
+Patch release with 2 fixes from `main`. No CRD, API, RBAC, chart template, manager flag or contract change (still
+`v5`), so from `v0.16.0` it is an in-place controller upgrade and you keep your inspector. To get the
+`controlPlaneEndpoint` rule on a Kairos ClusterClass you already applied, apply the class from this release again.
+Details are in
+[`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.16.1/docs/upgrading.md#v0160--v0161-uefi-pxe-boot-kairos-endpoint-rule),
+section `v0.16.0` → `v0.16.1`.
+
+### Fixed
+
+- **The one-time PXE boot asks for UEFI.** Beskar7 sent the PXE override without `BootSourceOverrideMode`. A BMC
+  with Legacy stored (seen on Supermicro) then tried a legacy PXE boot on a UEFI-only host, the host booted its disk
+  and the run timed out. When the BMC reports a boot mode, the override now sets it to `UEFI`. A BMC that refuses
+  the mode gets the override without it, as before.
 - **The Kairos ClusterClasses reject a `controlPlaneEndpoint` change.** Cluster API copies the endpoint into the
   `Cluster` only while the `Cluster` has none, so changing the variable on a cluster of `beskar7-kairos-k0s` or
   `beskar7-kairos-k3s` reached kube-vip, the workers' `serverAddress` and the `Beskar7Cluster` but left the `Cluster`
   and its kubeconfig on the old address. A CEL rule on the variable now refuses the update with `controlPlaneEndpoint is
   immutable`; create another cluster for another endpoint. CI checks it for both classes. The rule does not cover a
   control-plane or MachineDeployment override of the variable, so do not set one.
-- **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
-  `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
-  `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
-  such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
-  now saves its new boot clock first and boots one pass later.
 
 ## [v0.16.0] - 2026-12-17
 
@@ -3097,7 +3162,9 @@ For detailed implementation information, see the examples directory and document
 - CI: lint, tests, container build, CRD generation, Kind sanity checks.
 - Core controllers and CRDs for `PhysicalHost`, `Beskar7Machine`, `Beskar7Cluster`.
 
-[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.17.0...HEAD
+[v0.17.0]: https://github.com/beskar7/beskar7/compare/v0.16.1...v0.17.0
+[v0.16.1]: https://github.com/beskar7/beskar7/compare/v0.16.0...v0.16.1
 [v0.16.0]: https://github.com/beskar7/beskar7/compare/v0.15.1...v0.16.0
 [v0.15.1]: https://github.com/beskar7/beskar7/compare/v0.15.0...v0.15.1
 [v0.15.0]: https://github.com/beskar7/beskar7/compare/v0.14.0...v0.15.0

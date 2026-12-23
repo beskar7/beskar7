@@ -28,7 +28,7 @@ That `.svc` address resolves only inside the cluster, and bare-metal hosts must 
 
 ## Hardware requirements
 
-`Beskar7Machine.spec.hardwareRequirements` is the main "advanced knob" today. The inspection image reports CPU, memory, disk, and NIC details; the Beskar7Machine reconciler validates the report against the configured minimums:
+`Beskar7Machine.spec.hardwareRequirements` is the main "advanced knob" today. The inspection image reports CPU, memory, disk, NIC and PCI device details; the Beskar7Machine reconciler validates the report against the configured minimums:
 
 ```yaml
 spec:
@@ -43,6 +43,7 @@ Validation rules:
 - `minCPUCores` is summed across `report.cpus[].cores`. A box with 2 CPUs × 4 cores satisfies `minCPUCores: 8`.
 - `minMemoryGB` is summed across `report.memory[].capacity`, parsed by `parseMemoryCapacityGB`. The parser accepts `GB`, `GiB`, `MB`, `MiB`, `TB`, `TiB`. Bare integers are rejected. Fractional results are truncated to whole GB.
 - `minDiskGB` is summed across `report.disks[].sizeGB`.
+- `pciDevices` (*from v0.17.0*) counts the devices in `report.pciDevices` that match each entry's IDs and class. See [PCI device requirement](beskar7machine.md#pci-device-requirement).
 
 If any minimum is violated, the controller calls `markTerminalFailure(HardwareRequirementsNotMet, msg)`, which sets `Status.Phase=Failed`, `Status.Ready=false`, and marks the `InfrastructureReady` condition `False` with reason `HardwareRequirementsNotMet` and the shortfall in the message, then stops requeueing. The BMC's hardware does not change at runtime — the failure is terminal. Recovery: lower the requirement, allocate to a different host, or replace the hardware (then delete-and-recreate the Beskar7Machine).
 
@@ -68,6 +69,14 @@ hardwareRequirements:
   minCPUCores: 4
   minMemoryGB: 32
   minDiskGB:   8000
+
+# GPU worker: two NVIDIA 3D controllers
+hardwareRequirements:
+  minMemoryGB: 256
+  pciDevices:
+    - vendorID: "10de"
+      classCode: "0302"
+      minCount: 2
 ```
 
 Pair this with manual host labelling (`topology.kubernetes.io/zone`, vendor labels) and per-namespace separation to steer machines to the right hardware class.

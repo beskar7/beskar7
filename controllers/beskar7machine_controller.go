@@ -231,10 +231,6 @@ func (r *Beskar7MachineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 
-	// Recompute phase-gauge metrics on every reconcile so the gauge stays current
-	// even when reconcile short-circuits. Non-fatal: metric errors don't block reconcile.
-	r.recomputeBeskar7MachineMetrics(ctx, log, req.Namespace)
-
 	// Fetch the owner Machine
 	machine, err := util.GetOwnerMachine(ctx, r.Client, b7machine.ObjectMeta)
 	if err != nil {
@@ -497,27 +493,6 @@ func (r *Beskar7MachineReconciler) getRedfishClientForHost(ctx context.Context, 
 		return nil, err
 	}
 	return r.RedfishClientFactory(ctx, host.Spec.RedfishConnection.Address, access.username, access.password, access.insecure, access.caBundle)
-}
-
-// recomputeBeskar7MachineMetrics lists all Beskar7Machines in the given namespace
-// and emits the phase-gauge metric. Called at the top of each Reconcile so the
-// gauge stays current even when reconcile short-circuits. Errors are logged and
-// swallowed — a metric failure must not affect reconcile correctness.
-func (r *Beskar7MachineReconciler) recomputeBeskar7MachineMetrics(ctx context.Context, logger logr.Logger, namespace string) {
-	list := &infrav1.Beskar7MachineList{}
-	if err := r.List(ctx, list, client.InNamespace(namespace)); err != nil {
-		logger.V(1).Info("Failed to list Beskar7Machines for metric recompute; skipping", "err", err.Error())
-		return
-	}
-	counts := make(map[string]int, len(list.Items))
-	for _, m := range list.Items {
-		phase := ""
-		if m.Status.Phase != nil {
-			phase = *m.Status.Phase
-		}
-		counts[phase]++
-	}
-	internalmetrics.UpdateBeskar7MachineStateCounts(namespace, counts)
 }
 
 // SetupWithManager sets up the controller.

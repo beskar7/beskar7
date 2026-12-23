@@ -263,10 +263,10 @@ osv-scanner scan image --config=osv-scanner.toml ghcr.io/beskar7/manager:latest
 
 ### Release Process
 
-1. **Create Release Tag**: the current release line is `v0.16.x`. Before 1.0, bump the minor for a release that changes operator-visible behaviour and the patch for the rest; a new minor also needs its `releaseSeries` entry in `metadata.yaml`. Use `vX.Y.Z`, or `vX.Y.Z-rc.N`, `-alpha.N` or `-beta.N` for a prerelease; the release gate refuses any other form. Tag a commit on `main`, or on `release-X.Y` for a maintenance release of that line, and push the tag only after `CI Success` has passed on that commit, or the gate refuses it.
+1. **Create Release Tag**: the current release line is `v0.17.x`. Before 1.0, bump the minor for a release that changes operator-visible behaviour and the patch for the rest; a new minor also needs its `releaseSeries` entry in `metadata.yaml`. Use `vX.Y.Z`, or `vX.Y.Z-rc.N`, `-alpha.N` or `-beta.N` for a prerelease; the release gate refuses any other form. Tag a commit on `main`, or on `release-X.Y` for a maintenance release of that line, and push the tag only after `CI Success` has passed on that commit, or the gate refuses it.
    ```bash
-   git tag v0.16.0
-   git push origin v0.16.0
+   git tag v0.17.0
+   git push origin v0.17.0
    ```
 
 2. **Automated Release** - GitHub Actions automatically:

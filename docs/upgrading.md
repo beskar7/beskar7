@@ -9,7 +9,7 @@
 **alpha series before `v0.4.0` contains breaking changes**. Read the section
 for your starting version before upgrading.
 
-**Target `v0.16.0`, not `v0.6.0`.** `v0.6.0` cannot patch objects written by
+**Target `v0.17.0`, not `v0.6.0`.** `v0.6.0` cannot patch objects written by
 `v0.5.0` and freezes their status; `v0.6.1` fixed that, and every release since
 carries the fix.
 
@@ -38,13 +38,13 @@ these instead:
 
 ```bash
 # Helm 3.14+ — replays your overrides on top of the NEW chart's defaults.
-helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.16.0 \
+helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.17.0 \
   --reset-then-reuse-values
 ```
 
 ```bash
 # Any Helm version — keep your settings in a file and pass it every time.
-helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.16.0 \
+helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.17.0 \
   -f my-beskar7-values.yaml
 ```
 
@@ -62,6 +62,8 @@ from the release you deployed:
 
 | beskar7 release | contract |
 |---|---|
+| `v0.17.0` | `v5.2` **frozen** |
+| `v0.16.1` | `v5` **frozen** |
 | `v0.16.0` | `v5` **frozen** |
 | `v0.15.1` | `v4.6` **frozen** |
 | `v0.15.0` | `v4.6` **frozen** |
@@ -99,6 +101,8 @@ git show v0.14.0:test/contract/VERSION     # -> v4.5
 git show v0.15.0:test/contract/VERSION     # -> v4.6
 git show v0.15.1:test/contract/VERSION     # -> v4.6
 git show v0.16.0:test/contract/VERSION     # -> v5
+git show v0.16.1:test/contract/VERSION     # -> v5
+git show v0.17.0:test/contract/VERSION     # -> v5.2
 
 # earlier tags predate that file — read the contract doc header instead:
 git show v0.4.0-alpha.8:docs/inspector-contract.md | head -5
@@ -110,15 +114,56 @@ Each inspector release states its contract version, ships it as
 `contract-version.txt`, and tags its image accordingly:
 
 ```bash
-docker pull ghcr.io/beskar7/beskar7-inspector:contract-v5     # inspector v0.8.0 and later; v4.6: contract-v4.6 (v0.7.0); v4.5: contract-v4.5 (v0.6.0); v4.4: contract-v4.4 (v0.5.1, v0.5.2); up to v0.5.0: ghcr.io/projectbeskar/beskar7-inspector
+docker pull ghcr.io/beskar7/beskar7-inspector:contract-v5.2   # inspector v0.9.0; v5: contract-v5 (v0.8.0); v4.6: contract-v4.6 (v0.7.0); v4.5: contract-v4.5 (v0.6.0); v4.4: contract-v4.4 (v0.5.1, v0.5.2); up to v0.5.0: ghcr.io/projectbeskar/beskar7-inspector
 ```
 
 Within a major line the changes are additive, so a controller works with an older
 inspector of the same line; it simply does not get the newer capability. A `v5`
-controller (v0.16.0) also serves any `v4.x` inspector for `Kairos` machines, while
-`Generic` machines need `v5` (inspector v0.8.0 or later). Onboarding runs need `v4.5`
+controller (v0.16.0 and later) also serves any `v4.x` inspector for `Kairos` machines, while
+`Generic` machines need `v5` (inspector v0.8.0 or later). PCI device requirements and the first boot started by
+Beskar7 need `v5.1` and `v5.2` (inspector v0.9.0 or later). Onboarding runs need `v4.5`
 (inspector v0.6.0 or later) and cleaning runs `v4.4` (v0.5.1 or later). See
 `docs/inspector-contract.md` §14.
+
+## `v0.16.1` to `v0.17.0`: contract `v5.2`, first boot started by Beskar7
+
+Apply the CRDs before the controller, as in [Before you start](#before-you-start). `Beskar7Machine` and
+`Beskar7MachineTemplate` gain `spec.hardwareRequirements.pciDevices`. `PhysicalHost` gains `spec.inspection.policy` and,
+in `status.inspectionReport`, `pciDevices` and `pciDevicesError`.
+
+The contract moves to `v5.2`. It only adds to `v5`, so the inspector you run today keeps working: it reboots the host
+into the installed OS itself, as before. Two features need inspector `v0.9.0` (`contract-v5.2`):
+
+- `hardwareRequirements.pciDevices`. With an older inspector the requirement fails with "report lists no PCI devices".
+- The first boot started by Beskar7. The inspector powers the host off after it writes the disk, and the controller
+  powers it on again once no [pre-boot hook](physicalhost.md#holding-a-boot) is left. The host stays `Deploying` until
+  then, and the `InstalledOSBooted` condition says what it waits for. The BMC must be reachable at that point.
+
+**Upgrade the controller first, then the inspector.** If a `v0.16.x` controller booted a host into inspector `v0.9.0`,
+let that host reach `Ready` before you upgrade the controller. Otherwise the new controller waits for a power-off that
+never comes, and after 5 minutes it forces off a host that is already running its OS, then powers it on again.
+
+Check these before you upgrade:
+
+- **Onboarding cap.** At most 5 onboarding runs are in progress at once, `spec.inspection.request` runs included. Set
+  the chart value `onboarding.maxConcurrent: 0` (flag `--max-concurrent-host-inspections=0`) to keep the old behaviour.
+- **Cleaning and onboarding timeouts.** A BMC that keeps refusing the boot now ends the run once `--cleaning-timeout`
+  or `--onboarding-timeout` has passed.
+- **`clusterctl generate cluster` without `--flavor`** now renders a kubeadm cluster on a cloud image. See
+  [Cluster templates](cluster-templates.md).
+- **Metrics alerts.** Some failed `Beskar7Cluster` reconciles used to count as successes. They now count as errors, so
+  an alert on `beskar7_controller_reconciliation_total` or `beskar7_controller_errors_total` may fire more often.
+
+Coming from `v0.16.0` or earlier, go straight to `v0.17.0` and follow the sections below too.
+
+## `v0.16.0` → `v0.16.1`: UEFI PXE boot, Kairos endpoint rule
+
+An in-place controller upgrade with nothing to apply first: no CRD, API, RBAC, chart template or contract change
+(still `v5`), so keep your inspector. The one-time PXE boot now asks the BMC for UEFI when the BMC reports a boot
+mode; see [Hardware compatibility](hardware-compatibility.md).
+
+The Kairos ClusterClasses `beskar7-kairos-k0s` and `beskar7-kairos-k3s` now reject a `controlPlaneEndpoint` change. A
+class you applied from `v0.16.0` doesn't have the rule: apply the class from the `v0.16.1` release again to get it.
 
 ## `v0.15.1` → `v0.16.0`: contract `v5`, `targetImageLayout`, onboarding runs
 
@@ -1350,14 +1395,14 @@ shape and the `b7://<namespace>/<name>` format are unchanged — this only matte
 ### Procedure
 
 ```bash
-# 0. These commands install the current release, v0.16.0. From v0.8.x or earlier, stop on v0.9.x first:
+# 0. These commands install the current release, v0.17.0. From v0.8.x or earlier, stop on v0.9.x first:
 #    do the v0.8.0 → v0.9.0 steps (annotate BMC credentials Secrets, set the control-plane endpoint),
 #    run step 1 with v0.9.0 (the v0.9.0 manifest, --version 0.9.0), then follow the
-#    v0.9.x → v0.10.0 section above, installing v0.16.0 where it names v0.10.0, and then the sections after it.
+#    v0.9.x → v0.10.0 section above, installing v0.17.0 where it names v0.10.0, and then the sections after it.
 # 1. CRDs (status schema changed; Helm never touches CRDs on upgrade).
-kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.16.0/beskar7-manifests-v0.16.0.yaml
+kubectl apply -f https://github.com/beskar7/beskar7/releases/download/v0.17.0/beskar7-manifests-v0.17.0.yaml
 # or, for a chart install: apply charts/beskar7/crds/*.yaml, then
-helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.16.0 --reset-then-reuse-values
+helm upgrade beskar7 beskar7/beskar7 -n capb7-system --version 0.17.0 --reset-then-reuse-values
 
 # 2. Convert any MachineHealthCheck you maintain by hand to the v1beta2 schema and
 #    raise its timeouts (see examples/machinehealthcheck.yaml).

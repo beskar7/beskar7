@@ -40,6 +40,7 @@ func TestGoldenInspectBootCmdline_MatchesProvisioningRender(t *testing.T) {
 		"beskar7.provider-id":   true,
 		"beskar7.disk":          true,
 		"beskar7.ip":            true,
+		"beskar7.handoff":       true,
 	}
 	lines := strings.Split(string(provisioning), "\n")
 	for i, line := range lines {

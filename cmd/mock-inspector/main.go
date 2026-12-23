@@ -69,6 +69,8 @@ type inspectionReportRequest struct {
 	NICs         []nicData  `json:"nics,omitempty"`
 	BootMode     string     `json:"bootModeDetected,omitempty"`
 	FirmwareVer  string     `json:"firmwareVersion,omitempty"`
+	// PCIDevices is always sent, [] included (contract v5.1).
+	PCIDevices []pciDeviceData `json:"pciDevices"`
 }
 
 type cpuData struct {
@@ -102,6 +104,27 @@ type nicData struct {
 	Speed       string   `json:"speed,omitempty"`
 	IPAddresses []string `json:"ipAddresses,omitempty"`
 }
+
+type pciDeviceData struct {
+	Address   string `json:"address"`
+	VendorID  string `json:"vendorID"`
+	DeviceID  string `json:"deviceID"`
+	ClassCode string `json:"classCode"`
+	NUMANode  int    `json:"numaNode"`
+}
+
+// PCI functions of the mock host, a QEMU q35 machine with virtio devices.
+const (
+	mockPCIVendorIntel     = "8086"
+	mockPCIVendorVirtio    = "1af4"
+	mockPCIDeviceQ35Host   = "29c0"
+	mockPCIDeviceVirtioNet = "1041"
+	mockPCIDeviceVirtioBlk = "1042"
+	mockPCIClassHostBridge = "060000"
+	mockPCIClassEthernet   = "020000"
+	mockPCIClassSCSI       = "010000"
+	mockPCINUMANodeUnknown = -1
+)
 
 // physicalHostGVR is the GroupVersionResource for PhysicalHost CRD lookups via
 // the dynamic client. Defined here so it is not re-derived on every call.
@@ -635,6 +658,29 @@ func buildPayload(hostName string) inspectionReportRequest {
 				Driver:      "virtio",
 				Speed:       "1Gbps",
 				IPAddresses: []string{"10.0.0.42"},
+			},
+		},
+		PCIDevices: []pciDeviceData{
+			{
+				Address:   "0000:00:00.0",
+				VendorID:  mockPCIVendorIntel,
+				DeviceID:  mockPCIDeviceQ35Host,
+				ClassCode: mockPCIClassHostBridge,
+				NUMANode:  mockPCINUMANodeUnknown,
+			},
+			{
+				Address:   "0000:00:02.0",
+				VendorID:  mockPCIVendorVirtio,
+				DeviceID:  mockPCIDeviceVirtioNet,
+				ClassCode: mockPCIClassEthernet,
+				NUMANode:  mockPCINUMANodeUnknown,
+			},
+			{
+				Address:   "0000:00:03.0",
+				VendorID:  mockPCIVendorVirtio,
+				DeviceID:  mockPCIDeviceVirtioBlk,
+				ClassCode: mockPCIClassSCSI,
+				NUMANode:  mockPCINUMANodeUnknown,
 			},
 		},
 	}

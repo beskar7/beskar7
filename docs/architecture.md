@@ -130,6 +130,7 @@ graph TD
   - Minimum CPU cores
   - Minimum memory GB
   - Minimum disk GB
+  - PCI devices
 - Rejects machine if requirements not met
 
 **Phase 5: Provisioning**
@@ -311,7 +312,7 @@ The inspection workflow is the core innovation in Beskar7. It provides reliable 
    |
    v
 9. Beskar7Machine controller validates hardware
-   Checks minCPUCores, minMemoryGB, minDiskGB
+   Checks minCPUCores, minMemoryGB, minDiskGB, pciDevices
    If validation fails: mark machine as failed (terminal)
    If validation passes: signal inspect-complete; PhysicalHost -> Deploying
    |
@@ -547,7 +548,7 @@ The controller does not power the host off on this path — it is left in whatev
 ### Hardware Validation Failure
 
 If the inspection report doesn't meet `hardwareRequirements`:
-1. `Beskar7Machine` is marked terminally failed: `status.phase=Failed`, `InfrastructureReady=False` with reason `HardwareRequirementsNotMet` and a message naming the shortfall (CPU/memory/disk).
+1. `Beskar7Machine` is marked terminally failed: `status.phase=Failed`, `InfrastructureReady=False` with reason `HardwareRequirementsNotMet` and a message naming the shortfall (CPU/memory/disk/PCI devices).
 2. The controller does not advance the `PhysicalHost` to `Deploying`. A host in the machine's own namespace stays claimed, and `Inspecting`, until the machine is deleted. A host claimed through a pool is released, forced off and wiped, so a wrong guess does not hold shared capacity.
 3. User must adjust `hardwareRequirements` or use different hardware, then delete-and-recreate the `Beskar7Machine`.
 
@@ -618,6 +619,6 @@ The controllers emit these events, all on the `PhysicalHost`:
 - `AdoptedProvisionedClaim` (Normal): a host whose machine already holds it by `providerID` rebuilds its `Ready` state instead of being inspected again, as after `clusterctl move`.
 - `DeletingClaimedHost` (Warning): a host is deleted while a machine still claims it.
 - `CleaningStarted`, `CleaningBooted` and `CleaningFinished` (Normal), and `CleaningFailed`, `CleaningSkipped` and `CleaningRequestIgnored` (Warning): the stages of a disk wipe on release.
-- `OnboardingStarted`, `OnboardingBooted` and `OnboardingFinished` (Normal), and `OnboardingTimedOut`, `OnboardingFailed` and `OnboardingRequestIgnored` (Warning): the stages of an onboarding run. `OnboardingWaiting` (Normal) is *after v0.16.0*.
+- `OnboardingStarted`, `OnboardingBooted` and `OnboardingFinished` (Normal), and `OnboardingTimedOut`, `OnboardingFailed` and `OnboardingRequestIgnored` (Warning): the stages of an onboarding run. `OnboardingWaiting` (Normal) is *from v0.17.0*.
 
 Every other transition is visible in the resources' conditions and the controller log.

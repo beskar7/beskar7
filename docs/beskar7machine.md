@@ -164,7 +164,9 @@ A report outlives the claim that produced it: releasing a host clears the run st
 
 When no host qualifies the machine waits, which is **not** terminal: `PhysicalHostAssociated=False` with reason `NoMatchingPhysicalHost` and a requeue every minute, sooner when a host becomes `Available`. The message names the hardware constraint and says how many `Available` hosts were skipped for having no report, and how many for a report that falls short. An empty inventory reports `NoMatchingPhysicalHost` too, with the same constraint named, so the reason does not change when the first host appears.
 
-The claim run's own fresh report is still validated after inspection, and a miss there stays terminal: hardware can change between runs. `minDiskGB` keeps its meaning (the sum over all inspected disks; see [Disk capacity requirement](#disk-capacity-requirement)). `matchAt: Claim` does nothing while none of the three minimums is set.
+The claim run's own fresh report is still validated after inspection, and a miss there stays terminal: hardware can change between runs. `minDiskGB` keeps its meaning (the sum over all inspected disks; see [Disk capacity requirement](#disk-capacity-requirement)). `matchAt: Claim` does nothing while no minimum and no `pciDevices` entry is set.
+
+A `pciDevices` entry filters the claim too, so a host whose stored report lists no PCI devices is skipped. That includes every report stored before the upgrade to a controller and an inspector that handle `pciDevices`: inspect those hosts again, for example with a new [onboarding request](physicalhost.md#onboarding). The wait message counts these hosts apart from those that fall short.
 
 ## Reconcile flow
 
@@ -191,7 +193,7 @@ The reconciler runs through these phases. Each phase corresponds to a state of t
 
     If the host is in `Error` instead because it cannot reach its BMC, or because its credentials Secret does not authorise the BMC's address, the machine waits rather than failing and picks up here once the host is back at `InUse` — see [A BMC outage is not a terminal failure](#a-bmc-outage-is-not-a-terminal-failure).
 6. **Wait for inspection.** While the host is `Inspecting`, monitor `Status.InspectionPhase`. If `Status.InspectionTimestamp` is older than the inspection timeout (default 10 minutes; override with the `--inspection-timeout` manager flag for slow-POST hardware), call `markTerminalFailure(InspectionTimedOut, ...)` and stop. Inspection timeout is terminal — the operator must investigate (likely an iPXE misconfiguration) and delete-and-recreate.
-7. **Validate hardware.** (One pure function, shared with the claim-time filter.) When `Status.InspectionPhase == Complete`, sum CPU cores across `report.cpus[]`, parse memory across `report.memory[]` (using the `parseMemoryCapacityGB` helper for `GB`/`GiB`/`MB`/`MiB`/`TB`/`TiB` suffixes), and sum disk size across `report.disks[]`. If any minimum is violated, call `markTerminalFailure(HardwareRequirementsNotMet, ...)`. Hardware-validation failures are terminal — the BMC's hardware does not change at runtime.
+7. **Validate hardware.** (One pure function, shared with the claim-time filter.) When `Status.InspectionPhase == Complete`, sum CPU cores across `report.cpus[]`, parse memory across `report.memory[]` (using the `parseMemoryCapacityGB` helper for `GB`/`GiB`/`MB`/`MiB`/`TB`/`TiB` suffixes), sum disk size across `report.disks[]`, and count the devices in `report.pciDevices[]` that match each `pciDevices` entry. If any minimum is violated, call `markTerminalFailure(HardwareRequirementsNotMet, ...)`. Hardware-validation failures are terminal — the BMC's hardware does not change at runtime.
 8. **Start deployment.** When validation passes, signal the host (`inspection-request: inspect-complete`, signed like `inspect`), which moves the host to `Deploying` and records `Status.DeployingTimestamp`. The inspector does not wait for that (contract §9.2): once `/bootstrap` answers it writes the digest-pinned image to the target disk, injects the bootstrap data, and reports `POST /provisioned`, or `POST /provision-failed` on a failure.
 9. **Wait for deployment.** While the host is `Deploying`, the machine reports phase `Provisioning` and `InfrastructureReady=False` (`PhysicalHostNotReady`). If `Status.DeployingTimestamp` is older than the deployment timeout (default 20 minutes; override with the `--deployment-timeout` manager flag), call `markTerminalFailure(DeploymentTimedOut, ...)` and stop. A `/provision-failed` report puts the host in `Error` with the reported reason, and the machine fails with `DeploymentFailed`.
 10. **Mark ready.** When the host's reconciler applies the bound `/provisioned` report, the host moves to `Ready`. The Beskar7Machine then sets `Spec.ProviderID = b7://<ns>/<name>`, copies addresses from the host, sets `InfrastructureReady=True` (`Provisioned`), `Status.Ready=true`, and `Status.Initialization.Provisioned=true` (the CAPI v1beta2 contract field that CAPI core lifts into `Machine.status.initialization.infrastructureProvisioned` and uses to advance the parent Machine past `Pending`). On that first pass it also clears the host's boot override, and it cuts the host's callback token to 5 minutes.
@@ -236,7 +238,7 @@ A terminal failure is `status.phase: Failed`, `status.ready: false`, and the `In
 | `InspectorContractUnsupported` | A `targetImageLayout: Generic` machine's inspection report declared no `contractVersion`, or one below `v5`. That inspector cannot write the config drive, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
 | `BootstrapFormatUnsupported` | A `targetImageLayout: Generic` machine's bootstrap data Secret has a `format` key naming something other than `cloud-config` (for example `ignition`), which the config drive cannot place. Checked only until the machine is provisioned. `Kairos` machines are not checked. |
 | `InvalidMachineHostname` | A `targetImageLayout: Generic` machine's owner `Machine` name is not a single DNS label (lowercase alphanumerics and `-`, at most 63 bytes, no dots), so it cannot be the host's `local-hostname`. Raised before any host is claimed. Rename the `Machine` (for example the `MachineDeployment`) and roll it. |
-| `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, or disk). |
+| `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, disk, or PCI devices). |
 | `InvalidHostSelector` | `spec.hostSelector` cannot be parsed (for example an unknown `matchExpressions` operator). It can never match; fix the template and roll the machine. |
 | `InspectionTimedOut` | No inspection report received within the inspection timeout (default 10 min; `--inspection-timeout` flag). |
 | `InspectionFailed` | The claimed `PhysicalHost` has `Status.InspectionPhase = Failed`. No controller writes that value today, so a failed inspection ends as `InspectionTimedOut` instead. Check the host's `Status` and serial console. |
@@ -257,7 +259,7 @@ The cut is not made while the host is in an `Error` about its BMC rather than on
 A BMC that cannot be reached at the network level — a refused or reset connection, no route, a DNS failure, a timeout, a 502/503/504 from a BMC that is still starting — is a fact about the world rather than about the machine, and it usually clears by itself. The `PhysicalHost` reports it as `RedfishConnectionReady=False` with reason `BMCUnreachable` (the only reason it sets for this class) and retries every 15 seconds. What the Beskar7Machine does depends on how far provisioning got:
 
 - **Before inspection** (the host was `InUse`): the host goes to `Error`, and the machine waits with `InfrastructureReady=False`, reason `WaitingForBMC`, a message quoting the host's error, and its phase unchanged. It is re-checked every 30 seconds and at once whenever the host changes, and once the host is back at `InUse` it triggers inspection as if nothing had happened, with the reason back at `PhysicalHostNotReady`. If the machine had already powered the host on into the inspector when the outage began, the host goes to `Inspecting` instead and publishes the bearer token and boot nonce the inspector needs, and the machine follows it as below.
-- **Inspecting, Deploying or Ready**: the host keeps its state — the inspector and the installed OS do not need the BMC — and only its condition reports the outage. Provisioning goes on without the BMC: the host reads the inspection report, applies the machine's `inspect-complete` and the inspector's `/provisioned` or `/provision-failed` report, so a host that is inspected and deployed during the outage provisions its machine during it, and a deployment reported failed fails the machine with `DeploymentFailed` at once. A machine provisioned this way skips its best-effort clear of the one-time boot override, which needs the BMC. A provisioned machine stays `Ready`. The inspection and deployment timeouts keep running meanwhile, and fire only if the inspector itself stops reporting.
+- **Inspecting, Deploying or Ready**: the host keeps its state (the inspector and the installed OS do not need the BMC), and only its condition reports the outage. Provisioning goes on without the BMC: the host reads the inspection report, applies the machine's `inspect-complete` and the inspector's `/provisioned` or `/provision-failed` report, so a host that is inspected and deployed during the outage provisions its machine during it (with an inspector of contract v5.2 or later, the host then waits in `Deploying` for the BMC to power it on, and the machine waits with it), and a deployment reported failed fails the machine with `DeploymentFailed` at once. A machine provisioned this way skips its best-effort clear of the one-time boot override, which needs the BMC. A provisioned machine stays `Ready`. The inspection and deployment timeouts keep running meanwhile, and fire only if the inspector itself stops reporting.
 - **After the run failed** (the inspector's `/provision-failed` report, or an inspection timeout): the host keeps the run's `Error` and message through the outage, so the machine fails with `DeploymentFailed` or `InspectionTimedOut` rather than waiting.
 
 Credentials the host may not use are handled the same way. When its credentials Secret does not authorise the BMC's address — no `beskar7.infrastructure.cluster.x-k8s.io/bmc-addresses` annotation, an annotation that does not list the address, or an `http://` or `insecureSkipVerify: true` connection without `bmc-insecure-transport: "true"` — the host sends nothing to the BMC and reports `RedfishConnectionReady=False` with reason `CredentialsNotAuthorized`. The machine waits with `WaitingForBMC` before inspection and carries on from `Inspecting`, `Deploying` or `Ready`, exactly as above. Unlike an outage, this does not clear by itself: annotating the Secret recovers the host at once, through its Secret watch, and nothing is reprovisioned. See [PhysicalHost → Binding the credentials to their BMC](physicalhost.md#binding-the-credentials-to-their-bmc).
@@ -429,6 +431,36 @@ disk in the inspection report. For example, two 100 GB disks satisfy
 `minDiskGB: 150`, even though neither disk can hold a 150 GB image. The inspector
 writes the image to one disk; this field does not check the capacity of that
 target disk. There is currently no separate target-disk size requirement.
+
+## PCI device requirement
+
+*From v0.17.0.* `spec.hardwareRequirements.pciDevices` asks for PCI devices, such as GPUs or DPUs, by the raw IDs in the
+inspection report. It needs an inspector at contract `v5.1` or later.
+
+```yaml
+spec:
+  hardwareRequirements:
+    pciDevices:
+      - vendorID: "10de"     # NVIDIA
+        classCode: "0302"    # 3D controllers, any programming interface
+        minCount: 2
+      - vendorID: "15b3"     # Mellanox
+        deviceID: "101d"     # ConnectX-6 Dx
+        minCount: 1
+```
+
+- A device counts for an entry when it matches every field the entry sets. `vendorID` and `deviceID` match exactly;
+  `classCode` is a prefix of 2, 4 or 6 digits. All are lower-case hex without `0x`; quote them, since YAML reads
+  `0302` as a number.
+- Every entry must be met. Entries are counted apart, so one device can count towards several.
+- The report lists PCI functions, not cards. A GPU often has an audio function with the same vendor ID, and a two-port
+  NIC has two functions, so set `classCode` or `deviceID` too, not only `vendorID`. SR-IOV virtual functions count.
+- `lspci -nn` on a host prints the class, vendor and device IDs.
+
+A report that lists no PCI devices fails every entry with `report lists no PCI devices`, because it says nothing about
+the hardware: the inspector is older than `v5.1`, could not read the devices, or sent a list that breaks the contract.
+In the last case the message adds why the list was discarded, and so does
+`PhysicalHost.status.inspectionReport.pciDevicesError`.
 
 ## Example
 

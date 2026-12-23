@@ -21,8 +21,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
-
-	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 )
 
 const (
@@ -33,16 +31,6 @@ const (
 
 var (
 	// PhysicalHost metrics
-	PhysicalHostStatesGauge = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: MetricNamespace,
-			Subsystem: MetricSubsystem,
-			Name:      "physicalhost_states_total",
-			Help:      "Number of PhysicalHosts in each state",
-		},
-		[]string{"state", "namespace"},
-	)
-
 	PhysicalHostPowerOperationsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: MetricNamespace,
@@ -64,16 +52,6 @@ var (
 	)
 
 	// Beskar7Machine metrics
-	Beskar7MachineStatesGauge = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: MetricNamespace,
-			Subsystem: MetricSubsystem,
-			Name:      "beskar7machine_states_total",
-			Help:      "Number of Beskar7Machines in each phase",
-		},
-		[]string{"phase", "namespace"},
-	)
-
 	Beskar7MachineProvisioningDuration = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: MetricNamespace,
@@ -86,26 +64,6 @@ var (
 	)
 
 	// Beskar7Cluster metrics
-	Beskar7ClusterStatesGauge = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: MetricNamespace,
-			Subsystem: MetricSubsystem,
-			Name:      "beskar7cluster_states_total",
-			Help:      "Number of Beskar7Clusters in each readiness state",
-		},
-		[]string{"ready", "namespace"},
-	)
-
-	Beskar7ClusterFailureDomainsGauge = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: MetricNamespace,
-			Subsystem: MetricSubsystem,
-			Name:      "beskar7cluster_failure_domains_total",
-			Help:      "Number of failure domains discovered per cluster",
-		},
-		[]string{"cluster", "namespace"},
-	)
-
 	Beskar7ClusterFailureDomainDiscoveryTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: MetricNamespace,
@@ -146,17 +104,6 @@ var (
 			Help:      "Total number of errors encountered",
 		},
 		[]string{"controller", "error_type", "namespace"},
-	)
-
-	// Resource availability metrics
-	PhysicalHostAvailabilityGauge = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: MetricNamespace,
-			Subsystem: MetricSubsystem,
-			Name:      "physicalhost_availability",
-			Help:      "Availability ratio of PhysicalHosts (available/total)",
-		},
-		[]string{"namespace"},
 	)
 
 	// Concurrent provisioning metrics
@@ -230,7 +177,6 @@ type ReconciliationOutcome string
 const (
 	ReconciliationOutcomeSuccess  ReconciliationOutcome = "success"
 	ReconciliationOutcomeError    ReconciliationOutcome = "error"
-	ReconciliationOutcomeRequeue  ReconciliationOutcome = "requeue"
 	ReconciliationOutcomeNotFound ReconciliationOutcome = "not_found"
 )
 
@@ -239,10 +185,8 @@ type ErrorType string
 
 const (
 	ErrorTypeTransient  ErrorType = "transient"
-	ErrorTypePermanent  ErrorType = "permanent"
 	ErrorTypeValidation ErrorType = "validation"
 	ErrorTypeConnection ErrorType = "connection"
-	ErrorTypeTimeout    ErrorType = "timeout"
 	ErrorTypeUnknown    ErrorType = "unknown"
 )
 
@@ -252,7 +196,6 @@ type ProvisioningOutcome string
 const (
 	ProvisioningOutcomeSuccess ProvisioningOutcome = "success"
 	ProvisioningOutcomeFailed  ProvisioningOutcome = "failed"
-	ProvisioningOutcomeRetry   ProvisioningOutcome = "retry"
 )
 
 // PowerOperation represents different power operations
@@ -264,30 +207,24 @@ const (
 	PowerOperationReset PowerOperation = "power_reset"
 )
 
-// Init registers all metrics with the controller-runtime metrics registry
+// Init registers the metrics recorded as events happen with the controller-runtime
+// metrics registry. StateCollector registers the gauges computed from the objects.
 func Init() {
 	metrics.Registry.MustRegister(
 		// PhysicalHost metrics
-		PhysicalHostStatesGauge,
 		PhysicalHostPowerOperationsTotal,
 		PhysicalHostRedfishConnectionsTotal,
 
 		// Beskar7Machine metrics
-		Beskar7MachineStatesGauge,
 		Beskar7MachineProvisioningDuration,
 
 		// Beskar7Cluster metrics
-		Beskar7ClusterStatesGauge,
-		Beskar7ClusterFailureDomainsGauge,
 		Beskar7ClusterFailureDomainDiscoveryTotal,
 
 		// Controller performance metrics
 		ControllerReconciliationDuration,
 		ControllerReconciliationTotal,
 		ControllerErrorsTotal,
-
-		// Resource availability metrics
-		PhysicalHostAvailabilityGauge,
 
 		// Concurrent provisioning metrics
 		hostClaimAttempts,
@@ -314,55 +251,6 @@ func RecordError(controller string, namespace string, errorType ErrorType) {
 	ControllerErrorsTotal.WithLabelValues(controller, string(errorType), namespace).Inc()
 }
 
-// physicalHostCanonicalStates lists every state string that can appear in
-// PhysicalHost.Status.State. Enumerating them here lets UpdatePhysicalHostStateCounts
-// zero-out states that have dropped to zero rather than leaving stale gauge series.
-var physicalHostCanonicalStates = []string{
-	infrav1.StateNone, infrav1.StateUnknown, infrav1.StateEnrolling, infrav1.StateAvailable,
-	infrav1.StateInUse, infrav1.StateInspecting, infrav1.StateDeploying, infrav1.StateReady,
-	infrav1.StateError, infrav1.StateCleaning, infrav1.StateOnboarding,
-}
-
-// beskar7MachineCanonicalPhases lists every phase string that can appear in
-// Beskar7Machine.Status.Phase; "" counts machines with no phase yet. Same
-// zero-reset rationale as above, and a phase missing here is never exported.
-var beskar7MachineCanonicalPhases = []string{
-	"", infrav1.PhasePending, infrav1.PhaseInspecting, infrav1.PhaseProvisioning,
-	infrav1.PhaseProvisioned, infrav1.PhaseFailed,
-}
-
-// UpdatePhysicalHostStateCounts sets the PhysicalHost state gauge from a precomputed
-// counts map (state string → count). States absent from the map are set to zero so
-// series that drop to zero are reflected correctly rather than stuck at the last
-// non-zero value. Callers produce the map via a namespace-scoped List; no previous
-// state needs to be tracked by the caller.
-func UpdatePhysicalHostStateCounts(namespace string, counts map[string]int) {
-	if counts == nil {
-		counts = map[string]int{}
-	}
-	for _, state := range physicalHostCanonicalStates {
-		PhysicalHostStatesGauge.WithLabelValues(state, namespace).Set(float64(counts[state]))
-	}
-}
-
-// UpdateBeskar7MachineStateCounts sets the Beskar7Machine phase gauge from a precomputed
-// counts map (phase string → count). Same zero-reset semantics as UpdatePhysicalHostStateCounts.
-func UpdateBeskar7MachineStateCounts(namespace string, counts map[string]int) {
-	if counts == nil {
-		counts = map[string]int{}
-	}
-	for _, phase := range beskar7MachineCanonicalPhases {
-		Beskar7MachineStatesGauge.WithLabelValues(phase, namespace).Set(float64(counts[phase]))
-	}
-}
-
-// UpdateBeskar7ClusterStateCounts sets the Beskar7Cluster readiness gauge from precomputed
-// ready/notReady counts. Same zero-reset semantics as UpdatePhysicalHostStateCounts.
-func UpdateBeskar7ClusterStateCounts(namespace string, readyCount, notReadyCount int) {
-	Beskar7ClusterStatesGauge.WithLabelValues("true", namespace).Set(float64(readyCount))
-	Beskar7ClusterStatesGauge.WithLabelValues("false", namespace).Set(float64(notReadyCount))
-}
-
 // RecordPhysicalHostPowerOperation records a power operation
 func RecordPhysicalHostPowerOperation(operation PowerOperation, namespace string, outcome ProvisioningOutcome) {
 	PhysicalHostPowerOperationsTotal.WithLabelValues(string(operation), string(outcome), namespace).Inc()
@@ -382,23 +270,9 @@ func RecordBeskar7MachineProvisioning(namespace string, outcome ProvisioningOutc
 	Beskar7MachineProvisioningDuration.WithLabelValues(string(outcome), namespace).Observe(duration.Seconds())
 }
 
-// RecordFailureDomains records the number of failure domains for a cluster
-func RecordFailureDomains(cluster string, namespace string, count float64) {
-	Beskar7ClusterFailureDomainsGauge.WithLabelValues(cluster, namespace).Set(count)
-}
-
 // RecordFailureDomainDiscovery records a failure domain discovery operation
 func RecordFailureDomainDiscovery(namespace string, outcome ProvisioningOutcome) {
 	Beskar7ClusterFailureDomainDiscoveryTotal.WithLabelValues(string(outcome), namespace).Inc()
-}
-
-// UpdatePhysicalHostAvailability updates the availability ratio metric
-func UpdatePhysicalHostAvailability(namespace string, availableCount, totalCount int) {
-	ratio := 0.0
-	if totalCount > 0 {
-		ratio = float64(availableCount) / float64(totalCount)
-	}
-	PhysicalHostAvailabilityGauge.WithLabelValues(namespace).Set(ratio)
 }
 
 // ClaimOutcome represents the outcome of a host claim attempt
@@ -416,8 +290,6 @@ type ConflictReason string
 
 const (
 	ConflictReasonOptimisticLock ConflictReason = "optimistic_lock"
-	ConflictReasonAlreadyClaimed ConflictReason = "already_claimed"
-	ConflictReasonInvalidState   ConflictReason = "invalid_state"
 	ConflictReasonNone           ConflictReason = "none"
 )
 

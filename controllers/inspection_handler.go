@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -117,6 +118,27 @@ type InspectionReportRequest struct {
 	SystemUUID      string `json:"systemUUID,omitempty"`
 	BootMACAddress  string `json:"bootMACAddress,omitempty"`
 	TargetDisk      string `json:"targetDisk,omitempty"`
+
+	// PCIDevices is always sent since contract v5.1 (§6); nil means an older inspector.
+	PCIDevices []PCIDeviceData `json:"pciDevices,omitzero"`
+	// PCIDevicesError is why decodeInspectionReport could not decode the list; it is never on the wire.
+	PCIDevicesError string `json:"-"`
+}
+
+// inspectionReportBody holds pciDevices back undecoded, so a wrong type in it cannot fail the report (§4.2).
+type inspectionReportBody struct {
+	InspectionReportRequest
+	PCIDevices json.RawMessage `json:"pciDevices"`
+}
+
+// PCIDeviceData is one PCI function of the report (§6, v5.1).
+type PCIDeviceData struct {
+	Address   string `json:"address,omitempty"`
+	VendorID  string `json:"vendorID,omitempty"`
+	DeviceID  string `json:"deviceID,omitempty"`
+	ClassCode string `json:"classCode,omitempty"`
+	// NUMANode is nil when missing or null; 0 is a real node and -1 means unknown.
+	NUMANode *int32 `json:"numaNode"`
 }
 
 type CPUData struct {
@@ -151,6 +173,23 @@ type NICData struct {
 	IPAddresses []string `json:"ipAddresses,omitempty"`
 }
 
+// decodeInspectionReport decodes a report, keeping the rest of it when only pciDevices has a wrong type.
+func decodeInspectionReport(r io.Reader) (InspectionReportRequest, error) {
+	var body inspectionReportBody
+	if err := json.NewDecoder(r).Decode(&body); err != nil {
+		return InspectionReportRequest{}, err
+	}
+
+	req := body.InspectionReportRequest
+	devices, err := decodePCIDevices(body.PCIDevices)
+	if err != nil {
+		req.PCIDevicesError = err.Error()
+		return req, nil
+	}
+	req.PCIDevices = devices
+	return req, nil
+}
+
 // ServeHTTP handles inspection report submissions. It is invoked only after the
 // bearer-auth middleware has validated the caller against the targeted host's
 // bootstrap-token Secret. The path values "namespace" and "hostName" come from
@@ -171,9 +210,8 @@ func (h *InspectionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, inspectionMaxBodyBytes)
 	defer func() { _ = r.Body.Close() }()
 
-	var req InspectionReportRequest
-	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(&req); err != nil {
+	req, err := decodeInspectionReport(r.Body)
+	if err != nil {
 		// MaxBytesReader returns *http.MaxBytesError on overflow.
 		var mbErr *http.MaxBytesError
 		if errors.As(err, &mbErr) {
@@ -254,6 +292,10 @@ func (h *InspectionHandler) processInspectionReport(
 	}
 
 	report := buildInspectionReport(req)
+	if report.PCIDevicesError != "" {
+		log.Info("Discarding the report's pciDevices, which break the contract; the rest of the report is kept",
+			"reason", report.PCIDevicesError)
+	}
 
 	cmName, stored, err := h.upsertResultConfigMap(ctx, log, physicalHost, report)
 	if err != nil {
@@ -327,6 +369,7 @@ func buildInspectionReport(req InspectionReportRequest) *infrav1.InspectionRepor
 			IPAddresses: nic.IPAddresses,
 		})
 	}
+	report.PCIDevices, report.PCIDevicesError = recordablePCIDevices(req)
 	return report
 }
 

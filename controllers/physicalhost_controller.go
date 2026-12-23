@@ -171,11 +171,6 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 
-	// Recompute state-gauge and availability metrics on every reconcile so the
-	// gauges stay current even when reconcile short-circuits (deletion, finalizer
-	// add, pause). A List error here is non-fatal — the metric is best-effort.
-	r.recomputePhysicalHostMetrics(ctx, logger, req.Namespace)
-
 	// Respect the cluster.x-k8s.io/paused annotation. PhysicalHost is standalone
 	// inventory with no owner Cluster, so only the resource-level annotation
 	// applies (there is no cluster-pause to inherit). Returning before the patch
@@ -194,8 +189,9 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	// credentials the inspector does not hold. So a pass that may boot one goes
 	// ahead only on the current host, and otherwise leaves it untouched for the
 	// event of the write the cache is missing.
-	// An onboarding run powers the host on and off the same way.
-	if mayBootCleaning(physicalHost, r.HostPools) || physicalHost.Status.State == infrav1.StateOnboarding {
+	// An onboarding run powers the host on and off the same way, and so does the first boot of the installed OS.
+	if mayBootCleaning(physicalHost, r.HostPools) || physicalHost.Status.State == infrav1.StateOnboarding ||
+		installedOSBootPending(physicalHost) {
 		behind, err := r.hostReadBehind(ctx, physicalHost)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -335,8 +331,13 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	// was reported broken would stay. Weighed after inspect-complete, a success
 	// report kept while the host was Inspecting would be applied in the pass that
 	// moves the host to Deploying, one pass ahead of a failure report kept with it.
+	firstBootWaited := installedOSBootStarted(physicalHost)
 	r.applyProvisionFailedRequestAnnotation(ctx, logger, physicalHost)
 	r.applyProvisionedRequestAnnotation(ctx, logger, physicalHost)
+	// A first boot this pass started powers the host only in a pass the read-behind guard above covers.
+	if !firstBootWaited && installedOSBootPending(physicalHost) {
+		return ctrl.Result{RequeueAfter: requeueShortly}, nil
+	}
 
 	// Needs nothing from the BMC either, so a BMC failure below never hides it.
 	r.reconcileNetworkData(ctx, logger, physicalHost)
@@ -480,6 +481,14 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 			"Claimed by %s %s", physicalHost.Spec.ConsumerRef.Kind, physicalHost.Spec.ConsumerRef.Name)
 		// Runs after the state is set, so the event names the claimed state.
 		r.ignoreInspectionRequest(logger, physicalHost)
+		if installedOSBootPending(physicalHost) {
+			return r.reconcileInstalledOSBoot(ctx, hostRunPass{
+				Logger:  logger,
+				Host:    physicalHost,
+				Redfish: rfClient,
+				Run:     runFirstBoot,
+			})
+		}
 	} else {
 		r.ignoreInspectionRequest(logger, physicalHost)
 		switch {
@@ -558,28 +567,6 @@ func (r *PhysicalHostReconciler) updateStatus(ph *infrav1.PhysicalHost, state st
 	ph.Status.State = state
 	ph.Status.Ready = ready
 	ph.Status.ErrorMessage = errorMsg
-}
-
-// recomputePhysicalHostMetrics lists all PhysicalHosts in the given namespace and
-// emits state-gauge + availability metrics in a single List call. Called at the
-// top of each Reconcile so metrics stay current even when the reconcile short-circuits.
-// Errors are logged and swallowed — a metric failure must not affect reconcile correctness.
-func (r *PhysicalHostReconciler) recomputePhysicalHostMetrics(ctx context.Context, logger logr.Logger, namespace string) {
-	list := &infrav1.PhysicalHostList{}
-	if err := r.List(ctx, list, client.InNamespace(namespace)); err != nil {
-		logger.V(1).Info("Failed to list PhysicalHosts for metric recompute; skipping", "err", err.Error())
-		return
-	}
-	counts := make(map[string]int, len(list.Items))
-	availableCount := 0
-	for _, h := range list.Items {
-		counts[h.Status.State]++
-		if h.Status.State == infrav1.StateAvailable {
-			availableCount++
-		}
-	}
-	internalmetrics.UpdatePhysicalHostStateCounts(namespace, counts)
-	internalmetrics.UpdatePhysicalHostAvailability(namespace, availableCount, len(list.Items))
 }
 
 // SetupWithManager sets up the controller with the Manager.

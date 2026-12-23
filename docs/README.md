@@ -1,6 +1,6 @@
 # Beskar7 Documentation
 
-This directory contains the user-facing documentation for the Beskar7 Cluster API infrastructure provider. The source of truth for everything described here is the code in `api/v1beta2/`, `controllers/`, `cmd/manager/`, and `internal/`. If a doc and the code disagree, the code wins. The docs on `main` can describe changes made after the latest release; for the release you run, read the docs at its tag, for example [v0.16.0](https://github.com/beskar7/beskar7/tree/v0.16.0/docs).
+This directory contains the user-facing documentation for the Beskar7 Cluster API infrastructure provider. The source of truth for everything described here is the code in `api/v1beta2/`, `controllers/`, `cmd/manager/`, and `internal/`. If a doc and the code disagree, the code wins. The docs on `main` can describe changes made after the latest release; for the release you run, read the docs at its tag, for example [v0.17.0](https://github.com/beskar7/beskar7/tree/v0.17.0/docs).
 
 ## Getting started
 

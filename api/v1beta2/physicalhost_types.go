@@ -297,6 +297,21 @@ type InspectionReport struct {
 	// reported; the controller does not check that it is one of disks[].name.
 	// +optional
 	TargetDisk string `json:"targetDisk,omitempty"`
+
+	// PCIDevices lists every PCI function of the host, bridges and SR-IOV
+	// virtual functions included, sorted by address. Missing means the inspector
+	// is older than contract v5.1. Empty means it found none or could not read
+	// them, or the controller discarded the list (see pciDevicesError).
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=2048
+	PCIDevices []PCIDevice `json:"pciDevices,omitzero"`
+
+	// PCIDevicesError says why the controller discarded the PCI device list the
+	// inspector sent: the contract rule it broke and the first bad entry.
+	// +optional
+	// +kubebuilder:validation:MaxLength=512
+	PCIDevicesError string `json:"pciDevicesError,omitempty"`
 }
 
 // CPUInfo contains information about a CPU
@@ -684,6 +699,20 @@ const (
 	BootPendingReason string = "BootPending"
 	// BootTimedOutReason marks a run that ended because the BMC kept refusing the boot.
 	BootTimedOutReason string = "BootTimedOut"
+)
+
+// First boot of the installed OS, which Beskar7 starts after an inspector of contract v5.2 or later powers the host off.
+const (
+	// InstalledOSBootedCondition reports whether Beskar7 has powered the host on into its installed OS, and its
+	// lastTransitionTime while False is when the /provisioned report was applied.
+	InstalledOSBootedCondition = "InstalledOSBooted"
+
+	// InstalledOSBootedReason marks InstalledOSBooted=True: the power-on went through.
+	InstalledOSBootedReason string = "InstalledOSBooted"
+	// WaitingForPowerOffReason marks a host whose inspector has not powered it off yet.
+	WaitingForPowerOffReason string = "WaitingForPowerOff"
+	// BootingInstalledOSReason marks a host Beskar7 is powering on, so a power state of On is its own.
+	BootingInstalledOSReason string = "BootingInstalledOS"
 )
 
 // +kubebuilder:object:root=true

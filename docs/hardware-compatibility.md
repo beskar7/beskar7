@@ -17,7 +17,7 @@ A host has to be compatible in two places:
 Beskar7 has no vendor-specific code paths: one code path drives every BMC through a small set of standard Redfish operations on the first `ComputerSystem` it finds:
 
 - **Power management** - `ComputerSystem.Reset` with `On`, `GracefulShutdown`, `ForceOff` and `ForceRestart`
-- **PXE boot override** - `Boot` set to target `Pxe`, enabled `Once`; cleared with enabled `Disabled` and target `None`
+- **PXE boot override** - `Boot` set to target `Pxe`, enabled `Once`, and mode `UEFI` when the BMC reports a mode; cleared with enabled `Disabled` and target `None`
 - **System information** - power state, manufacturer, model, serial, and addresses from `EthernetInterfaces` (with `NetworkInterfaces` as a fallback)
 
 ## Requirements
@@ -64,6 +64,7 @@ power off).
 | Server | BMC (firmware) | Boot (BIOS) | Boot NIC | Disk | Beskar7 | Inspector |
 |---|---|---|---|---|---|---|
 | Gigabyte MC13-LE1-000, AMD Ryzen 5 7600X | AMI MegaRAC SP-X (`13.06.16`) | UEFI, AMI Aptio (`R14`), one-time PXE override | Intel X710 10GBASE-T (`i40e`) | NVMe | `v0.15.1` | `v0.7.0` |
+| Supermicro SYS-6029TP-H-EI012, 2x Intel Xeon Gold 6150 | Supermicro BMC (`01.74.14`, Redfish `1.8.0`) | UEFI, Supermicro BIOS (`4.3`), one-time PXE override | Intel 10 GbE (`i40e`) | NVMe (ADATA SX8200PNP) | `v0.16.1` | `v0.8.0` |
 
 Not tested on this hardware: Redfish virtual media.
 
@@ -84,6 +85,10 @@ are not physical BMCs:
 - **sushy-tools** (a libvirt-backed Redfish emulator) in the maintainers' VM
   lab, for the full loop: claim → PXE → inspect → whole-disk write → callback →
   `Ready` node.
+  If a libvirt domain names its firmware with a manual `<loader>` instead of
+  `firmware='efi'`, the first PXE boot that sets the UEFI mode resets the VM's
+  NVRAM: sushy-tools rebuilds the loader and points the VM at a new NVRAM file
+  made from its template.
 
 Emulators are faithful to the spec, which is exactly why they cannot surface
 the firmware quirks real BMCs have.
@@ -108,10 +113,12 @@ The first field report against a physical BMC was a failure:
 ### Redfish behaviour the code depends on
 
 - **One-time boot override** — Beskar7 sets `BootSourceOverrideEnabled=Once` and
-  relies on firmware to consume it after the provisioning boot. Clearing the
-  override sends both `BootSourceOverrideEnabled=Disabled` and
-  `BootSourceOverrideTarget=None`: strict implementations such as sushy-tools
-  reject `Disabled` alone.
+  relies on firmware to consume it after the provisioning boot. When the BMC
+  reports a `BootSourceOverrideMode`, the same `PATCH` sets it to `UEFI`. If the
+  BMC refuses that `PATCH`, Beskar7 retries without the mode, and the host boots
+  in the mode the BMC has stored. Clearing the override sends both
+  `BootSourceOverrideEnabled=Disabled` and `BootSourceOverrideTarget=None`:
+  strict implementations such as sushy-tools reject `Disabled` alone.
 
 ### Reporting real-hardware results
 
@@ -155,7 +162,7 @@ controller should name a driver from that list.
 
 The inspector has been boot-tested on QEMU's emulated hardware: NVMe, AHCI, PIIX,
 PVSCSI and MegaRAID controllers, and igb, e1000e, e1000, vmxnet3 and virtio NICs.
-On physical hardware, only `i40e` (Intel X710) and NVMe have run, on the host in
+On physical hardware, only `i40e` and NVMe have run, on the hosts in
 [Tested hardware](#tested-hardware). The other drivers are the kernel's upstream
 drivers and **have not been validated on physical hardware**, and nor has
 firmware loading on a real card. Pilot on a few hosts first.
@@ -316,7 +323,7 @@ Submit to: https://github.com/beskar7/beskar7/issues
 |---------|-------------------|
 | **Power control** | `ComputerSystem.Reset` with `On`, `GracefulShutdown`, `ForceOff` or `ForceRestart` |
 | **Power status** | Reads the system's `PowerState` |
-| **Set PXE boot** | Sets `Boot.BootSourceOverrideTarget = Pxe` with `BootSourceOverrideEnabled = Once` |
+| **Set PXE boot** | Sets `Boot.BootSourceOverrideTarget = Pxe` with `BootSourceOverrideEnabled = Once`, and `BootSourceOverrideMode = UEFI` when the BMC reports a mode. Retries without the mode if the BMC refuses it |
 | **Clear boot override** | Sets `BootSourceOverrideEnabled = Disabled` and `BootSourceOverrideTarget = None` |
 | **System info** | Reads manufacturer, model and serial from the system |
 | **Network info** | Reads `EthernetInterfaces`, falling back to `NetworkInterfaces` |
@@ -340,7 +347,7 @@ A: Beskar7 won't work. Consider BMC firmware update or hardware upgrade.
 A: No. Beskar7 drives the BMC only through Redfish.
 
 **Q: Does Beskar7 support Legacy BIOS boot?**
-A: Your iPXE infrastructure determines the boot mode. The DHCP examples in the [iPXE Setup Guide](ipxe-setup.md) are written for UEFI, and nothing in this repository has been validated on legacy BIOS hosts.
+A: No. When the BMC reports a `BootSourceOverrideMode`, Beskar7 sets the one-time PXE boot to `UEFI`, whatever mode the BMC has stored. If the BMC refuses the mode, the host boots in the stored one. The DHCP examples in the [iPXE Setup Guide](ipxe-setup.md) are written for UEFI, and nothing in this repository has been validated on legacy BIOS hosts.
 
 **Q: What about ARM servers?**
 A: Not supported. The inspector is an `x86_64-unknown-linux-musl` binary, and the iPXE setup examples cover x86_64 UEFI.
