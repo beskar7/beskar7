@@ -171,11 +171,6 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 
-	// Recompute state-gauge and availability metrics on every reconcile so the
-	// gauges stay current even when reconcile short-circuits (deletion, finalizer
-	// add, pause). A List error here is non-fatal — the metric is best-effort.
-	r.recomputePhysicalHostMetrics(ctx, logger, req.Namespace)
-
 	// Respect the cluster.x-k8s.io/paused annotation. PhysicalHost is standalone
 	// inventory with no owner Cluster, so only the resource-level annotation
 	// applies (there is no cluster-pause to inherit). Returning before the patch
@@ -572,28 +567,6 @@ func (r *PhysicalHostReconciler) updateStatus(ph *infrav1.PhysicalHost, state st
 	ph.Status.State = state
 	ph.Status.Ready = ready
 	ph.Status.ErrorMessage = errorMsg
-}
-
-// recomputePhysicalHostMetrics lists all PhysicalHosts in the given namespace and
-// emits state-gauge + availability metrics in a single List call. Called at the
-// top of each Reconcile so metrics stay current even when the reconcile short-circuits.
-// Errors are logged and swallowed — a metric failure must not affect reconcile correctness.
-func (r *PhysicalHostReconciler) recomputePhysicalHostMetrics(ctx context.Context, logger logr.Logger, namespace string) {
-	list := &infrav1.PhysicalHostList{}
-	if err := r.List(ctx, list, client.InNamespace(namespace)); err != nil {
-		logger.V(1).Info("Failed to list PhysicalHosts for metric recompute; skipping", "err", err.Error())
-		return
-	}
-	counts := make(map[string]int, len(list.Items))
-	availableCount := 0
-	for _, h := range list.Items {
-		counts[h.Status.State]++
-		if h.Status.State == infrav1.StateAvailable {
-			availableCount++
-		}
-	}
-	internalmetrics.UpdatePhysicalHostStateCounts(namespace, counts)
-	internalmetrics.UpdatePhysicalHostAvailability(namespace, availableCount, len(list.Items))
 }
 
 // SetupWithManager sets up the controller with the Manager.

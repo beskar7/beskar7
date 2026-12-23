@@ -91,6 +91,16 @@ func (m *recordingManager) controllerCount() int {
 	return n
 }
 
+// exportsStateMetrics is whether the state gauges' collector was registered.
+func (m *recordingManager) exportsStateMetrics() bool {
+	for _, r := range m.runnables {
+		if _, ok := r.(*internalmetrics.StateCollector); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // TestSetupManager wires a manager against envtest in both --controllers
 // modes and checks what each registers. The callback-only case is the point
 // of the test: no reconciler, no webhook, but the health probes and the
@@ -174,6 +184,9 @@ func TestSetupManager(t *testing.T) {
 		}
 		if mgr.webhookRequested {
 			t.Fatal("callback-only mode registered a webhook")
+		}
+		if mgr.exportsStateMetrics() {
+			t.Fatal("callback-only mode exports the state metrics, which would double the leader's counts")
 		}
 
 		startManager(t, mgr)
@@ -289,6 +302,9 @@ func TestSetupManager(t *testing.T) {
 		}
 		if !mgr.webhookRequested {
 			t.Fatal("all mode with --enable-webhook did not register the webhook")
+		}
+		if !mgr.exportsStateMetrics() {
+			t.Fatal("all mode does not export the state metrics")
 		}
 		// Start and stop it so the callback-server runnable shuts its listener
 		// down instead of leaking it for the rest of the test binary.

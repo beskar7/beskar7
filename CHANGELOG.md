@@ -95,6 +95,12 @@ working for what they already did.
 
 ### Changed
 
+- **The state gauges are computed when Prometheus scrapes (#491).** The host, machine and cluster state gauges, host
+  availability and the failure domain count were refreshed by listing the whole namespace on every reconcile. They now
+  come from the manager's cache at each scrape, on the leader only. The failure domain count is right after a manager
+  restart and ends with its cluster; until now it stayed at the last value. A namespace whose last object is deleted
+  has no series any more, where it had zeros. Names and labels do not change. See
+  [Metrics](docs/metrics.md#how-the-state-gauges-are-computed).
 - **The onboarding cap holds back `spec.inspection.request` runs too (#290).** With the default of 5, a new request on
   a sixth host waits for a free slot instead of starting at once; it is not used up while it waits. Set
   `onboarding.maxConcurrent: 0` to keep the old behaviour.

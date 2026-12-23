@@ -42,7 +42,6 @@ func TestInit(t *testing.T) {
 
 	// Test some metrics exist by using them
 	RecordReconciliation("test", "test-ns", ReconciliationOutcomeSuccess, 100*time.Millisecond)
-	UpdatePhysicalHostStateCounts("test-ns", map[string]int{"Available": 1})
 	RecordError("test", "test-ns", ErrorTypeConnection)
 
 	// The digest resolution metrics must be in the registry the manager serves.
@@ -84,150 +83,6 @@ func TestRecordReconciliation(t *testing.T) {
 	// We'll just verify that the histogram metric exists and can be retrieved
 }
 
-func TestUpdatePhysicalHostStateCounts(t *testing.T) {
-	// Set state counts for a namespace
-	UpdatePhysicalHostStateCounts("ph-ns-1", map[string]int{
-		"Available":  3,
-		"InUse":      2,
-		"Inspecting": 1,
-	})
-
-	readGauge := func(state string) float64 {
-		g := PhysicalHostStatesGauge.WithLabelValues(state, "ph-ns-1")
-		m := &dto.Metric{}
-		if err := g.Write(m); err != nil {
-			t.Fatalf("Failed to write %s metric: %v", state, err)
-		}
-		return m.GetGauge().GetValue()
-	}
-
-	if got := readGauge("Available"); got != 3 {
-		t.Errorf("Available: want 3, got %v", got)
-	}
-	if got := readGauge("InUse"); got != 2 {
-		t.Errorf("InUse: want 2, got %v", got)
-	}
-	if got := readGauge("Inspecting"); got != 1 {
-		t.Errorf("Inspecting: want 1, got %v", got)
-	}
-	// States absent from the map must be zeroed.
-	if got := readGauge("Error"); got != 0 {
-		t.Errorf("Error: want 0 (absent → zeroed), got %v", got)
-	}
-
-	// A subsequent call with only "Error" in the map must zero the previously-set states.
-	UpdatePhysicalHostStateCounts("ph-ns-1", map[string]int{"Error": 5})
-	if got := readGauge("Available"); got != 0 {
-		t.Errorf("Available after reset: want 0, got %v", got)
-	}
-	if got := readGauge("Error"); got != 5 {
-		t.Errorf("Error after update: want 5, got %v", got)
-	}
-}
-
-func TestUpdateBeskar7MachineStateCounts(t *testing.T) {
-	UpdateBeskar7MachineStateCounts("b7m-ns-1", map[string]int{
-		"Provisioned": 4,
-		"Failed":      1,
-	})
-
-	readGauge := func(phase string) float64 {
-		g := Beskar7MachineStatesGauge.WithLabelValues(phase, "b7m-ns-1")
-		m := &dto.Metric{}
-		if err := g.Write(m); err != nil {
-			t.Fatalf("Failed to write %s metric: %v", phase, err)
-		}
-		return m.GetGauge().GetValue()
-	}
-
-	if got := readGauge("Provisioned"); got != 4 {
-		t.Errorf("Provisioned: want 4, got %v", got)
-	}
-	if got := readGauge("Failed"); got != 1 {
-		t.Errorf("Failed: want 1, got %v", got)
-	}
-	// Absent phases are zeroed.
-	if got := readGauge("Pending"); got != 0 {
-		t.Errorf("Pending: want 0, got %v", got)
-	}
-}
-
-// Every phase the controller sets must be exported: a phase missing from the
-// canonical list is counted, then dropped (machines deploying were invisible).
-func TestBeskar7MachineGaugeExportsEveryPhase(t *testing.T) {
-	phases := []string{
-		"", infrav1.PhasePending, infrav1.PhaseInspecting, infrav1.PhaseProvisioning,
-		infrav1.PhaseProvisioned, infrav1.PhaseFailed,
-	}
-	counts := map[string]int{}
-	for i, phase := range phases {
-		counts[phase] = i + 1
-	}
-	UpdateBeskar7MachineStateCounts("b7m-ns-phases", counts)
-
-	for _, phase := range phases {
-		g := Beskar7MachineStatesGauge.WithLabelValues(phase, "b7m-ns-phases")
-		m := &dto.Metric{}
-		if err := g.Write(m); err != nil {
-			t.Fatalf("Failed to write %q metric: %v", phase, err)
-		}
-		if got, want := m.GetGauge().GetValue(), float64(counts[phase]); got != want {
-			t.Errorf("phase %q: want %v, got %v (missing from beskar7MachineCanonicalPhases?)", phase, want, got)
-		}
-	}
-}
-
-func TestUpdateBeskar7ClusterStateCounts(t *testing.T) {
-	UpdateBeskar7ClusterStateCounts("b7c-ns-1", 2, 1)
-
-	readReady := func(readyStr string) float64 {
-		g := Beskar7ClusterStatesGauge.WithLabelValues(readyStr, "b7c-ns-1")
-		m := &dto.Metric{}
-		if err := g.Write(m); err != nil {
-			t.Fatalf("Failed to write ready=%s metric: %v", readyStr, err)
-		}
-		return m.GetGauge().GetValue()
-	}
-
-	if got := readReady("true"); got != 2 {
-		t.Errorf("ready=true: want 2, got %v", got)
-	}
-	if got := readReady("false"); got != 1 {
-		t.Errorf("ready=false: want 1, got %v", got)
-	}
-}
-
-func TestUpdatePhysicalHostAvailability(t *testing.T) {
-	// Test availability calculation
-	UpdatePhysicalHostAvailability("test-namespace", 3, 10)
-
-	gauge := PhysicalHostAvailabilityGauge.WithLabelValues("test-namespace")
-	metric := &dto.Metric{}
-
-	if err := gauge.Write(metric); err != nil {
-		t.Fatalf("Failed to write metric: %v", err)
-	}
-
-	expected := 0.3 // 3/10
-	if metric.GetGauge().GetValue() != expected {
-		t.Errorf("Expected availability ratio to be %v, got %v", expected, metric.GetGauge().GetValue())
-	}
-
-	// Test zero total case
-	UpdatePhysicalHostAvailability("test-namespace-zero", 0, 0)
-
-	zeroGauge := PhysicalHostAvailabilityGauge.WithLabelValues("test-namespace-zero")
-	zeroMetric := &dto.Metric{}
-
-	if err := zeroGauge.Write(zeroMetric); err != nil {
-		t.Fatalf("Failed to write zero metric: %v", err)
-	}
-
-	if zeroMetric.GetGauge().GetValue() != 0 {
-		t.Errorf("Expected zero availability ratio to be 0, got %v", zeroMetric.GetGauge().GetValue())
-	}
-}
-
 func TestRecordBeskar7MachineProvisioning(t *testing.T) {
 	// Record provisioning duration
 	duration := 5 * time.Minute
@@ -236,22 +91,6 @@ func TestRecordBeskar7MachineProvisioning(t *testing.T) {
 	// Note: Testing histogram values directly is complex with Prometheus client
 	// We'll just verify the function doesn't panic and can be called
 	RecordBeskar7MachineProvisioning("test-namespace", ProvisioningOutcomeFailed, duration)
-}
-
-func TestRecordFailureDomains(t *testing.T) {
-	// Record failure domains count
-	RecordFailureDomains("test-cluster", "test-namespace", 3)
-
-	gauge := Beskar7ClusterFailureDomainsGauge.WithLabelValues("test-cluster", "test-namespace")
-	metric := &dto.Metric{}
-
-	if err := gauge.Write(metric); err != nil {
-		t.Fatalf("Failed to write metric: %v", err)
-	}
-
-	if metric.GetGauge().GetValue() != 3 {
-		t.Errorf("Expected failure domains count to be 3, got %v", metric.GetGauge().GetValue())
-	}
 }
 
 func TestRecordError(t *testing.T) {
