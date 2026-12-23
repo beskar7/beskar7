@@ -43,7 +43,7 @@ These metrics track the overall performance and health of the Beskar7 controller
 **Labels:** `controller`, `error_type`, `namespace`  
 **Description:** Total number of errors encountered by controller type.
 
-**Error Types** (the PhysicalHost controller emits `validation`, `connection` and `transient`, the Beskar7Machine controller `transient`, the Beskar7Cluster controller `unknown` or an empty value):
+**Error Types** (the PhysicalHost controller emits `validation`, `connection` and `transient`, the Beskar7Machine controller `transient`, the Beskar7Cluster controller `unknown`):
 - `transient` - Temporary errors that may resolve automatically
 - `validation` - Input validation errors
 - `connection` - Network/connectivity errors

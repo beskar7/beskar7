@@ -86,6 +86,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **Failed Beskar7Cluster reconciles are counted as errors.** When the pause check, failure domain discovery, the node
+  provider ID annotation or the final status patch failed, `beskar7_controller_reconciliation_total` counted the pass
+  as `outcome="success"` and `beskar7_controller_errors_total` got an empty `error_type`. They now count as `error`
+  and `unknown`, so an alert on either metric may fire for failures it missed before.
 - **A cleaning run started after a boot timeout gets the whole `--cleaning-timeout` again.** A new
   `spec.cleaning.request` on a host whose BMC kept refusing the boot kept the old boot clock, so the retry ended
   `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after

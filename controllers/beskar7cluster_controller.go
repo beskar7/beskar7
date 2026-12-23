@@ -79,17 +79,15 @@ func (r *Beskar7ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	// Initialize outcome tracking for metrics
 	outcome := internalmetrics.ReconciliationOutcomeSuccess
-	var errorType internalmetrics.ErrorType
 
-	// Record reconciliation attempt and duration at the end
+	// Deferred first so it runs last: the final patch below can still turn a
+	// pass into an error.
 	defer func() {
-		duration := time.Since(startTime)
-		internalmetrics.RecordReconciliation("beskar7cluster", req.Namespace, outcome, duration)
-
-		// Record errors if any occurred
 		if reterr != nil {
-			internalmetrics.RecordError("beskar7cluster", req.Namespace, errorType)
+			outcome = internalmetrics.ReconciliationOutcomeError
+			internalmetrics.RecordError("beskar7cluster", req.Namespace, internalmetrics.ErrorTypeUnknown)
 		}
+		internalmetrics.RecordReconciliation("beskar7cluster", req.Namespace, outcome, time.Since(startTime))
 	}()
 
 	// Fetch the Beskar7Cluster instance
@@ -101,8 +99,6 @@ func (r *Beskar7ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			return ctrl.Result{}, nil
 		}
 		logger.Error(err, "Unable to fetch Beskar7Cluster")
-		outcome = internalmetrics.ReconciliationOutcomeError
-		errorType = internalmetrics.ErrorTypeUnknown
 		return ctrl.Result{}, err
 	}
 
@@ -114,8 +110,6 @@ func (r *Beskar7ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	cluster, err := util.GetOwnerCluster(ctx, r.Client, b7cluster.ObjectMeta)
 	if err != nil {
 		logger.Error(err, "Failed to get owner Cluster")
-		outcome = internalmetrics.ReconciliationOutcomeError
-		errorType = internalmetrics.ErrorTypeUnknown
 		return ctrl.Result{}, err
 	}
 	if cluster == nil {
@@ -139,8 +133,6 @@ func (r *Beskar7ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	patchHelper, err := patch.NewHelper(b7cluster, r.Client)
 	if err != nil {
 		logger.Error(err, "Failed to init patch helper")
-		outcome = internalmetrics.ReconciliationOutcomeError
-		errorType = internalmetrics.ErrorTypeUnknown
 		return ctrl.Result{}, err
 	}
 
