@@ -135,6 +135,9 @@ The contract moves to `v5.2`. It only adds to `v5`, so the inspector you run tod
 into the installed OS itself, as before. Two features need inspector `v0.9.0` (`contract-v5.2`):
 
 - `hardwareRequirements.pciDevices`. With an older inspector the requirement fails with "report lists no PCI devices".
+  With `matchAt: Claim` the machine waits instead (`NoMatchingPhysicalHost`), because no report stored before the upgrade
+  lists PCI devices. After you upgrade the inspector, inspect those hosts again, for example with a new
+  [`spec.inspection.request`](physicalhost.md#onboarding).
 - The first boot started by Beskar7. The inspector powers the host off after it writes the disk, and the controller
   powers it on again once no [pre-boot hook](physicalhost.md#holding-a-boot) is left. The host stays `Deploying` until
   then, and the `InstalledOSBooted` condition says what it waits for. The BMC must be reachable at that point.
@@ -152,7 +155,8 @@ Check these before you upgrade:
 - **`clusterctl generate cluster` without `--flavor`** now renders a kubeadm cluster on a cloud image. See
   [Cluster templates](cluster-templates.md).
 - **Metrics alerts.** Some failed `Beskar7Cluster` reconciles used to count as successes. They now count as errors, so
-  an alert on `beskar7_controller_reconciliation_total` or `beskar7_controller_errors_total` may fire more often.
+  an alert on `beskar7_controller_reconciliation_total` or `beskar7_controller_errors_total` may fire more often. The
+  state gauges have no series for a namespace whose last object is gone, where they had zeros.
 
 Coming from `v0.16.0` or earlier, go straight to `v0.17.0` and follow the sections below too.
 

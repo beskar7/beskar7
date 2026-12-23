@@ -92,6 +92,11 @@ working for what they already did.
   the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
   inspectors ignore the parameter and reboot as before. See [`docs/inspector-contract.md`](docs/inspector-contract.md)
   §4.4 and §9.1.
+- **Signed checksums.** `checksums.txt`, which covers the manifests, `metadata.yaml` and the templates of a release, now
+  comes with a keyless cosign bundle, `checksums.txt.cosign.bundle`. See
+  [Verify release artifacts](docs/installation.md#verify-release-artifacts-supply-chain).
+- **Third-party licences in the images.** The `manager`, `mock-redfish` and `mock-inspector` images carry the licence
+  and notice files of every Go module in the binary under `/licenses`.
 
 ### Changed
 
