@@ -155,8 +155,10 @@ Check these before you upgrade:
 - **`clusterctl generate cluster` without `--flavor`** now renders a kubeadm cluster on a cloud image. See
   [Cluster templates](cluster-templates.md).
 - **Metrics alerts.** Some failed `Beskar7Cluster` reconciles used to count as successes. They now count as errors, so
-  an alert on `beskar7_controller_reconciliation_total` or `beskar7_controller_errors_total` may fire more often. The
-  state gauges have no series for a namespace whose last object is gone, where they had zeros.
+  an alert on `beskar7_controller_reconciliation_total` or `beskar7_controller_errors_total` may fire more often.
+- **State gauges.** A namespace whose last host, machine or cluster is deleted no longer has series for that kind, where
+  it had zeros. An alert that compares one of these gauges to `0` stops matching there: use `absent()`, or
+  `sum(...) or vector(0)`. See [Metrics](metrics.md#how-the-state-gauges-are-computed).
 
 Coming from `v0.16.0` or earlier, go straight to `v0.17.0` and follow the sections below too.
 
