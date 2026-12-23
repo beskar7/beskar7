@@ -146,7 +146,7 @@ Container images published from `v0.4.0` onward are signed with
 [cosign](https://docs.sigstore.dev/) keyless signing, and the controller image
 carries a signed SPDX SBOM attestation. Verification commands are in
 [docs/installation.md](docs/installation.md#verify-release-artifacts-supply-chain).
-Releases after `v0.16.1` also sign `checksums.txt`, which covers the manifests,
+Releases from `v0.17.0` on also sign `checksums.txt`, which covers the manifests,
 `metadata.yaml` and the cluster templates. `beskar7-inspector` releases ship
 `sha256sums.txt` plus a cosign bundle.
 

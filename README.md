@@ -44,13 +44,13 @@ helm install beskar7 beskar7/beskar7 --namespace capb7-system --create-namespace
 
 - [Installation](docs/installation.md): Helm, clusterctl and release manifests.
 - [Quick Start](docs/quick-start.md): register a host and provision your first machine.
-- [Cluster templates](docs/cluster-templates.md): ready-made templates for Kairos on k0s and k3s.
+- [Cluster templates](docs/cluster-templates.md): ready-made templates for kubeadm on a cloud image, and for Kairos on k0s and k3s.
 - [Examples](examples/): host enrolment, a single-node Kairos k3s cluster, host selection, host pools and cloud images.
 
 ## Documentation
 
 The [documentation index](docs/README.md) lists every guide. The docs on `main` can describe changes made after the
-latest release; for the release you run, read the docs at its tag, for example [v0.16.1](https://github.com/beskar7/beskar7/tree/v0.16.1/docs). Start with:
+latest release; for the release you run, read the docs at its tag, for example [v0.17.0](https://github.com/beskar7/beskar7/tree/v0.17.0/docs). Start with:
 
 - [Concepts](docs/introduction.md) and [Architecture](docs/architecture.md)
 - [iPXE setup](docs/ipxe-setup.md) and [Building a target image](docs/building-images.md)
