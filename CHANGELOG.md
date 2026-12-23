@@ -111,6 +111,10 @@ working for what they already did.
 
 ### Fixed
 
+- **Pre-boot hold cleared after a BMC outage (#474).** If a BMC outage cleared `InspectorBooted` while an onboarding
+  or cleaning run was held by a pre-boot hook and the hook owner removed its annotation during the outage, the run's
+  `HardwareInventoried` / `HostCleaned` condition and `status.inspection.message` stayed on `WaitingForBootHook` once
+  the BMC returned. `bootHoldWait` now checks the run condition too and ends the hold once the BMC answers again.
 - **Failed Beskar7Cluster reconciles are counted as errors.** When the pause check, failure domain discovery, the node
   provider ID annotation or the final status patch failed, `beskar7_controller_reconciliation_total` counted the pass
   as `outcome="success"` and `beskar7_controller_errors_total` got an empty `error_type`. They now count as `error`
@@ -228,10 +232,6 @@ renders the same `/boot` script as before, so any `v4.x` inspector keeps working
 
 ### Fixed
 
-- **Pre-boot hold cleared after a BMC outage (#474).** If a BMC outage cleared `InspectorBooted` while an onboarding
-  or cleaning run was held by a pre-boot hook and the hook owner removed its annotation during the outage, the run's
-  `HardwareInventoried` / `HostCleaned` condition and `status.inspection.message` stayed on `WaitingForBootHook` once
-  the BMC returned. `bootHoldWait` now checks the run condition too and ends the hold once the BMC answers again.
 - **No more `unknown namespace for the cache` errors with host pools and a namespace scope.** With both
   `--enable-host-pools` and `--watch-namespaces` (or `--namespace`) set, the Beskar7Machine controller logged one
   error per namespace outside the watched set at startup and whenever such a namespace's labels changed. Namespace

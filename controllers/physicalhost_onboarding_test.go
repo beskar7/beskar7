@@ -733,7 +733,7 @@ var _ = Describe("Onboarding an unclaimed PhysicalHost (spec.inspection)", func(
 			Expect(conditions.GetReason(host, infrav1.InspectorBootedCondition)).To(Equal(infrav1.BootPendingReason))
 		})
 
-		It("restarts the hold on a fresh clock when a hook stays through a BMC outage", func() {
+		It("restarts the hold when a hook stays through a BMC outage", func() {
 			r := newReconciler()
 			gate := &bmcGate{reachable: true}
 			r.RedfishClientFactory = gate.factory()
