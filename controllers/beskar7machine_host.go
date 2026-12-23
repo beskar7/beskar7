@@ -165,7 +165,7 @@ func (r *Beskar7MachineReconciler) findAndClaimOrGetAssociatedHost(ctx context.C
 		case claimSkipNetworkData:
 			logger.V(1).Info("Skipping PhysicalHost whose network data is not ready", "host", host.Name, "reason", why)
 			continue
-		case claimSkipNoReport, claimSkipHardware:
+		case claimSkipNoReport, claimSkipHardware, claimSkipNoPCIDevices:
 			logger.V(1).Info("Skipping PhysicalHost that does not meet the hardware requirements at claim",
 				"host", host.Name, "reason", why)
 			continue
@@ -463,7 +463,7 @@ func (r *Beskar7MachineReconciler) noClaimableHostNote(
 	if err != nil {
 		return ""
 	}
-	var unwiped, onboarding, onboardingFailed, network, noReport, short int
+	var unwiped, onboarding, onboardingFailed, network, noReport, short, noPCIDevices int
 	for i := range hosts {
 		h := &hosts[i]
 		if search.unwiped(h) {
@@ -487,6 +487,8 @@ func (r *Beskar7MachineReconciler) noClaimableHostNote(
 			noReport++
 		case claimSkipHardware:
 			short++
+		case claimSkipNoPCIDevices:
+			noPCIDevices++
 		}
 	}
 	var note string
@@ -514,6 +516,11 @@ func (r *Beskar7MachineReconciler) noClaimableHostNote(
 	if short > 0 {
 		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because their inspection report does not meet hardwareRequirements",
 			short)
+	}
+	if noPCIDevices > 0 {
+		note += fmt.Sprintf("; %d Available PhysicalHost(s) skipped because their inspection %s, "+
+			"inspect them again (spec.inspection.request) with an inspector at contract v5.1 or later",
+			noPCIDevices, noPCIDevicesReported)
 	}
 	return note
 }

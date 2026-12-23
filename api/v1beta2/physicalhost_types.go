@@ -297,6 +297,21 @@ type InspectionReport struct {
 	// reported; the controller does not check that it is one of disks[].name.
 	// +optional
 	TargetDisk string `json:"targetDisk,omitempty"`
+
+	// PCIDevices lists every PCI function of the host, bridges and SR-IOV
+	// virtual functions included, sorted by address. Missing means the inspector
+	// is older than contract v5.1. Empty means it found none or could not read
+	// them, or the controller discarded the list (see pciDevicesError).
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=2048
+	PCIDevices []PCIDevice `json:"pciDevices,omitzero"`
+
+	// PCIDevicesError says why the controller discarded the PCI device list the
+	// inspector sent: the contract rule it broke and the first bad entry.
+	// +optional
+	// +kubebuilder:validation:MaxLength=512
+	PCIDevicesError string `json:"pciDevicesError,omitempty"`
 }
 
 // CPUInfo contains information about a CPU

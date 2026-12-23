@@ -38,16 +38,17 @@ version bump and requires updating this document and the golden fixture
 > PCI function the kernel lists under `/sys/bus/pci/devices`, bridges and
 > SR-IOV virtual functions included, as raw lower-case hex IDs with its NUMA
 > node, so `hardwareRequirements` can ask for GPUs, DPUs or other accelerators.
-> A `v5.1` inspector always sends it; `[]` means it found no PCI devices or
-> could not read them, and a report without it comes from an older inspector.
+> An inspector at `v5.1` or later always sends it; `[]` means it found no PCI
+> devices or could not read them, and a report without it comes from an older
+> inspector.
 > The list is complete or `[]`, never partial. A list with more than 2048
 > entries or an entry that breaks §6.1 never fails the report: the controller
-> treats it as `[]` (§4.2, not implemented yet). Additive and
+> treats it as `[]` (§4.2). Additive and
 > backward-compatible: a controller older than `v5.1` ignores the field, and
 > the inspector needs nothing new from the controller to send it. **No
 > endpoint or cmdline parameter added.** The golden report fixture gains the
-> field. The controller decodes it; recording it in `status.inspectionReport`,
-> the §4.2 check and matching on it come with the controller side of #345.
+> field. The controller records it in `status.inspectionReport` and matches
+> `hardwareRequirements.pciDevices` against it.
 
 > **v5 in one line:** adds the `Generic` image layout, for cloud images that
 > are not Kairos (Ubuntu, Debian, RHEL-like; #330). A machine with
@@ -470,15 +471,17 @@ gatewayed winner on a multi-NIC host (§8.2).
   to `status.inspection.runID`, unexpired), on this route and no other. Once
   the run has ended, any report gets the opaque `401` above.
 - **Body**: JSON, the `InspectionReportRequest` schema in §6. Max 1 MiB
-  (`inspectionMaxBodyBytes`); over-limit → `413`; a body that is not valid JSON
-  → `400`.
-- **Invalid `pciDevices`** (v5.1): a list with more than 2048 entries, or
-  with an entry that breaks the §6.1 `pciDevices` rules, never fails the
-  report. The controller stores the rest of the report, answers `202` and
+  (`inspectionMaxBodyBytes`); over-limit → `413`; a body that is not valid JSON,
+  or has a field of the wrong JSON type outside `pciDevices`, → `400`.
+- **Invalid `pciDevices`** (v5.1): a value that is not a list, a list with
+  more than 2048 entries, or one with an entry that breaks the §6.1
+  `pciDevices` rules or has a wrong JSON type (`"numaNode": "0"`), never fails
+  the report. The controller stores the rest of the report, answers `202` and
   treats the list as `[]`, not readable (§6). It never truncates the list,
-  since a shortened list would undercount a `pciDevices` requirement. Not
-  implemented yet: until the controller side of #345, the list is decoded but
-  not checked.
+  since a shortened list would undercount a `pciDevices` requirement. It logs
+  the rule the list broke and the first bad entry, and a `pciDevices`
+  requirement that fails on such a list says the list was discarded. The same
+  reason is in `status.inspectionReport.pciDevicesError`.
 - **Success**: **`202 Accepted`** with body `{"status":"accepted"}`. The 202 (not
   200) is deliberate — the report is stored and the reconciler signalled, but
   `Status.InspectionReport`/`InspectionPhase` are written asynchronously by the
@@ -799,9 +802,9 @@ parameters.
 
 The POST body in §4.2. This is the authoritative JSON shape; the controller
 decodes it into `InspectionReportRequest` (`controllers/inspection_handler.go`).
-Every field is optional except `pciDevices`, which a `v5.1` inspector always
-sends, `[]` included, and each of its entries has all five fields, `numaNode`
-`0` included. Unknown fields are ignored.
+Every field is optional except `pciDevices`, which an inspector at `v5.1` or
+later always sends, `[]` included, and each of its entries has all five fields,
+`numaNode` `0` included. Unknown fields are ignored.
 
 ```jsonc
 {
@@ -829,7 +832,7 @@ sends, `[]` included, and each of its entries has all five fields, `numaNode`
   "systemUUID": "string",      // v4.5, optional
   "bootMACAddress": "string",  // v4.5, optional
   "targetDisk": "string",      // v4.5, optional
-  "pciDevices": [              // v5.1, always sent; [] when none or not readable
+  "pciDevices": [              // v5.1 or later, always sent; [] when none or not readable
     { "address": "0000:17:00.0", "vendorID": "10de", "deviceID": "2331",
       "classCode": "030200", "numaNode": 0 }
   ]
@@ -865,8 +868,8 @@ A v4.5 controller decodes the four fields and tolerates their absence, whether
 from an older inspector or from a field the inspector could not determine.
 The controller records them in `status.inspectionReport` (#364).
 
-**PCI devices (v5.1).** The inspector MUST send `pciDevices` on every report,
-in a provisioning run and in inspect mode:
+**PCI devices (v5.1).** An inspector at `v5.1` or later MUST send `pciDevices`
+on every report, in a provisioning run and in inspect mode:
 
 - `pciDevices`: one entry per PCI function under `/sys/bus/pci/devices`,
   sorted by `address` as a plain string, so the report stays the same across
@@ -880,7 +883,8 @@ in a provisioning run and in inspect mode:
   - `classCode`: the `class` file, 6 lower-case hex digits without `0x`:
     class, subclass and programming interface (`030200`).
   - `numaNode`: the `numa_node` file, or `-1` when the kernel does not know
-    it or the file is missing. Always sent, since `0` is a real node.
+    it or the file cannot be read, whatever the error. Always sent, since `0`
+    is a real node.
 
   The probe reads only the `vendor`, `device`, `class` and `numa_node` files
   of each function. It MUST NOT open `config`, `resource*` or `rom`, load a
@@ -900,18 +904,18 @@ in a provisioning run and in inspect mode:
   | no `pciDevices` | an inspector older than `v5.1` |
 
   The list is complete or it is `[]`, never partial, since a partial list
-  would undercount a requirement. A function whose files return `ENOENT`
-  during the scan was removed (hot unplug, a VF torn down) and is skipped. Any
-  other error reading a function's `vendor`, `device` or `class` file makes
-  the whole list `[]`. A bare-metal host always has PCI functions, bridges at
-  least, so `[]` in practice means a read failed. The inspector SHOULD log the
-  read error.
+  would undercount a requirement. A function whose `vendor`, `device` or
+  `class` file returns `ENOENT` or `ENODEV` during the scan was removed (hot
+  unplug, a VF torn down) and is skipped. Any other error reading one of those
+  three files makes the whole list `[]`. An error reading `numa_node` never
+  does: it only sets that entry's `numaNode` to `-1`. A bare-metal host
+  always has PCI functions, bridges at least, so `[]` in practice means a read
+  failed. The inspector SHOULD log the read error.
 
-A v5.1 controller decodes `pciDevices` and keeps a missing list apart from an
-empty one, and a missing `numaNode` apart from node `0`. It treats a list that
-breaks §6.1 as `[]` (§4.2, not implemented yet). Once
-`hardwareRequirements.pciDevices` exists (not implemented yet), a requirement
-checked against a missing or empty list fails with a reason that says the
+A controller at v5.1 or later decodes `pciDevices` and keeps a missing list
+apart from an empty one, and a missing `numaNode` apart from node `0`. It treats
+a list that breaks §6.1 as `[]` (§4.2). A `hardwareRequirements.pciDevices`
+entry checked against a missing or empty list fails with a reason that says the
 report lists no PCI devices, never as "found 0". A controller older than v5.1
 ignores the field.
 
@@ -936,9 +940,10 @@ major number after `v`; a value that does not parse counts as absent. A
 
 > **Implementation status (v5.1):** `InspectionReportRequest` decodes
 > `pciDevices` (`PCIDevices`, nil when missing; `NUMANode`, nil when missing),
-> and the golden report carries it. Recording it in `status.inspectionReport`,
-> the §4.2 check that treats an invalid list as `[]` and
-> `hardwareRequirements.pciDevices` follow with the controller side of #345.
+> and the golden report carries it. The controller checks the list against
+> §6.1 (`controllers/inspection_pci.go`), records it in
+> `status.inspectionReport.pciDevices`, and matches
+> `hardwareRequirements.pciDevices` against it (`controllers/hardware_pci.go`).
 
 ### 6.1 Validation rules the inspector MUST satisfy
 
@@ -963,9 +968,11 @@ produce data the controller can evaluate correctly:
   `disks[]` entry, `systemUUID` MUST be the 36-character lower-case form above,
   and `contractVersion` MUST be `v` followed by the version number (`v4.5`). A
   value the inspector cannot determine is omitted, never sent empty or guessed.
-- **PCI devices (v5.1)**: `pciDevices` is always present, sorted by `address`,
-  and lists every PCI function, bridges and virtual functions included. In each
-  entry `address` is lower-case `dddd:bb:dd.f` with a domain of 4 to 8 digits,
+- **PCI devices (v5.1)**: from an inspector at `v5.1` or later `pciDevices` is
+  always present and lists every PCI function, bridges and virtual functions
+  included. Each `address` appears once, and the addresses are strictly
+  increasing, compared as plain strings. In each entry `address` is
+  lower-case `dddd:bb:dd.f` with a domain of 4 to 8 digits,
   `vendorID` and `deviceID` are 4 and `classCode` is 6 lower-case hex digits
   without `0x`, and `numaNode` is always present and `-1` or more. At most
   2048 entries. The controller never truncates: a list over the cap or with an
@@ -1654,7 +1661,7 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
 | **v4.5** | **Inspect mode for onboarding (#284, #286). Additive; no endpoint added.** `beskar7.mode=inspect` (§5): a boot carrying it has none of a claim's parameters (§4.1) and targets an unclaimed host in an onboarding run, and the inspector runs Phase 1 only: network, probe, `POST /inspection`, power off. It never calls `/bootstrap`, `/network-data`, `/provisioned`, `/provision-failed`, `/cleaned` or `/clean-failed`, and never touches a disk (§9.4). `beskar7.target`, `beskar7.target-digest` and `beskar7.provider-id` are required only without `beskar7.mode`. The §6 report gains four optional fields on every run: `contractVersion`, `systemUUID` (SMBIOS Type 1), `bootMACAddress` (the provisioning NIC, one of `nics[]`) and `targetDisk` (the §9.1 step 2 selection, one of `disks[]`); the golden report carries them. New fixture `test/contract/golden_inspect_boot_cmdline.txt`. An older inspector never reports in inspect mode (a v4.3 one fails `MissingRequired`, a v4.4 one refuses the mode), so the onboarding timeout ends the run. **Controller side**: `InspectionReportRequest` decodes the four fields (this change); the controller records them on the `PhysicalHost` (#364), mints the onboarding run's credentials and renders and runs the inspect boot (#289). Inspector side: `CONTRACT_VERSION="v4.5"`, beskar7-inspector#66. |
 | **v4.6** | **Kernel consoles (#343). §6 report schema unchanged; both cmdline golden fixtures gain `loglevel=5`. Additive; no endpoint added.** `/boot` renders `loglevel=5` (§5) on every boot, so the kernel's print of its command line, token included, stays off every console, then one `console=` (§5) per entry of the optional `PhysicalHost.spec.inspector.console` on a claim's, a cleaning and an inspect boot, after every other parameter, in the order given. It is the kernel's own parameter, so the inspector does not parse it and ignores it as an unknown key (§14); it only decides which devices the kernel lists in `/sys/class/tty/console/active`, where the kernel and the inspector write their console output. **Controller side**: `PhysicalHost.spec.inspector.console`, `validateConsole` and the render in `controllers/boot_handler.go`. Inspector side: no code change, only `CONTRACT_VERSION="v4.6"`. |
 | **v5** | **`Generic` image layout (#330). Major: a `v4.x` inspector cannot serve a `Generic` machine, and the controller refuses to let it try. No endpoint and no §6 field added; existing golden fixtures unchanged.** `Beskar7Machine.Spec.TargetImageLayout` (`Kairos` default, `Generic`). A `Generic` machine renders `beskar7.layout=generic beskar7.hostname=<owner Machine>` after `beskar7.ca` (§4.1, §5); a `Kairos` one renders exactly the `v4.6` script. With `generic` the inspector adds an 8 MiB vfat `CIDATA` partition at the end of the target disk and writes `user-data`, `meta-data` (`instance-id`, `provider-id`, `local-hostname`) and `network-config` to it, instead of the `COS_OEM` inject (§9.5). The controller records the report's `contractVersion` on the host (#364), fails a `Generic` machine whose report declares less than `v5` with `InspectorContractUnsupported` (§6), and serves `/bootstrap` for a `Generic` machine only after a `v5` report (§4.3). The controller also refuses a `Generic` machine whose bootstrap Secret's `format` is not `cloud-config` (or absent), with `BootstrapFormatUnsupported`, and one whose owner `Machine` name is not a single DNS label, with `InvalidMachineHostname` (§9.5); its Node gets the `ProviderID` from the template or from the opt-in #297 (§9.5). New fixtures `test/contract/golden_generic_boot_cmdline.txt` and `test/contract/golden_config_drive_artifact.json`. **Controller side**: the spec and fixtures came first (#376); the `TargetImageLayout` API, the `Generic` render, the `/bootstrap` gate, `InspectorContractUnsupported`, `BootstrapFormatUnsupported` and `InvalidMachineHostname` landed with #330's implementation PR. Inspector side: `CONTRACT_VERSION="v5"`, the config drive. A `v5` controller keeps serving `v4.x` inspectors for `Kairos` machines. |
-| **v5.1** | **PCI devices in the report (#345). §6 gains `pciDevices`, always sent; the golden report fixture gains it and `contractVersion` `v5.1`. Additive; no endpoint or cmdline parameter added.** The inspector reports every PCI function under `/sys/bus/pci/devices`, bridges and SR-IOV virtual functions included, sorted by address, as `address`, `vendorID`, `deviceID`, `classCode` (lower-case hex, no `0x`) and `numaNode` (`-1` when unknown), reading only `vendor`, `device`, `class` and `numa_node` (§6). `[]` means no PCI devices or an unreadable `/sys/bus/pci/devices`; a report without the field comes from an older inspector. The list is complete or `[]`: a function removed mid-scan is skipped, any other read error sends `[]`. A list over 2048 entries or with an entry that breaks §6.1 never fails the report: the controller treats it as `[]` and never truncates (§4.2). **Controller side**: `InspectionReportRequest.PCIDevices` (this change); `status.inspectionReport.pciDevices`, the §4.2 check and `Beskar7Machine.spec.hardwareRequirements.pciDevices` follow in a later PR (#345). Inspector side: `CONTRACT_VERSION="v5.1"`, the PCI probe. A `v5` controller ignores the field, and a `v5.1` controller serves any older inspector, whose report simply has no PCI devices. |
+| **v5.1** | **PCI devices in the report (#345). §6 gains `pciDevices`, always sent; the golden report fixture gains it and `contractVersion` `v5.1`. Additive; no endpoint or cmdline parameter added.** The inspector reports every PCI function under `/sys/bus/pci/devices`, bridges and SR-IOV virtual functions included, sorted by address, as `address`, `vendorID`, `deviceID`, `classCode` (lower-case hex, no `0x`) and `numaNode` (`-1` when unknown), reading only `vendor`, `device`, `class` and `numa_node` (§6). `[]` means no PCI devices or an unreadable `/sys/bus/pci/devices`; a report without the field comes from an older inspector. The list is complete or `[]`: a function removed mid-scan is skipped, any other read error sends `[]`. A list over 2048 entries or with an entry that breaks §6.1 never fails the report: the controller treats it as `[]` and never truncates (§4.2). **Controller side**: `InspectionReportRequest.PCIDevices` came with the spec (#421); `status.inspectionReport.pciDevices`, the §4.2 check and `Beskar7Machine.spec.hardwareRequirements.pciDevices` landed with #345's controller PR. Inspector side: `CONTRACT_VERSION="v5.1"`, the PCI probe. A `v5` controller ignores the field, and a `v5.1` controller serves any older inspector, whose report simply has no PCI devices. |
 | **v5.2** | **Beskar7 starts the first boot of the installed OS (#467). §5 gains `beskar7.handoff`; the claim boot fixtures `golden_boot_cmdline.txt` and `golden_generic_boot_cmdline.txt` gain `beskar7.handoff=power-off` before `beskar7.ca`. Additive; no endpoint or report field added.** Every claim boot carries `beskar7.handoff=power-off` (§5). After a `2xx` on `/provisioned` a `v5.2` inspector sets `BootNext` to the boot entry of the disk it wrote and powers the host off instead of rebooting (§9.1 step 7). For a host whose report declares `v5.2` or later, the controller keeps it `Deploying`, waits for it to be off (forcing it off after 5 minutes) and for any pre-boot hook, clears the one-time boot override, powers it on and only then moves it to `Ready` (§4.4). `/boot` refuses a host once its `/provisioned` report is applied (§4.1), and the bearer token is cut when the report is applied rather than at `Ready` (§3). An older inspector ignores the parameter and reboots; the controller keeps the old path for its host. **Controller side**: the spec came first (#484); the render in `buildBootIPXEScript`, the `InstalledOSBooted` condition and the first boot on the `PhysicalHost` reconciler, the `/boot` refusal and the token cut at report apply landed with #467's controller PR. Inspector side: `CONTRACT_VERSION="v5.2"`, `BootNext` and the power-off. |
 
 ### 10.2 Clarifications (no version bump)
@@ -1794,6 +1801,22 @@ change. These are not new contract versions.
   `BootstrapFormatUnsupported` and `InvalidMachineHostname` as not implemented
   yet. The controller side of #330 now implements them as specified, so the
   markers are gone. Nothing changed on the wire, and no fixture changed.
+- **PCI device probe (2026-12-22):** §6 skipped a removed function only on
+  `ENOENT`, but sysfs answers `ENODEV` too when a function goes away while its
+  file is open; both now skip it. §6 did not say what an unreadable `numa_node`
+  does; it gives `-1` and never blanks the list. §6.1 said the list is sorted;
+  it now says each `address` appears once, strictly increasing. §4.2 now says
+  that the controller logs the broken rule and the first bad entry, and that a
+  failed requirement says the list was discarded. The text named a `v5.1`
+  inspector as the sender; it now says `v5.1` or later. No inspector has
+  shipped `v5.1` yet, the fixtures already follow these rules, and the wire
+  format did not change, so there is no version bump.
+- **v5.1 controller side (2026-12-22):** the v5.1 summary, §4.2, §6 and §10.1
+  marked recording `pciDevices`, the §4.2 check and
+  `hardwareRequirements.pciDevices` as not implemented yet. The controller now
+  implements them as specified, so the markers are gone. §4.2 now says that a
+  wrong JSON type inside `pciDevices` discards the list too, and that one in any
+  other field is a `400`. Nothing changed on the wire, and no fixture changed.
 
 ---
 

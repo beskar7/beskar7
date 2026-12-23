@@ -121,8 +121,8 @@ func TestInspectorReportContract(t *testing.T) {
 	//    production (json.Decoder without DisallowUnknownFields). Proves the
 	//    fixture is accepted by the live handler.
 	t.Run("decodes leniently (production parity)", func(t *testing.T) {
-		var req InspectionReportRequest
-		if err := json.Unmarshal(golden, &req); err != nil {
+		req, err := decodeInspectionReport(bytes.NewReader(golden))
+		if err != nil {
 			t.Fatalf("lenient decode failed: %v", err)
 		}
 		if req.Manufacturer == "" || req.Model == "" || req.SerialNumber == "" {
@@ -331,7 +331,7 @@ func TestInspectorReportContract(t *testing.T) {
 		for i, d := range devices {
 			assertPCIDeviceFollowsRules(t, d)
 			if i > 0 && devices[i-1].Address >= d.Address {
-				t.Errorf("pciDevices not sorted by address: %q before %q", devices[i-1].Address, d.Address)
+				t.Errorf("pciDevices addresses do not strictly increase: %q before %q", devices[i-1].Address, d.Address)
 			}
 		}
 	})
@@ -406,6 +406,11 @@ func TestInspectorReportContract(t *testing.T) {
 			report.BootMACAddress != req.BootMACAddress || report.TargetDisk != req.TargetDisk {
 			t.Errorf("v4.5 fields not carried through: %+v", report)
 		}
+		assertPCIDevicesCarried(t, report, req)
+		assertPCIDevicesCarried(t, buildInspectionReport(decodeGoldenWithPCIDevices(t, golden, nil)),
+			decodeGoldenWithPCIDevices(t, golden, nil))
+		assertPCIDevicesCarried(t, buildInspectionReport(decodeGoldenWithPCIDevices(t, golden, []any{})),
+			decodeGoldenWithPCIDevices(t, golden, []any{}))
 	})
 
 	// 5. Hardware-requirement aggregates — the controller validates by summing
@@ -452,9 +457,8 @@ func TestInspectorReportContract(t *testing.T) {
 			t.Errorf("total disk: got %d GB, want %d GB", totalDisk, goldenTotalDiskGB)
 		}
 
-		// Counted from req, since buildInspectionReport drops pciDevices until the controller side of #345.
 		var nvidia3D, bridges int
-		for _, d := range req.PCIDevices {
+		for _, d := range report.PCIDevices {
 			if strings.HasPrefix(d.ClassCode, goldenBridgeClass) {
 				bridges++
 			}
@@ -498,6 +502,27 @@ func decodeGoldenWithPCIDevices(t *testing.T, golden []byte, devices []any) Insp
 		t.Fatalf("strict decode: %v", err)
 	}
 	return req
+}
+
+// assertPCIDevicesCarried checks that report holds the pciDevices of req, a missing list apart from an empty one.
+func assertPCIDevicesCarried(t *testing.T, report *infrav1.InspectionReport, req InspectionReportRequest) {
+	t.Helper()
+	if report.PCIDevicesError != "" {
+		t.Errorf("pciDevices discarded: %s", report.PCIDevicesError)
+	}
+	if (report.PCIDevices == nil) != (req.PCIDevices == nil) {
+		t.Fatalf("a missing and an empty pciDevices got mixed up: %#v != %#v", report.PCIDevices, req.PCIDevices)
+	}
+	if len(report.PCIDevices) != len(req.PCIDevices) {
+		t.Fatalf("pciDevices: got %d entries, want %d", len(report.PCIDevices), len(req.PCIDevices))
+	}
+	for i, got := range report.PCIDevices {
+		want := req.PCIDevices[i]
+		if got.Address != want.Address || got.VendorID != want.VendorID || got.DeviceID != want.DeviceID ||
+			got.ClassCode != want.ClassCode || got.NUMANode != *want.NUMANode {
+			t.Errorf("pciDevices[%d] not carried through: %+v != %+v", i, got, want)
+		}
+	}
 }
 
 // assertPCIDeviceFollowsRules checks one pciDevices entry against §6.1 (v5.1).

@@ -322,6 +322,28 @@ var _ = Describe("Inspection HTTP handler (PR-5.2)", func() {
 			"handler must not have transitioned InspectionPhase")
 	})
 
+	It("accepts a report whose pciDevices has a wrong JSON type and discards only the list (202)", func() {
+		plaintext, _, err := auth.MintToken()
+		Expect(err).NotTo(HaveOccurred())
+		setHostBootstrap(plaintext, 30*time.Minute)
+
+		resp := postReport(plaintext, []byte(`{"manufacturer":"Acme","pciDevices":[{"numaNode":"0"}]}`))
+		defer func() { _ = resp.Body.Close() }()
+		Expect(resp.StatusCode).To(Equal(http.StatusAccepted))
+
+		cm := &corev1.ConfigMap{}
+		key := types.NamespacedName{
+			Namespace: physicalHost.Namespace,
+			Name:      inspectionResultConfigMapName(physicalHost.Name),
+		}
+		Expect(k8sClient.Get(ctx, key, cm)).To(Succeed())
+		report := &infrav1.InspectionReport{}
+		Expect(json.Unmarshal([]byte(cm.Data[inspectionResultDataKey]), report)).To(Succeed())
+		Expect(report.Manufacturer).To(Equal("Acme"))
+		Expect(report.PCIDevices).To(BeEmpty())
+		Expect(report.PCIDevicesError).To(Equal("entry 0: numaNode is not a valid int32"))
+	})
+
 	It("rejects a body larger than the 1 MiB cap (413)", func() {
 		plaintext, _, err := auth.MintToken()
 		Expect(err).NotTo(HaveOccurred())

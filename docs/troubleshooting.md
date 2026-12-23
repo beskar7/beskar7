@@ -249,7 +249,9 @@ A failed `Beskar7Machine` is never re-driven. Delete its `Machine` and let the `
 
 ### 7. Hardware Validation Failed
 
-**Symptom:** The `Beskar7Machine` is in `Failed` with `InfrastructureReady=False`, reason `HardwareRequirementsNotMet`, and a message like `insufficient CPU cores: found 4, required 8`. The message names `CPU cores`, `memory` or `disk space`, checked in that order. `minDiskGB` is compared with the total of all inspected disks.
+**Symptom:** The `Beskar7Machine` is in `Failed` with `InfrastructureReady=False`, reason `HardwareRequirementsNotMet`, and a message like `insufficient CPU cores: found 4, required 8`. The message names `CPU cores`, `memory`, `disk space` or `PCI devices`, checked in that order. `minDiskGB` is compared with the total of all inspected disks.
+
+`report lists no PCI devices` means the report cannot answer a `pciDevices` requirement, not that the devices are missing. Check `status.inspectionReport.contractVersion` on the `PhysicalHost`: an inspector below `v5.1` sends no list. If `status.inspectionReport.pciDevicesError` is set, the inspector sent a list that breaks the contract. Otherwise the inspector found no devices or could not read them.
 
 **Check:**
 ```bash

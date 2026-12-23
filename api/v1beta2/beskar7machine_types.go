@@ -146,7 +146,7 @@ const (
 	InvalidMachineHostnameReason string = "InvalidMachineHostname"
 	// HardwareRequirementsNotMetReason (Severity=Error, terminal) indicates that the
 	// inspection report shows the host does not meet the Beskar7Machine's
-	// HardwareRequirements (CPU/memory/disk). The BMC's hardware cannot change at
+	// HardwareRequirements (CPU/memory/disk/PCI devices). The BMC's hardware cannot change at
 	// runtime, so this is terminal — the operator must lower the requirements,
 	// allocate to a different host, or replace the hardware.
 	HardwareRequirementsNotMetReason string = "HardwareRequirementsNotMet"
@@ -406,7 +406,7 @@ type HardwareRequirements struct {
 	// terminal. Claim also requires a host to already hold an inspection report
 	// that meets them before it is claimed, and so only matches hosts inspected
 	// by an earlier claim; the claim's own fresh report is still validated and a
-	// miss there stays terminal. Claim has no effect while no minimum below is set.
+	// miss there stays terminal. Claim has no effect while no requirement below is set.
 	// +optional
 	// +kubebuilder:default=Inspection
 	MatchAt HardwareMatchPoint `json:"matchAt,omitempty"`
@@ -427,6 +427,15 @@ type HardwareRequirements struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	MinDiskGB int32 `json:"minDiskGB,omitempty"`
+
+	// PCIDevices lists the PCI devices required, such as GPUs or DPUs. Every
+	// entry must be met. Entries are counted apart, so one device can count
+	// towards several. A report that lists no PCI devices meets none of them, so
+	// this needs an inspector at contract v5.1 or later.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=16
+	PCIDevices []PCIDeviceRequirement `json:"pciDevices,omitempty"`
 }
 
 // Beskar7MachineInitializationStatus carries CAPI v1beta2 contract fields
