@@ -434,7 +434,7 @@ target disk. There is currently no separate target-disk size requirement.
 
 ## PCI device requirement
 
-*After v0.16.1.* `spec.hardwareRequirements.pciDevices` asks for PCI devices, such as GPUs or DPUs, by the raw IDs in the
+*From v0.17.0.* `spec.hardwareRequirements.pciDevices` asks for PCI devices, such as GPUs or DPUs, by the raw IDs in the
 inspection report. It needs an inspector at contract `v5.1` or later.
 
 ```yaml

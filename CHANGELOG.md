@@ -6,6 +6,25 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [v0.17.0] - 2026-12-23
+
+Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
+too. Hosts can onboard on their own at registration, machines can require PCI devices such as GPUs, and
+`clusterctl generate cluster` has a default template: kubeadm on a cloud image. Inspectors of `v5` and `v4.x` keep
+working for what they already did.
+
+> **Upgrade notes.** Details are in
+> [`docs/upgrading.md`](https://github.com/beskar7/beskar7/blob/v0.17.0/docs/upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7),
+> section `v0.16.1` to `v0.17.0`.
+>
+> 1. **Apply the CRDs before the controller.** `Beskar7Machine`, `Beskar7MachineTemplate` and `PhysicalHost` gain
+>    fields.
+> 2. **Controller first, then the inspector.** PCI device requirements and the first boot started by Beskar7 need
+>    inspector `v0.9.0` (`contract-v5.2`). Don't upgrade the controller while a host booted into `v0.9.0` by a `v0.16.x`
+>    controller is still being provisioned.
+> 3. **Onboarding cap.** At most 5 onboarding runs are in progress at once, requested ones included. Set
+>    `onboarding.maxConcurrent: 0` to keep the old behaviour.
+
 ### Added
 
 - **Pre-boot hooks (#466).** Another controller can hold every boot Beskar7 starts on a host with a
@@ -3133,7 +3152,8 @@ For detailed implementation information, see the examples directory and document
 - CI: lint, tests, container build, CRD generation, Kind sanity checks.
 - Core controllers and CRDs for `PhysicalHost`, `Beskar7Machine`, `Beskar7Cluster`.
 
-[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/beskar7/beskar7/compare/v0.17.0...HEAD
+[v0.17.0]: https://github.com/beskar7/beskar7/compare/v0.16.1...v0.17.0
 [v0.16.1]: https://github.com/beskar7/beskar7/compare/v0.16.0...v0.16.1
 [v0.16.0]: https://github.com/beskar7/beskar7/compare/v0.15.1...v0.16.0
 [v0.15.1]: https://github.com/beskar7/beskar7/compare/v0.15.0...v0.15.1

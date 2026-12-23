@@ -619,6 +619,6 @@ The controllers emit these events, all on the `PhysicalHost`:
 - `AdoptedProvisionedClaim` (Normal): a host whose machine already holds it by `providerID` rebuilds its `Ready` state instead of being inspected again, as after `clusterctl move`.
 - `DeletingClaimedHost` (Warning): a host is deleted while a machine still claims it.
 - `CleaningStarted`, `CleaningBooted` and `CleaningFinished` (Normal), and `CleaningFailed`, `CleaningSkipped` and `CleaningRequestIgnored` (Warning): the stages of a disk wipe on release.
-- `OnboardingStarted`, `OnboardingBooted` and `OnboardingFinished` (Normal), and `OnboardingTimedOut`, `OnboardingFailed` and `OnboardingRequestIgnored` (Warning): the stages of an onboarding run. `OnboardingWaiting` (Normal) is *after v0.16.1*.
+- `OnboardingStarted`, `OnboardingBooted` and `OnboardingFinished` (Normal), and `OnboardingTimedOut`, `OnboardingFailed` and `OnboardingRequestIgnored` (Warning): the stages of an onboarding run. `OnboardingWaiting` (Normal) is *from v0.17.0*.
 
 Every other transition is visible in the resources' conditions and the controller log.
