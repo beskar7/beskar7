@@ -1,0 +1,34 @@
+{{- $monitoring := .Values.monitoring | default dict }}
+{{- $serviceMonitor := $monitoring.serviceMonitor | default dict }}
+{{- if and $monitoring.enabled $serviceMonitor.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "beskar7.fullname" . }}-metrics
+  namespace: {{ $serviceMonitor.namespace | default (include "beskar7.namespace" .) }}
+  labels:
+    {{- include "beskar7.labels" . | nindent 4 }}
+    {{- with $serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames:
+    - {{ include "beskar7.namespace" . }}
+  selector:
+    matchLabels:
+      {{- include "beskar7.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: metrics
+  endpoints:
+  - port: https-metrics
+    path: /metrics
+    scheme: https
+    # The metrics' own `namespace` label is the Beskar7 object's namespace.
+    # Without this Prometheus renames it to exported_namespace.
+    honorLabels: true
+    bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    tlsConfig:
+      # The metrics server generates a self-signed certificate at every start,
+      # so there is no CA to verify it against.
+      insecureSkipVerify: true
+{{- end }}

@@ -116,10 +116,10 @@ All configurable values with their defaults:
 | `onboarding.timeout` | `""` | Onboarding run timeout, rendered as `--onboarding-timeout`. Empty uses the manager default (`10m`). See [PhysicalHost onboarding](../../docs/physicalhost.md#onboarding). |
 | `onboarding.maxConcurrent` | `""` | From chart 0.17.0; charts 0.16.0 and 0.16.1 ignore it. Most onboarding runs at once, rendered as `--max-concurrent-host-inspections`. `0` means no cap. Empty uses the manager default (`5`). See [PhysicalHost onboarding](../../docs/physicalhost.md#onboarding). |
 | `networkPolicy.enabled` | `false` | Deploy NetworkPolicy rules for the manager pod. |
-| `monitoring.enabled` | `true` | Informational only — toggles one line in the post-install notes. The metrics server on `:8443` always runs; `--metrics-bind-address` is hardcoded in the Deployment. |
-| `monitoring.serviceMonitor.enabled` | `false` | **Not wired to any template** — the chart ships no `ServiceMonitor`, so this has no effect. Apply one yourself; `docs/metrics.md` has a working example. |
-| `monitoring.serviceMonitor.namespace` | `""` | Namespace for the ServiceMonitor (defaults to release namespace). |
-| `monitoring.serviceMonitor.labels` | `{}` | Additional labels for the ServiceMonitor. |
+| `monitoring.enabled` | `true` | Create the `<fullname>-metrics` Service (ClusterIP, `:8443`). The manager serves metrics on `:8443` either way. Scrapers need the `<fullname>-metrics-reader` ClusterRole, which the chart does not bind. See [Metrics](../../docs/metrics.md#prometheus-configuration). |
+| `monitoring.serviceMonitor.enabled` | `false` | Create a Prometheus Operator `ServiceMonitor` for that Service. Needs `monitoring.enabled`, and a cluster that serves `monitoring.coreos.com/v1`; without it the chart creates none and the post-install notes say so. With `helm template`, pass `--api-versions monitoring.coreos.com/v1`. |
+| `monitoring.serviceMonitor.namespace` | `""` | Namespace of the ServiceMonitor. Empty: the release namespace. |
+| `monitoring.serviceMonitor.labels` | `{}` | Extra labels for the ServiceMonitor, for example the ones your Prometheus' `serviceMonitorSelector` matches. |
 | `nodeSelector` | `{}` | Node selector for the manager pod. |
 | `tolerations` | `[]` | Tolerations for the manager pod. |
 | `affinity` | `{}` | Affinity rules for the manager pod. |

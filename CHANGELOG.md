@@ -6,6 +6,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **The Helm chart creates a metrics Service and a ServiceMonitor (#435).** `monitoring.enabled`, on by default, creates
+  the `<fullname>-metrics` Service on `:8443`; `monitoring.serviceMonitor.enabled` adds a Prometheus Operator
+  `ServiceMonitor` for it. The chart had these values but no template read them. **If you made your own Service and
+  ServiceMonitor from the example in the docs**, that ServiceMonitor also matches the new Service and scrapes the manager
+  twice: delete yours and use the chart's, or set `monitoring.enabled: false`. See
+  [Metrics](docs/metrics.md#prometheus-configuration).
+
 ### Changed
 
 - **The provisioning time histogram reaches 4 hours (#491).** `beskar7_controller_beskar7machine_provisioning_duration_seconds`

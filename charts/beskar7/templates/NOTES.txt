@@ -17,8 +17,19 @@
    kubectl get pods -n cert-manager
 {{- end }}
 
-{{- if .Values.monitoring.enabled }}
-7. Monitoring is enabled - metrics are available at https://localhost:8443/metrics (HTTPS, requires auth)
+{{- $monitoring := .Values.monitoring | default dict }}
+{{- if $monitoring.enabled }}
+
+7. Metrics are served at https://{{ include "beskar7.fullname" . }}-metrics.{{ include "beskar7.namespace" . }}.svc:8443/metrics.
+   A scraper needs the {{ include "beskar7.fullname" . }}-metrics-reader ClusterRole; the chart does not bind it:
+   kubectl create clusterrolebinding beskar7-metrics-reader \
+     --clusterrole={{ include "beskar7.fullname" . }}-metrics-reader \
+     --serviceaccount=<prometheus-namespace>:<prometheus-serviceaccount>
+{{- if and ($monitoring.serviceMonitor | default dict).enabled (not (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1")) }}
+
+   WARNING: monitoring.serviceMonitor.enabled is true, but no ServiceMonitor was created: this cluster does not
+   serve monitoring.coreos.com/v1. Install the Prometheus Operator CRDs, then run helm upgrade again.
+{{- end }}
 {{- end }}
 
 {{- if eq (((.Values.callback | default dict).service | default dict).type | default "ClusterIP") "ClusterIP" }}

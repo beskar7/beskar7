@@ -214,12 +214,20 @@ onboarding:
 networkPolicy:
   enabled: false
 
-# Monitoring configuration
+# Monitoring. The manager always serves metrics on :8443, over HTTPS and only to
+# identities bound to the <fullname>-metrics-reader ClusterRole. The chart does
+# not bind it: bind your Prometheus ServiceAccount yourself. See docs/metrics.md.
 monitoring:
+  # Create the <fullname>-metrics Service (ClusterIP, port 8443).
   enabled: true
+  # Prometheus Operator ServiceMonitor for that Service. Rendered only when the
+  # cluster serves monitoring.coreos.com/v1; `helm template` and tools built on
+  # it must be told so with --api-versions monitoring.coreos.com/v1.
   serviceMonitor:
     enabled: false
+    # Empty: the release namespace.
     namespace: ""
+    # Extra labels, e.g. the ones your Prometheus' serviceMonitorSelector wants.
     labels: {}
 
 # Node selector, tolerations and affinity

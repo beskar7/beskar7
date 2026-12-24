@@ -207,45 +207,68 @@ An attempt is capped at 10 seconds and ends a few milliseconds past it, so a `ti
 
 ### Prometheus Configuration
 
-Metrics are HTTPS-only and require a Kubernetes-authenticated bearer token. The simplest path is via the Prometheus Operator's `ServiceMonitor` with a SA bound to `capb7-metrics-reader`. The Helm chart does not create a ServiceMonitor: its `monitoring.*` values are not read by any template, so create the resources below yourself:
+Metrics are HTTPS-only and require a Kubernetes-authenticated bearer token. Bind your Prometheus ServiceAccount to the metrics-reader ClusterRole; no install path does that for you:
+
+```bash
+kubectl create clusterrolebinding prometheus-metrics-reader \
+  --clusterrole=capb7-metrics-reader \
+  --serviceaccount=monitoring:prometheus
+```
+
+**Helm.** The chart creates a `<fullname>-metrics` Service (`capb7-metrics` by default) on `:8443`. With the Prometheus Operator, turn on the `ServiceMonitor` too:
 
 ```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+monitoring:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus   # whatever your Prometheus' serviceMonitorSelector matches
+```
+
+The chart renders it only when the cluster serves `monitoring.coreos.com/v1`. `helm template`, and GitOps tools that use it, need `--api-versions monitoring.coreos.com/v1`.
+
+**Release manifest or kustomize.** These ship neither object, so create both:
+
+```yaml
+apiVersion: v1
+kind: Service
 metadata:
-  name: prometheus-metrics-reader
-subjects:
-- kind: ServiceAccount
-  name: prometheus
-  namespace: monitoring
-roleRef:
-  kind: ClusterRole
-  name: capb7-metrics-reader
-  apiGroup: rbac.authorization.k8s.io
+  name: capb7-metrics
+  namespace: capb7-system
+  labels:
+    app.kubernetes.io/component: metrics
+spec:
+  ports:
+  - name: https-metrics
+    port: 8443
+    targetPort: 8443
+  selector:
+    control-plane: controller-manager
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: beskar7-controller
+  name: capb7-metrics
   namespace: capb7-system
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: beskar7
+      app.kubernetes.io/component: metrics
   endpoints:
-    # Neither install path ships a Service for :8443 — create one targeting the
-    # manager pod's 8443 and name its port `https-metrics`, or drop the selector
-    # and scrape the pod directly. The RBAC that lets the manager authenticate
-    # your scraper (capb7-metrics-auth-role) ships with both Helm and kustomize.
-    - port: https-metrics
-      scheme: https
-      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
-      tlsConfig:
-        insecureSkipVerify: true     # the metrics server generates its own self-signed certificate
-      interval: 30s
+  - port: https-metrics
+    scheme: https
+    honorLabels: true              # keep the metrics' own namespace label
+    bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    tlsConfig:
+      insecureSkipVerify: true     # the metrics server generates its own self-signed certificate
 ```
 
-For static scrape configs (no Operator), point Prometheus at the manager Service over HTTPS on port 8443 with bearer-token auth using the Prometheus SA's token.
+Two settings matter in any scrape config:
+
+- **`honorLabels: true`** (`honor_labels` in a static config). Beskar7 metrics have a `namespace` label, the namespace of the Beskar7 object. Without this setting Prometheus renames it to `exported_namespace` and puts the manager's own namespace in `namespace`, so the queries on this page group by the wrong one.
+- **`insecureSkipVerify: true`**. The metrics server generates a new self-signed certificate at every start, so Prometheus cannot verify it, and would send its token to anything that answers at that address. Restrict who can change Services and pods in the manager's namespace.
+
+For static scrape configs (no Operator), point Prometheus at the metrics Service over HTTPS on port 8443 with bearer-token auth using the Prometheus SA's token.
 
 ### Grafana Dashboard
 
