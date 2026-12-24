@@ -25,6 +25,13 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   ended at 1 hour, so a percentile could not show more than that. It gains buckets at 1.5, 2, 3 and 4 hours; the
   existing ones stay. Each namespace and outcome has 4 more series.
 
+### Fixed
+
+- **The provisioning time metric counts only provisioning runs (#491).** A machine moved with `clusterctl move` was
+  recorded in `beskar7_controller_beskar7machine_provisioning_duration_seconds` as provisioned a second time, and one that
+  failed long after it was Ready as a failed run as long as its whole life. For such failures, alert on
+  `beskar7_controller_beskar7machine_terminal_failures_total`.
+
 ## [v0.17.0] - 2026-12-23
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot

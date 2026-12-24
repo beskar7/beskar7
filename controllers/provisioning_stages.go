@@ -25,6 +25,13 @@ import (
 	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 )
 
+// provisionedBefore reports whether b7machine has already been provisioned: its
+// providerID is set only when its host is Ready. What ends for such a machine
+// is not a provisioning run, so the provisioning metrics leave it out.
+func provisionedBefore(b7machine *infrav1.Beskar7Machine) bool {
+	return b7machine.Spec.ProviderID != ""
+}
+
 // stageDuration is the time a provisioning run spent in one stage.
 type stageDuration struct {
 	stage    internalmetrics.ProvisioningStage

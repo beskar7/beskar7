@@ -129,7 +129,7 @@ These metrics track machine provisioning and lifecycle management.
 #### `beskar7_controller_beskar7machine_provisioning_duration_seconds`
 **Type:** Histogram  
 **Labels:** `outcome`, `namespace`  
-**Description:** Time taken to provision a Beskar7Machine from creation to ready. `outcome` is `success` (the machine's first transition to Ready) or `failed` (its first terminal failure). The time counts from the machine's creation, so it includes waiting for a free host or a [pre-boot hook](physicalhost.md#holding-a-boot).
+**Description:** Time taken to provision a Beskar7Machine from creation to ready. `outcome` is `success` (the machine's first transition to Ready) or `failed` (it failed terminally before it was ever Ready). A machine that was provisioned before is not counted again, for example after `clusterctl move` or when it fails later. The time counts from the machine's creation, so it includes waiting for a free host or a [pre-boot hook](physicalhost.md#holding-a-boot).
 
 **Buckets:** 30s, 60s, 2m, 5m, 10m, 20m, 30m, 1h, 1.5h, 2h, 3h, 4h
 
