@@ -46,6 +46,8 @@ func TestInit(t *testing.T) {
 
 	// The digest resolution metrics must be in the registry the manager serves.
 	RecordTargetImageDigestResolution("test-ns", DigestResolutionSuccess, time.Second)
+	RecordProvisioningStage("test-ns", ProvisioningStagePending, ProvisioningOutcomeSuccess, time.Minute)
+	RecordTerminalFailure("test-ns", "InspectionTimedOut")
 	families, err := metrics.Registry.Gather()
 	if err != nil {
 		t.Fatalf("Gather() failed: %v", err)
@@ -57,6 +59,8 @@ func TestInit(t *testing.T) {
 	for _, name := range []string{
 		"beskar7_controller_target_image_digest_resolutions_total",
 		"beskar7_controller_target_image_digest_resolution_duration_seconds",
+		"beskar7_controller_beskar7machine_provisioning_stage_duration_seconds",
+		"beskar7_controller_beskar7machine_terminal_failures_total",
 	} {
 		if !registered[name] {
 			t.Errorf("%s is not registered by Init()", name)

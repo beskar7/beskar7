@@ -133,6 +133,40 @@ These metrics track machine provisioning and lifecycle management.
 
 **Buckets:** 30s, 60s, 2m, 5m, 10m, 20m, 30m, 1h, 1.5h, 2h, 3h, 4h
 
+#### `beskar7_controller_beskar7machine_provisioning_stage_duration_seconds`
+**Type:** Histogram  
+**Labels:** `stage`, `outcome`, `namespace`  
+**Description:** The same time split into consecutive stages. A run's stages are recorded together when it ends, so a machine that is still waiting is not in this metric yet.
+
+| `stage` | From | To | Includes |
+|---|---|---|---|
+| `pending` | The machine's creation | The start of the inspection | Waiting for bootstrap data, the image digest, a free host, network data, the BMC or a pre-boot hook |
+| `inspection` | The start of the inspection | The inspection report is accepted | The host's boot into the inspector |
+| `deployment` | The inspection report is accepted | The machine is Ready | Writing the image, and the first boot of the installed OS where Beskar7 starts it, with its pre-boot hook |
+
+A failed run records the stages it completed with `outcome="success"` and the one it failed in with `outcome="failed"`. It records nothing for stages it never reached. A machine that was provisioned before is not counted again, for example after `clusterctl move`.
+
+**Buckets:** the same as `beskar7machine_provisioning_duration_seconds`.
+
+#### `beskar7_controller_beskar7machine_terminal_failures_total`
+**Type:** Counter  
+**Labels:** `reason`, `namespace`  
+**Description:** Beskar7Machines that failed terminally, counted once each. `reason` is the reason on the machine's `InfrastructureReady` condition. A machine that was Ready and failed later is counted too.
+
+| `reason` | Meaning |
+|---|---|
+| `InvalidHostSelector` | `spec.hostSelector` can never match |
+| `InvalidMachineHostname` | The Machine's name cannot be the hostname the Generic layout needs |
+| `BootstrapDataUnavailable` | The bootstrap data Secret does not exist |
+| `BootstrapFormatUnsupported` | The Generic layout does not support the bootstrap data's format |
+| `HardwareRequirementsNotMet` | The inspected host does not meet `spec.hardwareRequirements` |
+| `InspectorContractUnsupported` | The inspector is too old for the Generic layout |
+| `InspectionFailed` | The host reported a failed inspection |
+| `InspectionTimedOut` | No inspection report came in time |
+| `DeploymentFailed` | The inspector reported that it could not deploy the image |
+| `DeploymentTimedOut` | The deployment did not finish in time |
+| `PhysicalHostError` | The host is in `Error` for another reason |
+
 ### Beskar7Cluster Metrics
 
 These metrics track cluster-level operations and failure domain discovery.
@@ -318,6 +352,15 @@ Create dashboards to visualize:
 ### Warning Alerts
 
 ```yaml
+# A machine failed terminally
+- alert: Beskar7MachineFailed
+  expr: |
+    increase(beskar7_controller_beskar7machine_terminal_failures_total[15m]) > 0
+    or (beskar7_controller_beskar7machine_terminal_failures_total
+        unless beskar7_controller_beskar7machine_terminal_failures_total offset 15m)
+  annotations:
+    summary: "A Beskar7Machine in {{ $labels.namespace }} failed: {{ $labels.reason }}"
+
 # Slow provisioning
 - alert: Beskar7SlowProvisioning
   expr: histogram_quantile(0.95, rate(beskar7_controller_beskar7machine_provisioning_duration_seconds_bucket[10m])) > 1800
@@ -338,6 +381,9 @@ Create dashboards to visualize:
   annotations:
     summary: "Checksum fetches for targetImageDigestURL are slow"
 ```
+
+> `Beskar7MachineFailed` has a second half because `increase()` does not see the first sample of a new series, and the
+> first failure for a reason starts one.
 
 > A counter series starts at its first attempt, and `increase()` does not see that first sample. A machine that
 > keeps failing retries every 30 seconds to 5 minutes, so `Beskar7TargetImageDigestNotResolving` fires at the

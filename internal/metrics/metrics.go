@@ -29,6 +29,10 @@ const (
 	MetricSubsystem = "controller"
 )
 
+// provisioningBuckets is shared by the whole run and its stages, so the two can
+// be compared.
+var provisioningBuckets = []float64{30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 10800, 14400} // 30s to 4h
+
 var (
 	// PhysicalHost metrics
 	PhysicalHostPowerOperationsTotal = prometheus.NewCounterVec(
@@ -58,9 +62,30 @@ var (
 			Subsystem: MetricSubsystem,
 			Name:      "beskar7machine_provisioning_duration_seconds",
 			Help:      "Time taken to provision a Beskar7Machine from creation to ready",
-			Buckets:   []float64{30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 10800, 14400}, // 30s to 4h
+			Buckets:   provisioningBuckets,
 		},
 		[]string{"outcome", "namespace"},
+	)
+
+	Beskar7MachineProvisioningStageDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: MetricNamespace,
+			Subsystem: MetricSubsystem,
+			Name:      "beskar7machine_provisioning_stage_duration_seconds",
+			Help:      "Time a Beskar7Machine spent in each provisioning stage, recorded when provisioning ends",
+			Buckets:   provisioningBuckets,
+		},
+		[]string{"stage", "outcome", "namespace"},
+	)
+
+	Beskar7MachineTerminalFailuresTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: MetricNamespace,
+			Subsystem: MetricSubsystem,
+			Name:      "beskar7machine_terminal_failures_total",
+			Help:      "Total number of Beskar7Machines that failed terminally, by reason",
+		},
+		[]string{"reason", "namespace"},
 	)
 
 	// Beskar7Cluster metrics
@@ -198,6 +223,18 @@ const (
 	ProvisioningOutcomeFailed  ProvisioningOutcome = "failed"
 )
 
+// ProvisioningStage is one of the consecutive parts of a provisioning run
+type ProvisioningStage string
+
+const (
+	// ProvisioningStagePending runs from the machine's creation to the start of the inspection.
+	ProvisioningStagePending ProvisioningStage = "pending"
+	// ProvisioningStageInspection runs until the inspection report is accepted.
+	ProvisioningStageInspection ProvisioningStage = "inspection"
+	// ProvisioningStageDeployment runs until the machine is Ready.
+	ProvisioningStageDeployment ProvisioningStage = "deployment"
+)
+
 // PowerOperation represents different power operations
 type PowerOperation string
 
@@ -217,6 +254,8 @@ func Init() {
 
 		// Beskar7Machine metrics
 		Beskar7MachineProvisioningDuration,
+		Beskar7MachineProvisioningStageDuration,
+		Beskar7MachineTerminalFailuresTotal,
 
 		// Beskar7Cluster metrics
 		Beskar7ClusterFailureDomainDiscoveryTotal,
@@ -268,6 +307,16 @@ func RecordRedfishConnection(namespace string, outcome ProvisioningOutcome, erro
 // RecordBeskar7MachineProvisioning records provisioning duration and outcome
 func RecordBeskar7MachineProvisioning(namespace string, outcome ProvisioningOutcome, duration time.Duration) {
 	Beskar7MachineProvisioningDuration.WithLabelValues(string(outcome), namespace).Observe(duration.Seconds())
+}
+
+// RecordProvisioningStage records how long a provisioning run spent in a stage and how the stage ended
+func RecordProvisioningStage(namespace string, stage ProvisioningStage, outcome ProvisioningOutcome, duration time.Duration) {
+	Beskar7MachineProvisioningStageDuration.WithLabelValues(string(stage), string(outcome), namespace).Observe(duration.Seconds())
+}
+
+// RecordTerminalFailure counts a Beskar7Machine that failed terminally. reason is its condition reason, a constant.
+func RecordTerminalFailure(namespace, reason string) {
+	Beskar7MachineTerminalFailuresTotal.WithLabelValues(reason, namespace).Inc()
 }
 
 // RecordFailureDomainDiscovery records a failure domain discovery operation

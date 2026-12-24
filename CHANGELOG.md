@@ -14,6 +14,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   ServiceMonitor from the example in the docs**, that ServiceMonitor also matches the new Service and scrapes the manager
   twice: delete yours and use the chart's, or set `monitoring.enabled: false`. See
   [Metrics](docs/metrics.md#prometheus-configuration).
+- **Metrics for why and where provisioning fails (#491).** `beskar7_controller_beskar7machine_terminal_failures_total`
+  counts failed machines by `reason`, and `beskar7_controller_beskar7machine_provisioning_stage_duration_seconds` splits
+  the provisioning time into `pending`, `inspection` and `deployment`, so waiting for a host can be told from a slow
+  install. See [Metrics](docs/metrics.md#beskar7machine-metrics).
 
 ### Changed
 
