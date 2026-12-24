@@ -31,6 +31,7 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
 	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
 // First boot of the installed OS (contract §4.4): an inspector of v5.2 or later powers the host off after its
@@ -45,12 +46,14 @@ const (
 	firstBootPowerOffPoll = 15 * time.Second
 	// eventInstalledOSPoweredOn is the event reason of the power-on into the installed OS.
 	eventInstalledOSPoweredOn = "InstalledOSPoweredOn"
+	// eventBootOverrideNotCleared is the event reason of a first boot with the boot override still set.
+	eventBootOverrideNotCleared = "BootOverrideNotCleared"
 
 	waitingForPowerOffMessage = "Waiting for the inspector to power the host off"
 	bootingInstalledOSMessage = "Powering the host on into the installed OS"
 	firstBootHeldMessage      = "First boot of the installed OS held by "
-	// overrideClearRefusedMessage is fixed, since the BMC's error text belongs in the log, not the status.
-	overrideClearRefusedMessage = "The BMC refused to clear the boot override; retrying"
+	// clearingBootOverrideMessage is fixed, since the BMC's error text belongs in the log, not the status.
+	clearingBootOverrideMessage = "The BMC did not answer the request to clear the boot override; retrying"
 )
 
 // installedOSBootStarted reports whether the host's /provisioned report started the first boot of the installed
@@ -155,13 +158,20 @@ func (r *PhysicalHostReconciler) waitForInspectorPowerOff(ctx context.Context, p
 }
 
 // powerOnInstalledOS clears the boot override and saves BootingInstalledOS before the power-on, so a restart never
-// forces the booting OS off.
+// forces the booting OS off. A BMC that refuses the clear, as sushy-tools always does, does not stop the boot: at worst
+// the host tries PXE first, and /boot refuses a host whose report is applied.
 func (r *PhysicalHostReconciler) powerOnInstalledOS(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	if err := pass.Redfish.ClearBootSourceOverride(ctx); err != nil {
-		// Back to WaitingForPowerOff, so the retry reads the power state again and no hold shows after its hooks went.
-		setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.WaitingForPowerOffReason, overrideClearRefusedMessage)
-		return ctrl.Result{}, fmt.Errorf("clear the boot source override before the %s: %w", pass.Run, err)
+		if internalredfish.IsTransientConnectionError(err) {
+			// Not WaitingForPowerOff: the host was seen off, so one that is on at the retry must not be forced off.
+			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.ClearingBootOverrideReason, clearingBootOverrideMessage)
+			return ctrl.Result{}, fmt.Errorf("clear the boot source override before the %s: %w", pass.Run, err)
+		}
+		pass.Logger.Info("The BMC refused to clear the boot override; powering the host on anyway",
+			"run", pass.Run, "err", err.Error())
+		r.event(host, corev1.EventTypeWarning, eventBootOverrideNotCleared,
+			"The BMC refused to clear the boot override; powering the host on anyway")
 	}
 
 	base := host.DeepCopy()
