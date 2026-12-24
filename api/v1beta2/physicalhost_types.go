@@ -711,6 +711,9 @@ const (
 	InstalledOSBootedReason string = "InstalledOSBooted"
 	// WaitingForPowerOffReason marks a host whose inspector has not powered it off yet.
 	WaitingForPowerOffReason string = "WaitingForPowerOff"
+	// ClearingBootOverrideReason marks a host that was seen off, whose boot override is not cleared yet although the
+	// BMC did not refuse it. It is retried.
+	ClearingBootOverrideReason string = "ClearingBootOverride"
 	// BootingInstalledOSReason marks a host Beskar7 is powering on, so a power state of On is its own.
 	BootingInstalledOSReason string = "BootingInstalledOS"
 )
