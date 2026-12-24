@@ -6,12 +6,6 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
-### Changed
-
-- **The provisioning time histogram reaches 4 hours (#491).** `beskar7_controller_beskar7machine_provisioning_duration_seconds`
-  ended at 1 hour, so a percentile could not show more than that. It gains buckets at 1.5, 2, 3 and 4 hours; the
-  existing ones stay. Each namespace and outcome has 4 more series.
-
 ## [v0.17.0] - 2026-12-23
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
@@ -112,6 +106,9 @@ working for what they already did.
   restart and ends with its cluster; until now it stayed at the last value. A namespace whose last object is deleted
   has no series any more, where it had zeros. Names and labels do not change. See
   [Metrics](docs/metrics.md#how-the-state-gauges-are-computed).
+- **The provisioning time histogram reaches 4 hours (#491).** `beskar7_controller_beskar7machine_provisioning_duration_seconds`
+  ended at 1 hour, so a percentile could not show more than that. It gains buckets at 1.5, 2, 3 and 4 hours; the
+  existing ones stay. Each namespace and outcome has 4 more series.
 - **The onboarding cap holds back `spec.inspection.request` runs too (#290).** With the default of 5, a new request on
   a sixth host waits for a free slot instead of starting at once; it is not used up while it waits. Set
   `onboarding.maxConcurrent: 0` to keep the old behaviour.
