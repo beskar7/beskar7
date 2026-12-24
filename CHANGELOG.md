@@ -6,6 +6,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+
+- **The provisioning time histogram reaches 4 hours (#491).** `beskar7_controller_beskar7machine_provisioning_duration_seconds`
+  ended at 1 hour, so a percentile could not show more than that. It gains buckets at 1.5, 2, 3 and 4 hours; the
+  existing ones stay. Each namespace and outcome has 4 more series.
+
 ## [v0.17.0] - 2026-12-23
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot

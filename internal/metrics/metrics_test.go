@@ -93,6 +93,35 @@ func TestRecordBeskar7MachineProvisioning(t *testing.T) {
 	RecordBeskar7MachineProvisioning("test-namespace", ProvisioningOutcomeFailed, duration)
 }
 
+// The duration counts from the machine's creation, so waiting for a host or a
+// pre-boot hook can take it past an hour. The buckets up to 1h must stay:
+// dashboards and alerts select them by their le value.
+func TestProvisioningDurationBucketsReachPastAnHour(t *testing.T) {
+	const namespace = "provisioning-buckets"
+	RecordBeskar7MachineProvisioning(namespace, ProvisioningOutcomeSuccess, 100*time.Minute)
+
+	m := &dto.Metric{}
+	observer := Beskar7MachineProvisioningDuration.WithLabelValues(string(ProvisioningOutcomeSuccess), namespace)
+	if err := observer.(prometheus.Metric).Write(m); err != nil {
+		t.Fatalf("write histogram: %v", err)
+	}
+	counts := map[float64]uint64{}
+	for _, b := range m.GetHistogram().GetBucket() {
+		counts[b.GetUpperBound()] = b.GetCumulativeCount()
+	}
+	for le, want := range map[float64]uint64{
+		30: 0, 60: 0, 120: 0, 300: 0, 600: 0, 1200: 0, 1800: 0, 3600: 0,
+		5400: 0, 7200: 1, 10800: 1, 14400: 1,
+	} {
+		got, ok := counts[le]
+		if !ok {
+			t.Errorf("no bucket with le=%v", le)
+		} else if got != want {
+			t.Errorf("bucket le=%v holds %d observations of 100m, want %d", le, got, want)
+		}
+	}
+}
+
 func TestRecordError(t *testing.T) {
 	// Record different types of errors
 	RecordError("test-controller", "test-namespace", ErrorTypeConnection)

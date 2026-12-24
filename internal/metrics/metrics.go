@@ -58,7 +58,7 @@ var (
 			Subsystem: MetricSubsystem,
 			Name:      "beskar7machine_provisioning_duration_seconds",
 			Help:      "Time taken to provision a Beskar7Machine from creation to ready",
-			Buckets:   []float64{30, 60, 120, 300, 600, 1200, 1800, 3600}, // 30s to 1h
+			Buckets:   []float64{30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 10800, 14400}, // 30s to 4h
 		},
 		[]string{"outcome", "namespace"},
 	)
