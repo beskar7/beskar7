@@ -21,8 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/stmcginnis/gofish/schemas"
+
+	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 )
 
 // ErrBootOverrideClearRefused marks a ClearBootSourceOverride the BMC answered and rejected, so a retry would only
@@ -58,7 +61,9 @@ func pxeBootOverride(current schemas.Boot) schemas.Boot {
 }
 
 // SetBootSourcePXE sets a one-time PXE boot, in UEFI mode so a BMC that stored Legacy does not miss the iPXE boot.
-func (c *gofishClient) SetBootSourcePXE(ctx context.Context) error {
+func (c *gofishClient) SetBootSourcePXE(ctx context.Context) (err error) {
+	defer observeRequest(internalmetrics.RedfishOperationSetBootSourcePXE, time.Now(), &err)
+
 	system, err := c.getSystemService(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get system to set PXE boot: %w", err)

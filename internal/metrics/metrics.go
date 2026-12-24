@@ -55,6 +55,19 @@ var (
 		[]string{"outcome", "namespace", "error_type"},
 	)
 
+	RedfishRequestDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: MetricNamespace,
+			Subsystem: MetricSubsystem,
+			Name:      "redfish_request_duration_seconds",
+			Help:      "Time taken by one Redfish operation against a BMC, which can be several HTTP requests",
+			// One HTTP request is capped at 30s and ends slightly past it, so the
+			// 35s bucket still holds it.
+			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 35, 60},
+		},
+		[]string{"operation", "outcome"},
+	)
+
 	// Beskar7Machine metrics
 	Beskar7MachineProvisioningDuration = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -244,6 +257,42 @@ const (
 	PowerOperationReset PowerOperation = "power_reset"
 )
 
+// RedfishOperation is one call of the Redfish client. The set is closed: it is a metric label.
+type RedfishOperation string
+
+const (
+	RedfishOperationConnect                 RedfishOperation = "connect"
+	RedfishOperationGetSystemInfo           RedfishOperation = "get_system_info"
+	RedfishOperationGetPowerState           RedfishOperation = "get_power_state"
+	RedfishOperationGetNetworkAddresses     RedfishOperation = "get_network_addresses"
+	RedfishOperationSetPowerState           RedfishOperation = "set_power_state"
+	RedfishOperationForcePowerOff           RedfishOperation = "force_power_off"
+	RedfishOperationReset                   RedfishOperation = "reset"
+	RedfishOperationSetBootSourcePXE        RedfishOperation = "set_boot_source_pxe"
+	RedfishOperationClearBootSourceOverride RedfishOperation = "clear_boot_source_override"
+)
+
+// RedfishFailure is why a call to a BMC failed. The set is closed: it is a metric
+// label, and must never carry the address or the error text.
+type RedfishFailure string
+
+const (
+	// RedfishFailureNone: the call succeeded.
+	RedfishFailureNone RedfishFailure = ""
+	// RedfishFailureAuth: the BMC refused the credentials, or what they may do (401, 403).
+	RedfishFailureAuth RedfishFailure = "auth"
+	// RedfishFailureTLS: the certificate is not accepted, or there is no TLS connection to be had.
+	RedfishFailureTLS RedfishFailure = "tls"
+	// RedfishFailureTimeout: no answer in time.
+	RedfishFailureTimeout RedfishFailure = "timeout"
+	// RedfishFailureUnreachable: any other network failure, or a 502, 503 or 504.
+	RedfishFailureUnreachable RedfishFailure = "unreachable"
+	// RedfishFailureCanceled: the manager is stopping.
+	RedfishFailureCanceled RedfishFailure = "canceled"
+	// RedfishFailureOther: the BMC answered with another error, or with nothing usable.
+	RedfishFailureOther RedfishFailure = "other"
+)
+
 // Init registers the metrics recorded as events happen with the controller-runtime
 // metrics registry. StateCollector registers the gauges computed from the objects.
 func Init() {
@@ -251,6 +300,7 @@ func Init() {
 		// PhysicalHost metrics
 		PhysicalHostPowerOperationsTotal,
 		PhysicalHostRedfishConnectionsTotal,
+		RedfishRequestDuration,
 
 		// Beskar7Machine metrics
 		Beskar7MachineProvisioningDuration,
@@ -295,13 +345,19 @@ func RecordPhysicalHostPowerOperation(operation PowerOperation, namespace string
 	PhysicalHostPowerOperationsTotal.WithLabelValues(string(operation), string(outcome), namespace).Inc()
 }
 
-// RecordRedfishConnection records a Redfish connection attempt
-func RecordRedfishConnection(namespace string, outcome ProvisioningOutcome, errorType ErrorType) {
-	errorTypeStr := ""
-	if outcome == ProvisioningOutcomeFailed {
-		errorTypeStr = string(errorType)
+// RecordRedfishConnection records a Redfish connection attempt. failure is
+// RedfishFailureNone for a successful one.
+func RecordRedfishConnection(namespace string, outcome ProvisioningOutcome, failure RedfishFailure) {
+	PhysicalHostRedfishConnectionsTotal.WithLabelValues(string(outcome), namespace, string(failure)).Inc()
+}
+
+// RecordRedfishRequest records one operation against a BMC and how it ended.
+func RecordRedfishRequest(operation RedfishOperation, failure RedfishFailure, duration time.Duration) {
+	outcome := string(failure)
+	if failure == RedfishFailureNone {
+		outcome = string(ProvisioningOutcomeSuccess)
 	}
-	PhysicalHostRedfishConnectionsTotal.WithLabelValues(string(outcome), namespace, errorTypeStr).Inc()
+	RedfishRequestDuration.WithLabelValues(string(operation), outcome).Observe(duration.Seconds())
 }
 
 // RecordBeskar7MachineProvisioning records provisioning duration and outcome

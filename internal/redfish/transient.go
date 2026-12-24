@@ -59,6 +59,9 @@ func DescribeTransientConnectionError(err error) string {
 	return desc
 }
 
+// timedOut is classifyTransient's description of a timeout.
+const timedOut = "timed out"
+
 func classifyTransient(err error) (string, bool) {
 	if err == nil {
 		return "", false
@@ -87,14 +90,14 @@ func classifyTransient(err error) (string, bool) {
 		return "DNS lookup failed", true
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "timed out", true
+		return timedOut, true
 	}
 	// *url.Error, *net.OpError and the http.Client timeout all implement
 	// net.Error; only a real timeout is transient on this path (a *url.Error
 	// around an x509 failure reports Timeout()=false and is not).
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return "timed out", true
+		return timedOut, true
 	}
 	var errno syscall.Errno
 	if errors.As(err, &errno) {

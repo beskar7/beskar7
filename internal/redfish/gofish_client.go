@@ -28,6 +28,8 @@ import (
 	"github.com/stmcginnis/gofish"
 	"github.com/stmcginnis/gofish/schemas"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 )
 
 // defaultHTTPTimeout is the per-call HTTP timeout injected into the http.Client
@@ -204,7 +206,7 @@ func newClient(ctx context.Context, dial dialContextFunc, proxy *bmcProxy, addre
 		"CABundleProvided", len(caBundle) > 0,
 		"BasicAuth", config.BasicAuth)
 
-	c, err := gofish.ConnectContext(ctx, config)
+	c, err := connect(ctx, config)
 	if err != nil {
 		logger.Error(err, "Failed to connect to Redfish endpoint", "address", endpointURL)
 		return nil, fmt.Errorf("failed to connect to Redfish endpoint %s: %w", endpointURL, err)
@@ -216,6 +218,15 @@ func newClient(ctx context.Context, dial dialContextFunc, proxy *bmcProxy, addre
 		gofishClient: c,
 		apiEndpoint:  endpointURL,
 	}, nil
+}
+
+// connect is gofish.ConnectContext, recorded as an operation. gofish uses basic
+// auth here and reads only the service root, which a BMC serves without
+// credentials, so a rejected password shows up in the first operation after it.
+func connect(ctx context.Context, config gofish.ClientConfig) (_ *gofish.APIClient, err error) {
+	defer observeRequest(internalmetrics.RedfishOperationConnect, time.Now(), &err)
+
+	return gofish.ConnectContext(ctx, config)
 }
 
 // NewClientWithHTTPClient creates a Redfish client using the caller-supplied
@@ -281,7 +292,7 @@ func NewClientWithHTTPClient(
 		"Insecure", config.Insecure,
 		"BasicAuth", config.BasicAuth)
 
-	c, err := gofish.ConnectContext(ctx, config)
+	c, err := connect(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to Redfish endpoint %s: %w", endpointURL, err)
 	}
@@ -337,7 +348,9 @@ func (c *gofishClient) getSystemService(ctx context.Context) (*schemas.ComputerS
 }
 
 // GetSystemInfo retrieves basic system details.
-func (c *gofishClient) GetSystemInfo(ctx context.Context) (*SystemInfo, error) {
+func (c *gofishClient) GetSystemInfo(ctx context.Context) (_ *SystemInfo, err error) {
+	defer observeRequest(internalmetrics.RedfishOperationGetSystemInfo, time.Now(), &err)
+
 	system, err := c.getSystemService(ctx)
 	if err != nil {
 		return nil, err
@@ -354,7 +367,9 @@ func (c *gofishClient) GetSystemInfo(ctx context.Context) (*SystemInfo, error) {
 }
 
 // GetPowerState retrieves the current power state of the system.
-func (c *gofishClient) GetPowerState(ctx context.Context) (schemas.PowerState, error) {
+func (c *gofishClient) GetPowerState(ctx context.Context) (_ schemas.PowerState, err error) {
+	defer observeRequest(internalmetrics.RedfishOperationGetPowerState, time.Now(), &err)
+
 	system, err := c.getSystemService(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to get system for power state check: %w", err)
@@ -370,7 +385,9 @@ func (c *gofishClient) GetPowerState(ctx context.Context) (schemas.PowerState, e
 // 202 Accepted and carry the work on a task. We discard it: beskar7 re-reads
 // the power state on the next reconcile rather than following a task, which
 // is what every release so far has done.
-func (c *gofishClient) SetPowerState(ctx context.Context, state schemas.PowerState) error {
+func (c *gofishClient) SetPowerState(ctx context.Context, state schemas.PowerState) (err error) {
+	defer observeRequest(internalmetrics.RedfishOperationSetPowerState, time.Now(), &err)
+
 	system, err := c.getSystemService(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get system for setting power state: %w", err)
@@ -405,7 +422,9 @@ func (c *gofishClient) SetPowerState(ctx context.Context, state schemas.PowerSta
 // only where nothing running needs a clean shutdown, or nothing would act on
 // one (an abandoned run's inspector); prefer SetPowerState(Off), which performs
 // a graceful shutdown.
-func (c *gofishClient) ForcePowerOff(ctx context.Context) error {
+func (c *gofishClient) ForcePowerOff(ctx context.Context) (err error) {
+	defer observeRequest(internalmetrics.RedfishOperationForcePowerOff, time.Now(), &err)
+
 	system, err := c.getSystemService(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get system for force power-off: %w", err)
@@ -421,7 +440,9 @@ func (c *gofishClient) ForcePowerOff(ctx context.Context) error {
 // ClearBootSourceOverride disables any pending one-shot or persistent boot
 // source override so the next claimant is not surprised by a stale PXE-once
 // setting left from the previous provisioning run.
-func (c *gofishClient) ClearBootSourceOverride(ctx context.Context) error {
+func (c *gofishClient) ClearBootSourceOverride(ctx context.Context) (err error) {
+	defer observeRequest(internalmetrics.RedfishOperationClearBootSourceOverride, time.Now(), &err)
+
 	system, err := c.getSystemService(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get system to clear boot source override: %w", err)
@@ -451,7 +472,9 @@ func (c *gofishClient) ClearBootSourceOverride(ctx context.Context) error {
 }
 
 // Reset performs a system reset.
-func (c *gofishClient) Reset(ctx context.Context) error {
+func (c *gofishClient) Reset(ctx context.Context) (err error) {
+	defer observeRequest(internalmetrics.RedfishOperationReset, time.Now(), &err)
+
 	system, err := c.getSystemService(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get system for reset: %w", err)
@@ -467,7 +490,9 @@ func (c *gofishClient) Reset(ctx context.Context) error {
 }
 
 // GetNetworkAddresses retrieves network interface addresses from the system.
-func (c *gofishClient) GetNetworkAddresses(ctx context.Context) ([]NetworkAddress, error) {
+func (c *gofishClient) GetNetworkAddresses(ctx context.Context) (_ []NetworkAddress, err error) {
+	defer observeRequest(internalmetrics.RedfishOperationGetNetworkAddresses, time.Now(), &err)
+
 	log := logf.FromContext(ctx)
 	log.Info("Attempting to retrieve network addresses from Redfish")
 

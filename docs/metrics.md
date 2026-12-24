@@ -92,7 +92,26 @@ These metrics track the state and health of physical hosts managed by Beskar7.
 #### `beskar7_controller_physicalhost_redfish_connections_total`
 **Type:** Counter  
 **Labels:** `outcome`, `namespace`, `error_type`  
-**Description:** Total number of Redfish connection attempts. `outcome` is `success` or `failed`. `error_type` is empty on `success` and `connection` on `failed`.
+**Description:** Total number of Redfish connection attempts by the PhysicalHost controller. `outcome` is `success` or `failed`. `error_type` is empty on `success`; on `failed` it is one of the failures listed under the next metric.
+
+A BMC usually answers the first request without credentials, so a wrong password counts as a successful connection here. Look for `outcome="auth"` in the next metric instead.
+
+#### `beskar7_controller_redfish_request_duration_seconds`
+**Type:** Histogram  
+**Labels:** `operation`, `outcome`  
+**Description:** Time taken by one operation against a BMC, from either controller (buckets from 50 ms to 1 min). One operation can be several HTTP requests, each capped at 30 seconds. There is no `namespace` or host label; `outcome` is `success` or the kind of failure. A host that never got as far as a request, for example because its credentials Secret is missing, is not counted.
+
+**Operations:** `connect`, `get_system_info`, `get_power_state`, `get_network_addresses`, `set_power_state`, `force_power_off`, `reset`, `set_boot_source_pxe`, `clear_boot_source_override`.
+
+**Failures:**
+- `auth` - The BMC refused the credentials, or the account may not do this (HTTP 401 or 403)
+- `tls` - The BMC's certificate is not accepted, or it does not speak a TLS version the manager does
+- `timeout` - The BMC did not answer in time
+- `unreachable` - The connection was refused, reset or had no route, the name did not resolve, or the BMC answered 502, 503 or 504
+- `canceled` - The manager was stopping
+- `other` - Anything else: another HTTP error, an answer without a system or, for the connections counter only, an address that is not valid
+
+To find the host behind a failure, look at the `RedfishConnectionReady` condition: `kubectl get physicalhosts -A` shows the hosts that are not ready, and `kubectl describe` shows the condition.
 
 #### `beskar7_controller_physicalhost_availability`
 **Type:** Gauge  
@@ -368,6 +387,20 @@ Create dashboards to visualize:
   annotations:
     summary: "Slow machine provisioning times"
 
+# A BMC that rejects its credentials (the retries back off to one every 30 minutes)
+- alert: Beskar7BMCCredentialsRejected
+  expr: sum(increase(beskar7_controller_redfish_request_duration_seconds_count{outcome="auth"}[1h])) > 0
+  for: 5m
+  annotations:
+    summary: "A BMC rejects the credentials of its PhysicalHost"
+
+# BMCs that answer slowly
+- alert: Beskar7SlowBMC
+  expr: histogram_quantile(0.95, sum by (le, operation) (rate(beskar7_controller_redfish_request_duration_seconds_bucket{outcome="success"}[30m]))) > 10
+  for: 15m
+  annotations:
+    summary: "BMCs are slow to answer {{ $labels.operation }}"
+
 # A checksum file (spec.targetImageDigestURL) that does not resolve
 - alert: Beskar7TargetImageDigestNotResolving
   expr: sum by (namespace, outcome) (increase(beskar7_controller_target_image_digest_resolutions_total{outcome!~"success|canceled"}[15m])) > 0
@@ -400,7 +433,7 @@ Create dashboards to visualize:
 
 1. Check `beskar7_controller_errors_total` by `error_type`
 2. Look for patterns in `controller` and `namespace` labels
-3. Correlate with `beskar7_controller_physicalhost_redfish_connections_total` for connectivity issues
+3. Check `beskar7_controller_redfish_request_duration_seconds_count` by `outcome` to tell rejected credentials, certificate problems, timeouts and unreachable BMCs apart
 
 ### Slow Provisioning
 
