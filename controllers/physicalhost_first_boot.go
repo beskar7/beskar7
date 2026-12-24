@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ const (
 	bootingInstalledOSMessage = "Powering the host on into the installed OS"
 	firstBootHeldMessage      = "First boot of the installed OS held by "
 	// clearingBootOverrideMessage is fixed, since the BMC's error text belongs in the log, not the status.
-	clearingBootOverrideMessage = "The BMC did not answer the request to clear the boot override; retrying"
+	clearingBootOverrideMessage = "Clearing the boot override failed; retrying"
 )
 
 // installedOSBootStarted reports whether the host's /provisioned report started the first boot of the installed
@@ -163,7 +164,7 @@ func (r *PhysicalHostReconciler) waitForInspectorPowerOff(ctx context.Context, p
 func (r *PhysicalHostReconciler) powerOnInstalledOS(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	if err := pass.Redfish.ClearBootSourceOverride(ctx); err != nil {
-		if internalredfish.IsTransientConnectionError(err) {
+		if !errors.Is(err, internalredfish.ErrBootOverrideClearRefused) {
 			// Not WaitingForPowerOff: the host was seen off, so one that is on at the retry must not be forced off.
 			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.ClearingBootOverrideReason, clearingBootOverrideMessage)
 			return ctrl.Result{}, fmt.Errorf("clear the boot source override before the %s: %w", pass.Run, err)

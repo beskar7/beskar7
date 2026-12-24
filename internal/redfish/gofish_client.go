@@ -441,6 +441,9 @@ func (c *gofishClient) ClearBootSourceOverride(ctx context.Context) error {
 	log.Info("Clearing boot source override")
 	if err := doWithCtx(ctx, func() error { return system.SetBoot(&boot) }); err != nil {
 		log.Error(err, "Failed to clear boot source override")
+		if rejectedRequest(err) {
+			return fmt.Errorf("%w: %w", ErrBootOverrideClearRefused, err)
+		}
 		return fmt.Errorf("failed to clear boot source override: %w", err)
 	}
 	log.Info("Successfully cleared boot source override")
