@@ -79,6 +79,14 @@ var _ = Describe("Provisioning failure and stage metrics", func() {
 		}
 		return out
 	}
+	// runs returns how often the whole provisioning time was recorded.
+	runs := func(outcome internalmetrics.ProvisioningOutcome) uint64 {
+		GinkgoHelper()
+		m := &dto.Metric{}
+		h := internalmetrics.Beskar7MachineProvisioningDuration.WithLabelValues(string(outcome), ns)
+		Expect(h.(prometheus.Metric).Write(m)).To(Succeed())
+		return m.GetHistogram().GetSampleCount()
+	}
 	about := func(d time.Duration) types.GomegaMatcher { return BeNumerically("~", d, 15*time.Second) }
 	failures := func(reason string) float64 {
 		GinkgoHelper()
@@ -123,6 +131,7 @@ var _ = Describe("Provisioning failure and stage metrics", func() {
 		Expect(b7m.Status.Ready).To(BeTrue())
 		reconcileOnce()
 
+		Expect(runs(success)).To(BeEquivalentTo(1))
 		Expect(observed()).To(MatchAllKeys(Keys{
 			observation{pending, success}:    about(pendingFor),
 			observation{inspection, success}: about(inspectionFor),
@@ -148,6 +157,7 @@ var _ = Describe("Provisioning failure and stage metrics", func() {
 			observation{deployment, failed}:  about(deploymentFor),
 		}))
 		Expect(failures(DeploymentTimedOutReason)).To(Equal(1.0))
+		Expect(runs(failed)).To(BeEquivalentTo(1))
 	})
 
 	It("fails the inspection stage of a run that timed out inspecting", func() {
@@ -185,7 +195,7 @@ var _ = Describe("Provisioning failure and stage metrics", func() {
 		Expect(failures(infrav1.InvalidHostSelectorReason)).To(Equal(1.0))
 	})
 
-	It("counts a provisioned machine's failure, but as no provisioning stage", func() {
+	It("counts a provisioned machine's failure, but not as a provisioning run", func() {
 		hostInRun(infrav1.StateDeploying, ago(inspectionFor+deploymentFor), ago(deploymentFor))
 		host := getPhysicalHost(client.ObjectKey{Namespace: ns, Name: "stage-host"})
 		b7m.Spec.ProviderID = providerID(host.Namespace, host.Name)
@@ -195,6 +205,7 @@ var _ = Describe("Provisioning failure and stage metrics", func() {
 		Expect(isTerminallyFailed(b7m)).To(BeTrue())
 		Expect(failures(DeploymentTimedOutReason)).To(Equal(1.0))
 		Expect(observed()).To(BeEmpty())
+		Expect(runs(failed)).To(BeZero())
 	})
 
 	It("does not record a machine that is Ready again after clusterctl move", func() {
@@ -203,6 +214,7 @@ var _ = Describe("Provisioning failure and stage metrics", func() {
 		reconcileOnce()
 		Expect(b7m.Status.Ready).To(BeTrue())
 		Expect(observed()).To(BeEmpty())
+		Expect(runs(success)).To(BeZero())
 	})
 
 	It("never records a negative duration when the clocks disagree", func() {

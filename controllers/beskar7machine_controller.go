@@ -346,10 +346,8 @@ func (r *Beskar7MachineReconciler) reconcileNormal(ctx context.Context, logger l
 		return ctrl.Result{RequeueAfter: requeueShortly}, nil
 	}
 
-	// A machine with a providerID was provisioned before, so whatever ends in this
-	// pass is not a provisioning run.
 	var physicalHost *infrav1.PhysicalHost
-	if b7machine.Spec.ProviderID == "" {
+	if !provisionedBefore(b7machine) {
 		defer func() { recordProvisioningStages(b7machine, physicalHost, time.Now()) }()
 	}
 

@@ -276,7 +276,9 @@ func (r *Beskar7MachineReconciler) handleDeployingHost(ctx context.Context, logg
 func (r *Beskar7MachineReconciler) handleReadyHost(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine, physicalHost *infrav1.PhysicalHost) (ctrl.Result, error) {
 	logger.V(1).Info("Host ready, marking infrastructure as ready")
 
-	// Set ProviderID
+	// Read before the providerID is set below. clusterctl move drops status
+	// but keeps the providerID, so Status.Ready alone cannot tell a moved machine from a new one.
+	newRun := !provisionedBefore(b7machine)
 	currentProviderID := providerID(physicalHost.Namespace, physicalHost.Name)
 	if b7machine.Spec.ProviderID != currentProviderID {
 		logger.Info("Setting ProviderID", "ProviderID", currentProviderID)
@@ -289,9 +291,8 @@ func (r *Beskar7MachineReconciler) handleReadyHost(ctx context.Context, logger l
 		logger.V(1).Info("Copied network addresses", "count", len(physicalHost.Status.Addresses))
 	}
 
-	// Record provisioning success only on the first transition to ready. We check
-	// Status.Ready before updating it so we don't double-record on re-reconciles
-	// that reach handleReadyHost after the machine is already provisioned.
+	// Checked before Status.Ready is updated, so a re-reconcile of a machine that
+	// is already provisioned does not repeat the steps below.
 	firstProvisioning := !b7machine.Status.Ready
 
 	// Mark as ready
@@ -320,11 +321,13 @@ func (r *Beskar7MachineReconciler) handleReadyHost(ctx context.Context, logger l
 			rfClient.Close(ctx)
 		}
 
-		internalmetrics.RecordBeskar7MachineProvisioning(
-			b7machine.Namespace,
-			internalmetrics.ProvisioningOutcomeSuccess,
-			time.Since(b7machine.CreationTimestamp.Time),
-		)
+		if newRun {
+			internalmetrics.RecordBeskar7MachineProvisioning(
+				b7machine.Namespace,
+				internalmetrics.ProvisioningOutcomeSuccess,
+				time.Since(b7machine.CreationTimestamp.Time),
+			)
+		}
 	}
 
 	// The machine is Ready either way; a failed write is retried with the
@@ -355,14 +358,16 @@ func (r *Beskar7MachineReconciler) handleReadyHost(ctx context.Context, logger l
 // reason is also a metric label: pass a constant, never text from a report or
 // an error.
 func (r *Beskar7MachineReconciler) markTerminalFailure(b7machine *infrav1.Beskar7Machine, reason, message string) {
-	// Only record the provisioning-failed metric on the first terminal transition
-	// to avoid double-counting on re-reconciles that call markTerminalFailure again.
+	// Only record the metrics on the first terminal transition, to avoid
+	// double-counting on re-reconciles that call markTerminalFailure again.
 	if !isTerminallyFailed(b7machine) {
-		internalmetrics.RecordBeskar7MachineProvisioning(
-			b7machine.Namespace,
-			internalmetrics.ProvisioningOutcomeFailed,
-			time.Since(b7machine.CreationTimestamp.Time),
-		)
+		if !provisionedBefore(b7machine) {
+			internalmetrics.RecordBeskar7MachineProvisioning(
+				b7machine.Namespace,
+				internalmetrics.ProvisioningOutcomeFailed,
+				time.Since(b7machine.CreationTimestamp.Time),
+			)
+		}
 		internalmetrics.RecordTerminalFailure(b7machine.Namespace, reason)
 	}
 	b7machine.Status.Ready = false
