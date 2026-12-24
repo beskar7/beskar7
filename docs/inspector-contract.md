@@ -1275,10 +1275,11 @@ step 5.2 has passed, and the run continues from there in either layout.
   already stop.
 - Registries redirect blobs to other hosts. The inspector MUST follow redirects to
   `http(s)` URLs, with a small fixed limit, and MUST NOT send the registry token to
-  another host.
-- The inspector MAY retry the download of one blob a bounded number of times within
-  the run. It writes the same bytes to the same offset, so this is not the
-  provisioning retry §12 rules out.
+  another host. It SHOULD refuse a redirect or a `realm` on another host than the
+  registry's when that host has a loopback, link-local or unspecified address.
+- The inspector MAY retry a request a bounded number of times within the run. A
+  blob is written again to the same offset, so this is not the provisioning retry
+  §12 rules out.
 
 **Controller side.** `/boot` renders the reference as given, after checking it
 against the form above. The CRD refuses `oci://` together with

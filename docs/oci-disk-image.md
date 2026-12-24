@@ -84,8 +84,11 @@ oras push --artifact-type application/vnd.rawdisk.image.v1 \
 It costs more than chunks:
 
 - The host downloads the zeros too, so the download is as large as the disk image.
-- A download that breaks starts again from byte 0. The inspector has two hours for all requests of an image together,
-  so on a slow link a late retry can run out of time.
+- A download that breaks starts again from byte 0. The whole deployment has to finish within the manager's
+  `--deployment-timeout`, 20 minutes by default, or the machine fails with `DeploymentTimedOut`. A 10 GB layer needs
+  about 70 Mbit/s for that without a retry, so raise the flag for large images or slow links. Keep it together with
+  `--inspection-timeout` (10 minutes by default) under 60 minutes, the lifetime of the host's token: with an expired
+  token the inspector cannot report that the deployment is done.
 - Registries limit the size of a layer. On ghcr.io it is 10 GB.
 
 ## KubeSwift names
