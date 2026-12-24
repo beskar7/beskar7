@@ -19,6 +19,7 @@ package redfish
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +48,11 @@ type bootBMC struct {
 	rejectMode bool
 	// rejectAll makes every PATCH fail with 400.
 	rejectAll bool
-	patches   []map[string]any
+	// patchStatus, when set, is the answer to every PATCH.
+	patchStatus int
+	// systemStatus, when set, is the answer to every GET of the system.
+	systemStatus int
+	patches      []map[string]any
 }
 
 func (b *bootBMC) handler(t *testing.T) http.Handler {
@@ -75,6 +80,10 @@ func (b *bootBMC) handler(t *testing.T) http.Handler {
 	mux.HandleFunc(bootBMCSystem, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch {
 			b.patch(t, w, r)
+			return
+		}
+		if b.systemStatus != 0 {
+			http.Error(w, "system not readable", b.systemStatus)
 			return
 		}
 
@@ -116,6 +125,10 @@ func (b *bootBMC) patch(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	b.patches = append(b.patches, req.Boot)
 	b.mu.Unlock()
 
+	if b.patchStatus != 0 {
+		http.Error(w, "boot override not cleared", b.patchStatus)
+		return
+	}
 	if b.rejectAll {
 		http.Error(w, "boot override is read-only", http.StatusBadRequest)
 		return
@@ -139,6 +152,12 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 func setBootSourcePXEAgainst(t *testing.T, bmc *bootBMC) ([]map[string]any, error) {
 	t.Helper()
 
+	return callAgainst(t, bmc, Client.SetBootSourcePXE)
+}
+
+func callAgainst(t *testing.T, bmc *bootBMC, call func(Client, context.Context) error) ([]map[string]any, error) {
+	t.Helper()
+
 	server := httptest.NewTLSServer(bmc.handler(t))
 	defer server.Close()
 
@@ -154,7 +173,7 @@ func setBootSourcePXEAgainst(t *testing.T, bmc *bootBMC) ([]map[string]any, erro
 	}
 	defer client.Close(ctx)
 
-	err = client.SetBootSourcePXE(ctx)
+	err = call(client, ctx)
 
 	bmc.mu.Lock()
 	defer bmc.mu.Unlock()
@@ -277,5 +296,39 @@ func TestSetBootSourcePXE_BothPatchesRefusedReturnsError(t *testing.T) {
 	}
 	if got, ok := patches[1][bootBMCModeField]; ok {
 		t.Errorf("second PATCH: want no mode, got %v", got)
+	}
+}
+
+func TestClearBootSourceOverride_TellsRefusalFromFailure(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		bmc         *bootBMC
+		wantRefused bool
+	}{
+		"400 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusBadRequest}, wantRefused: true},
+		"405 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusMethodNotAllowed}, wantRefused: true},
+		"500 on the clear, as in sushy-tools": {bmc: &bootBMC{patchStatus: http.StatusInternalServerError}, wantRefused: true},
+		"501 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusNotImplemented}, wantRefused: true},
+		"401 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusUnauthorized}},
+		"403 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusForbidden}},
+		"408 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusRequestTimeout}},
+		"429 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusTooManyRequests}},
+		"503 on the clear":                    {bmc: &bootBMC{patchStatus: http.StatusServiceUnavailable}},
+		"500 on the system lookup":            {bmc: &bootBMC{systemStatus: http.StatusInternalServerError}},
+		"404 on the system lookup":            {bmc: &bootBMC{systemStatus: http.StatusNotFound}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := callAgainst(t, tc.bmc, Client.ClearBootSourceOverride)
+			if err == nil {
+				t.Fatal("ClearBootSourceOverride: want an error, got nil")
+			}
+			if got := errors.Is(err, ErrBootOverrideClearRefused); got != tc.wantRefused {
+				t.Errorf("refused: want %v, got %v (%v)", tc.wantRefused, got, err)
+			}
+		})
 	}
 }

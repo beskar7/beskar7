@@ -595,7 +595,8 @@ controller then:
    on 5 minutes after the report (a lost `2xx` leaves the inspector parked);
 3. waits while the host carries a pre-boot hook;
 4. clears the one-time boot override, which would win over `BootNext`, and
-   powers the host on;
+   powers the host on. A BMC that refuses the clear does not stop the
+   power-on: should the host PXE boot, `/boot` refuses it (§4.1);
 5. moves the host to `Ready`.
 
 These steps need the BMC: a BMC fault makes the machine wait, not fail. For an

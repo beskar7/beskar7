@@ -114,8 +114,9 @@ working for what they already did.
   `beskar7.handoff=power-off`. After `/provisioned`, a `v5.2` inspector sets `BootNext` to the disk it wrote and powers
   the host off instead of rebooting. The host then stays `Deploying` with a new `InstalledOSBooted` condition: the
   controller waits for the power-off (forcing it after 5 minutes), waits for any pre-boot hook, clears the boot
-  override and powers the host on, and only then moves it to `Ready`. The deployment timeout stops at the report, and
-  the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
+  override and powers the host on, and only then moves it to `Ready`. If the BMC refuses to clear the override, the host
+  is powered on anyway, with a `BootOverrideNotCleared` warning event (#510). The deployment timeout stops at the report,
+  and the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
   inspectors ignore the parameter and reboot as before. See [`docs/inspector-contract.md`](docs/inspector-contract.md)
   §4.4 and §9.1.
 - **Signed checksums.** `checksums.txt`, which covers the manifests, `metadata.yaml` and the templates of a release, now
