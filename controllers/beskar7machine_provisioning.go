@@ -351,6 +351,9 @@ func (r *Beskar7MachineReconciler) handleReadyHost(ctx context.Context, logger l
 // Phase=Failed is the terminal marker: Reconcile returns early on it, so a
 // failed machine is never healed by a later state change and the history
 // stays visible. Callers return ctrl.Result{}, nil after this helper.
+//
+// reason is also a metric label: pass a constant, never text from a report or
+// an error.
 func (r *Beskar7MachineReconciler) markTerminalFailure(b7machine *infrav1.Beskar7Machine, reason, message string) {
 	// Only record the provisioning-failed metric on the first terminal transition
 	// to avoid double-counting on re-reconciles that call markTerminalFailure again.
@@ -360,6 +363,7 @@ func (r *Beskar7MachineReconciler) markTerminalFailure(b7machine *infrav1.Beskar
 			internalmetrics.ProvisioningOutcomeFailed,
 			time.Since(b7machine.CreationTimestamp.Time),
 		)
+		internalmetrics.RecordTerminalFailure(b7machine.Namespace, reason)
 	}
 	b7machine.Status.Ready = false
 	b7machine.Status.Phase = ptr.To(infrav1.PhaseFailed)

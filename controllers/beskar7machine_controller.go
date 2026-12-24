@@ -346,6 +346,13 @@ func (r *Beskar7MachineReconciler) reconcileNormal(ctx context.Context, logger l
 		return ctrl.Result{RequeueAfter: requeueShortly}, nil
 	}
 
+	// A machine with a providerID was provisioned before, so whatever ends in this
+	// pass is not a provisioning run.
+	var physicalHost *infrav1.PhysicalHost
+	if b7machine.Spec.ProviderID == "" {
+		defer func() { recordProvisioningStages(b7machine, physicalHost, time.Now()) }()
+	}
+
 	// Find or get associated host. The spec's hostSelector and the failure
 	// domain CAPI placed the owning Machine into both constrain a fresh claim.
 	placement, err := hostPlacementSelector(b7machine, machine)
