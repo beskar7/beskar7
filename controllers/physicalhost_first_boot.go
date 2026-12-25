@@ -108,7 +108,7 @@ func (r *PhysicalHostReconciler) reconcileInstalledOSBoot(ctx context.Context, p
 	host := pass.Host
 	switch conditions.GetReason(host, infrav1.InstalledOSBootedCondition) {
 	case infrav1.BootingInstalledOSReason:
-		return ctrl.Result{}, r.finishInstalledOSBoot(ctx, pass)
+		return r.finishInstalledOSBoot(ctx, pass)
 	case infrav1.WaitingForPowerOffReason:
 		wait, err := r.waitForInspectorPowerOff(ctx, pass)
 		if err != nil || wait > 0 {
@@ -116,18 +116,26 @@ func (r *PhysicalHostReconciler) reconcileInstalledOSBoot(ctx context.Context, p
 		}
 	}
 
-	owners, err := bootHoldOwners(ctx, r.bindingReader(), host)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if len(owners) > 0 {
-		setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.WaitingForBootHookReason, "%s%s",
-			firstBootHeldMessage, strings.Join(owners, ", "))
-		pass.Logger.Info("First boot of the installed OS held by pre-boot hooks", "owners", owners)
-		return ctrl.Result{RequeueAfter: bootHookRequeue}, nil
+	if wait, err := r.holdFirstBoot(ctx, pass); err != nil || wait > 0 {
+		return ctrl.Result{RequeueAfter: wait}, err
 	}
 
 	return r.powerOnInstalledOS(ctx, pass)
+}
+
+// holdFirstBoot returns how long to wait before the pre-boot hooks that hold the first boot are read again, and names
+// their owners in the condition. It returns 0 when none does.
+func (r *PhysicalHostReconciler) holdFirstBoot(ctx context.Context, pass hostRunPass) (time.Duration, error) {
+	owners, err := bootHoldOwners(ctx, r.bindingReader(), pass.Host)
+	if err != nil || len(owners) == 0 {
+		return 0, err
+	}
+
+	setFalse(pass.Host, infrav1.InstalledOSBootedCondition, infrav1.WaitingForBootHookReason, "%s%s",
+		firstBootHeldMessage, strings.Join(owners, ", "))
+	pass.Logger.Info("First boot of the installed OS held by pre-boot hooks", "owners", owners)
+
+	return bootHookRequeue, nil
 }
 
 // waitForInspectorPowerOff returns how long to wait for the host to be off, forcing it off after firstBootPowerOffWait.
@@ -180,18 +188,34 @@ func (r *PhysicalHostReconciler) powerOnInstalledOS(ctx context.Context, pass ho
 	if err := r.saveBootClock(ctx, host, base); err != nil {
 		return ctrl.Result{}, fmt.Errorf("save the start of the %s: %w", pass.Run, err)
 	}
-	if err := powerOnInstalledOSHost(ctx, pass); err != nil {
+	on, err := installedOSHostIsOn(ctx, pass)
+	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if !on {
+		if err := powerOnInstalledOSHost(ctx, pass); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	return ctrl.Result{RequeueAfter: requeueShortly}, nil
 }
 
 // finishInstalledOSBoot powers a host marked BootingInstalledOS on, unless it already is, and moves it to Ready.
-func (r *PhysicalHostReconciler) finishInstalledOSBoot(ctx context.Context, pass hostRunPass) error {
+func (r *PhysicalHostReconciler) finishInstalledOSBoot(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
-	if err := powerOnInstalledOSHost(ctx, pass); err != nil {
-		return err
+	on, err := installedOSHostIsOn(ctx, pass)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !on {
+		// Another boot attempt, so a hook set since the last one holds it.
+		if wait, err := r.holdFirstBoot(ctx, pass); err != nil || wait > 0 {
+			return ctrl.Result{RequeueAfter: wait}, err
+		}
+		if err := powerOnInstalledOSHost(ctx, pass); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	pass.Logger.Info("Powered the host on into its installed OS; transitioning to Ready")
@@ -201,19 +225,21 @@ func (r *PhysicalHostReconciler) finishInstalledOSBoot(ctx context.Context, pass
 	setTrue(host, infrav1.InstalledOSBootedCondition, infrav1.InstalledOSBootedReason)
 	r.event(host, corev1.EventTypeNormal, eventInstalledOSPoweredOn, "Powered the host on into its installed OS")
 
-	return nil
+	return ctrl.Result{}, nil
 }
 
-// powerOnInstalledOSHost powers the host on, unless it already is.
-func powerOnInstalledOSHost(ctx context.Context, pass hostRunPass) error {
+// installedOSHostIsOn reports whether the host is already on.
+func installedOSHostIsOn(ctx context.Context, pass hostRunPass) (bool, error) {
 	state, err := pass.Redfish.GetPowerState(ctx)
 	if err != nil {
-		return fmt.Errorf("read the power state for the %s: %w", pass.Run, err)
-	}
-	if state == schemas.OnPowerState {
-		return nil
+		return false, fmt.Errorf("read the power state for the %s: %w", pass.Run, err)
 	}
 
+	return state == schemas.OnPowerState, nil
+}
+
+// powerOnInstalledOSHost powers the host on.
+func powerOnInstalledOSHost(ctx context.Context, pass hostRunPass) error {
 	if err := pass.Redfish.SetPowerState(ctx, schemas.OnPowerState); err != nil {
 		internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOn, pass.Host.Namespace,
 			internalmetrics.ProvisioningOutcomeFailed)
