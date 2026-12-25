@@ -27,6 +27,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -275,4 +276,19 @@ func callbackRequest(t *testing.T, c *http.Client, method, url, bearer, body str
 		t.Fatalf("%s %s: read body: %v", method, url, err)
 	}
 	return resp.StatusCode, got
+}
+
+// startDeploying moves the fixture's host to Deploying, as an accepted inspection report does; /bootstrap needs it.
+func (fx callbackFixture) startDeploying(t *testing.T, c client.Client) {
+	t.Helper()
+	ctx := context.Background()
+	host := &infrav1.PhysicalHost{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: fx.namespace, Name: fx.host}, host); err != nil {
+		t.Fatalf("get PhysicalHost: %v", err)
+	}
+
+	host.Status.State = infrav1.StateDeploying
+	if err := c.Status().Update(ctx, host); err != nil {
+		t.Fatalf("set PhysicalHost Deploying: %v", err)
+	}
 }

@@ -125,6 +125,17 @@ Beskar7 need `v5.1` and `v5.2` (inspector v0.9.0 or later). Onboarding runs need
 (inspector v0.6.0 or later) and cleaning runs `v4.4` (v0.5.1 or later). See
 `docs/inspector-contract.md` §14.
 
+## `v0.17.0` to `v0.17.1`: no disk write before the hardware check
+
+An in-place controller upgrade with no CRD, API, RBAC or contract change (still `v5.2`), so keep your inspector.
+
+`/bootstrap` now answers `404` until the machine has accepted the host's inspection report, so a host that fails
+`hardwareRequirements` keeps its disk. Before, the inspector could write the disk while the check was still running.
+
+- **Upgrade a callback-only instance (`--controllers=none`) too.** An older one still serves the bootstrap data early.
+- **A new deployment waits while the manager is down**, even if a callback-only instance still answers. The inspector
+  waits for 30 minutes by default. After that it gives up, and the machine later fails with `DeploymentTimedOut`.
+
 ## `v0.16.1` to `v0.17.0`: contract `v5.2`, first boot started by Beskar7
 
 Apply the CRDs before the controller, as in [Before you start](#before-you-start). `Beskar7Machine` and

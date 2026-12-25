@@ -130,12 +130,10 @@ func (h *ProvisionedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //   - Claimed and in an Error about its BMC that overwrote the deployment
 //     (deployInterruptedByBMCError): the inspector does not need the BMC and finished
 //     deploying.
-//   - Claimed and still Inspecting. The inspector deploys as soon as /bootstrap answers
-//     (contract §9.2) and does not wait for the host, which goes to Deploying only once
-//     the Beskar7Machine has validated the inspection report: when the controllers were
-//     away while a callback-only instance kept answering the inspector, the whole
-//     deployment can finish first. The reconciler keeps the report until the host is
-//     Deploying. Any inspection phase is accepted: this
+//   - Claimed and still Inspecting. An instance from before the accepted report gate
+//     (contract §4.3) serves /bootstrap before the Beskar7Machine has validated the
+//     inspection report, so the whole deployment can finish first. The reconciler
+//     keeps the report until the host is Deploying. Any inspection phase is accepted: this
 //     read may come from a cache that predates the inspection report, while the
 //     reconciler reads the annotation from a copy of the host at least as new as the
 //     annotation and tells a report that followed this run's inspection report from one
@@ -368,8 +366,8 @@ func sanitizeReportedReason(reason, prefix string) string {
 //
 // The annotation is set on a host the report can be about:
 //   - Deploying: the expected case.
-//   - Claimed and still Inspecting. The inspector starts Phase 2 as soon as it has
-//     posted its inspection report (contract §9.2), so a fast failure reports before
+//   - Claimed and still Inspecting. An instance from before the accepted report gate
+//     (contract §4.3) serves /bootstrap early, so a fast failure reports before
 //     the Beskar7Machine has validated that report and the host is Deploying; the
 //     reconciler keeps the report until then. Any inspection phase is accepted: this
 //     read may come from a cache that predates the inspection report, while the
