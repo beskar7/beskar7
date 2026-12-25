@@ -653,10 +653,9 @@ func (h *BootstrapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A Generic machine is served only to an inspector whose report declared v5 or later, so an older one,
-	// which would write the disk and then fail on the missing COS_OEM, never gets that far (contract v5 §4.3).
-	if b7m.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric && !genericBootstrapAllowed(ph) {
-		log.V(1).Info("bootstrap GET: Generic machine and no v5 inspection report for this run yet")
+	// An inspector too old for the machine never gets the data, so it never writes the disk (contract §4.3).
+	if !inspectorContractAllowsBootstrap(&b7m.Spec, ph) {
+		log.V(1).Info("bootstrap GET: no report for this run from an inspector new enough for the machine yet")
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}

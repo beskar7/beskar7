@@ -21,6 +21,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Metrics for how BMCs answer (#491).** `beskar7_controller_redfish_request_duration_seconds` times every Redfish
   operation, by `operation` and by `outcome`: `success`, `auth`, `tls`, `timeout`, `unreachable`, `canceled` or `other`.
   See [Metrics](docs/metrics.md#physicalhost-metrics).
+- **Target images from an OCI registry (#372, contract `v5.3`).** `Beskar7Machine.spec.targetImageURL` takes
+  `oci://<registry>/<repository>[:<tag>]` for a raw disk image in the
+  [OCI disk image format](docs/oci-disk-image.md), in both layouts. KubeSwift's `swiftctl image publish` writes it in
+  chunks, and empty parts of the disk are not stored or downloaded. `oras push` writes it as one layer, zeros included.
+  `targetImageDigest` is then the manifest digest and the tag is informational. The registry must allow
+  anonymous pulls, and `targetImageDigestURL` cannot be used. It needs an inspector at contract `v5.3`: with an older
+  one the machine fails with `InspectorContractUnsupported` before anything is written. `http(s)` images work as
+  before with any inspector. Every ClusterClass's `image.url` variable takes `oci://` too. See
+  [Images from an OCI registry](docs/beskar7machine.md#images-from-an-oci-registry-oci).
 
 ### Changed
 

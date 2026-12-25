@@ -51,7 +51,7 @@ const (
 	firstBootMachine   = "first-boot-machine"
 )
 
-func TestContractVersionAtLeast(t *testing.T) {
+func TestReportContractAtLeast(t *testing.T) {
 	cases := map[string]bool{
 		"v5.2":     true,
 		"v5.2.1":   true,
@@ -67,7 +67,8 @@ func TestContractVersionAtLeast(t *testing.T) {
 	}
 	for in, want := range cases {
 		t.Run(in, func(t *testing.T) {
-			NewWithT(t).Expect(contractVersionAtLeast(in, 5, 2)).To(Equal(want))
+			report := &infrav1.InspectionReport{ContractVersion: in}
+			NewWithT(t).Expect(reportContractAtLeast(report, powerOffHandoffMinContract)).To(Equal(want))
 		})
 	}
 }
@@ -403,6 +404,42 @@ var _ = Describe("The first boot of the installed OS", func() {
 		_, host := reconcileOK(key)
 		expectWaiting(host, infrav1.WaitingForBootHookReason)
 		Expect(bmc.mock.SetPowerStateCalled).To(BeFalse())
+	})
+
+	It("holds the first boot for a hook that is set between two refused power-ons", func() {
+		key := reportedHost("hook-between-power-ons", contractV52)
+		bmc.mock.PowerState = schemas.OffPowerState
+		bmc.mock.ShouldFail["SetPowerState"] = errors.New("power-on refused")
+		reconcileOK(key)
+		for range 2 {
+			_, err := reconcileHost(key)
+			Expect(err).To(HaveOccurred())
+			expectWaiting(getPhysicalHost(key), infrav1.BootingInstalledOSReason)
+		}
+
+		delete(bmc.mock.ShouldFail, "SetPowerState")
+		setBootHook(key, firstBootHookOwner)
+		_, host := reconcileOK(key)
+		expectWaiting(host, infrav1.WaitingForBootHookReason)
+		Expect(bmc.mock.PowerState).To(Equal(schemas.OffPowerState))
+
+		removeBootHook(key, firstBootHookOwner)
+		reconcileOK(key)
+		_, host = reconcileOK(key)
+		expectBooted(host)
+		Expect(bmc.mock.ForcePowerOffCalled).To(BeFalse())
+	})
+
+	It("moves a host that is already on to Ready although a hook was set after the power-on", func() {
+		key := reportedHost("hook-after-power-on", contractV52)
+		bmc.mock.PowerState = schemas.OffPowerState
+		reconcileOK(key)
+		_, host := reconcileOK(key)
+		expectWaiting(host, infrav1.BootingInstalledOSReason)
+
+		setBootHook(key, firstBootHookOwner)
+		_, host = reconcileOK(key)
+		expectBooted(host)
 	})
 
 	It("shows a held first boot on the machine as WaitingForBootHook", func() {

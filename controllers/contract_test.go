@@ -590,6 +590,10 @@ const (
 	goldenGenericBootCmdlinePath = "../test/contract/golden_generic_boot_cmdline.txt"
 	goldenGenericTargetImageURL  = "http://images.example.invalid/generic.raw"
 	goldenGenericMachine         = "machine-01"
+
+	// goldenOCIBootCmdlinePath is the byte-exact /boot render of a machine on an OCI image (contract v5.3).
+	goldenOCIBootCmdlinePath = "../test/contract/golden_oci_boot_cmdline.txt"
+	goldenOCITargetImageURL  = "oci://registry.example.invalid/images/kairos:v1"
 )
 
 // TestBuildBootIPXEScript_GoldenCmdline is the byte-exact deploy-path guard
@@ -679,6 +683,38 @@ func TestBuildBootIPXEScript_GoldenGenericCmdline(t *testing.T) {
 	if got != string(golden) {
 		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n--- got ---\n%q\n--- want ---\n%q",
 			goldenGenericBootCmdlinePath, got, string(golden))
+	}
+}
+
+// TestBuildBootIPXEScript_GoldenOCICmdline pins the oci:// render to golden_oci_boot_cmdline.txt.
+func TestBuildBootIPXEScript_GoldenOCICmdline(t *testing.T) {
+	golden, err := os.ReadFile(filepath.Clean(goldenOCIBootCmdlinePath))
+	if err != nil {
+		t.Fatalf("read golden oci boot cmdline at %s: %v", goldenOCIBootCmdlinePath, err)
+	}
+	spec := &infrav1.Beskar7MachineSpec{TargetImageURL: goldenOCITargetImageURL}
+	if err := validateTargetImageURL(spec); err != nil {
+		t.Fatalf("the golden target is not one /boot renders: %v", err)
+	}
+
+	got := buildBootIPXEScript(bootScriptParams{
+		InspectionImageURL: goldenBootInspectionImageURL,
+		APIBase:            goldenBootAPIBase,
+		Namespace:          goldenBootNamespace,
+		HostName:           goldenBootHost,
+		Token:              goldenBootToken,
+		TargetImageURL:     goldenOCITargetImageURL,
+		TargetDigest:       goldenBootTargetDigest,
+		ProviderID:         providerID(goldenBootNamespace, goldenBootHost),
+		CABase64:           goldenBootCAB64,
+		TargetDisk:         goldenBootDisk,
+		Bootif:             goldenBootBootif,
+	})
+
+	if got != string(golden) {
+		t.Errorf("buildBootIPXEScript output does not match golden fixture %s (byte drift).\n"+
+			"--- got ---\n%q\n--- want ---\n%q",
+			goldenOCIBootCmdlinePath, got, string(golden))
 	}
 }
 

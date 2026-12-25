@@ -48,6 +48,7 @@ var repoRoot = filepath.Join("..", "..")
 var placeholders = map[string]string{
 	"<bmc-port>":                          "8443",
 	"<sha256-of-the-image>":               strings.Repeat("0", 64),
+	"<manifest-digest>":                   strings.Repeat("0", 64),
 	"<64 hex chars>":                      strings.Repeat("0", 64),
 	"<base64 of openssl rand -base64 32>": "ZXhhbXBsZQ==",
 	"<bmc-address>":                       "192.0.2.10",
