@@ -8,8 +8,8 @@ License: BSD-3-Clause (see `LICENSE`)
 
 ## What is vendored
 
-Only the subtree that gofish walks when beskar7 calls its 9 read methods
-(`GetSystemInfo`, `GetPowerState`, `GetNetworkAddresses`) against a single-system
+Only the subtree that gofish walks when beskar7 calls its read methods
+(`GetSystemInfo`, `GetPowerState`) against a single-system
 endpoint with `BasicAuth: true` (no SessionService handshake). The minimal-complete
 set was established empirically: write the test, run it, copy each 404'd resource,
 repeat until the reads pass.
@@ -20,11 +20,6 @@ repeat until the reads pass.
 | `redfish/v1/odata/index.json` | `/redfish/v1/odata` — fetched by gofish during service-root parse |
 | `redfish/v1/Systems/index.json` | ComputerSystemCollection |
 | `redfish/v1/Systems/437XR1138R2/index.json` | The one ComputerSystem: Manufacturer/Model/SerialNumber/PowerState/Boot |
-| `redfish/v1/Systems/437XR1138R2/EthernetInterfaces/index.json` | EthernetInterfaceCollection (4 members) |
-| `redfish/v1/Systems/437XR1138R2/EthernetInterfaces/12446A3B0411/index.json` | Physical NIC 1 — has IPv4 + IPv6 + OEM block |
-| `redfish/v1/Systems/437XR1138R2/EthernetInterfaces/12446A3B8890/index.json` | Physical NIC 2 — has VLAN flag + different MAC |
-| `redfish/v1/Systems/437XR1138R2/EthernetInterfaces/VLAN1/index.json` | Virtual VLAN interface |
-| `redfish/v1/Systems/437XR1138R2/EthernetInterfaces/ToManager/index.json` | Management NIC |
 
 ## What is pruned
 

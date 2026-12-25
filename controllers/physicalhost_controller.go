@@ -245,6 +245,12 @@ func (r *PhysicalHostReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return r.reconcileDelete(ctx, logger, physicalHost)
 	}
 
+	// Releases before v0.17.0 stored what the BMC reported here. Cleared on every
+	// pass, ahead of the finalizer and of every BMC call, so a host whose BMC
+	// cannot be reached loses them too. The helper has already snapshotted the
+	// host, so the deferred patch carries the change.
+	physicalHost.Status.Addresses = nil
+
 	// Add finalizer if not present; the deferred patch persists it.
 	if controllerutil.AddFinalizer(physicalHost, PhysicalHostFinalizer) {
 		logger.Info("Adding finalizer")
@@ -445,16 +451,6 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	} else {
 		physicalHost.Status.ObservedPowerState = string(powerState)
 		logger.Info("Observed power state", "state", powerState)
-	}
-
-	// Detect network addresses
-	addresses, err := rfClient.GetNetworkAddresses(ctx)
-	if err != nil {
-		logger.Error(err, "Failed to get network addresses", "error", err)
-		// Non-fatal, continue without addresses
-	} else {
-		physicalHost.Status.Addresses = internalredfish.ConvertToMachineAddresses(addresses)
-		logger.Info("Retrieved network addresses", "count", len(addresses))
 	}
 
 	// Connection successful - mark as ready

@@ -264,7 +264,6 @@ const (
 	RedfishOperationConnect                 RedfishOperation = "connect"
 	RedfishOperationGetSystemInfo           RedfishOperation = "get_system_info"
 	RedfishOperationGetPowerState           RedfishOperation = "get_power_state"
-	RedfishOperationGetNetworkAddresses     RedfishOperation = "get_network_addresses"
 	RedfishOperationSetPowerState           RedfishOperation = "set_power_state"
 	RedfishOperationForcePowerOff           RedfishOperation = "force_power_off"
 	RedfishOperationReset                   RedfishOperation = "reset"

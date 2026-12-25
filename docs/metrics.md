@@ -101,7 +101,7 @@ A BMC usually answers the first request without credentials, so a wrong password
 **Labels:** `operation`, `outcome`  
 **Description:** Time taken by one operation against a BMC, from either controller (buckets from 50 ms to 1 min). One operation can be several HTTP requests, each capped at 30 seconds. There is no `namespace` or host label; `outcome` is `success` or the kind of failure. A host that never got as far as a request, for example because its credentials Secret is missing, is not counted.
 
-**Operations:** `connect`, `get_system_info`, `get_power_state`, `get_network_addresses`, `set_power_state`, `force_power_off`, `reset`, `set_boot_source_pxe`, `clear_boot_source_override`.
+**Operations:** `connect`, `get_system_info`, `get_power_state`, `set_power_state`, `force_power_off`, `reset`, `set_boot_source_pxe`, `clear_boot_source_override`.
 
 **Failures:**
 - `auth` - The BMC refused the credentials, or the account may not do this (HTTP 401 or 403)
