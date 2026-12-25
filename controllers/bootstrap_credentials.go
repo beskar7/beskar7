@@ -80,6 +80,9 @@ const (
 	cleaningImageURLSecretKey = "cleaning-image-url"
 	// inspectImageURLSecretKey holds the spec.inspection.imageURL an onboarding run was minted with.
 	inspectImageURLSecretKey = "inspect-image-url"
+	// runEndedTokenHashSecretKey holds the hash of the token whose run is over (runEnded). It names the token,
+	// so a value an older controller left behind when it minted says nothing about the new one.
+	runEndedTokenHashSecretKey = "run-ended-token-hash"
 )
 
 // Purposes of the credentials in a bootstrap-token Secret.
@@ -117,6 +120,7 @@ type bootstrapCredentials struct {
 	inspectImage   string
 	consumerNS     string
 	runID          string
+	runEndedHash   string
 }
 
 // consumerKey is the machine the credentials are bound to; a missing namespace means host's own.
@@ -146,6 +150,7 @@ func readBootstrapCredentials(secret *corev1.Secret) bootstrapCredentials {
 		inspectImage:   string(secret.Data[inspectImageURLSecretKey]),
 		consumerNS:     string(secret.Data[bootstrapConsumerNamespaceSecretKey]),
 		runID:          string(secret.Data[bootstrapRunIDSecretKey]),
+		runEndedHash:   string(secret.Data[runEndedTokenHashSecretKey]),
 	}
 }
 
@@ -174,6 +179,7 @@ func (c bootstrapCredentials) writeTo(secret *corev1.Secret) {
 	put(cleaningImageURLSecretKey, c.cleaningImage)
 	put(inspectImageURLSecretKey, c.inspectImage)
 	put(bootstrapRunIDSecretKey, c.runID)
+	put(runEndedTokenHashSecretKey, c.runEndedHash)
 }
 
 // forProvision reports whether c was minted for a claim. A claim's Secret is
@@ -205,6 +211,13 @@ func (c bootstrapCredentials) forInspection() bool {
 // has not reached it.
 func (c bootstrapCredentials) tokenValid(now time.Time) bool {
 	return c.token != "" && !c.tokenExpiresAt.IsZero() && now.Before(c.tokenExpiresAt)
+}
+
+// runEnded reports whether the run c's token was minted for is over
+// (cutBootstrapTokenSecret). The token then opens only /provisioned and
+// /provision-failed, which the inspector may still be retrying (#369).
+func (c bootstrapCredentials) runEnded() bool {
+	return auth.Verify(c.token, c.runEndedHash)
 }
 
 // nonceValid reports whether c holds a boot nonce that has an expiry and has
@@ -597,9 +610,9 @@ const maxBootstrapDataSize = 1 << 20
 //
 // Authentication: callers must present "Authorization: Bearer <token>" with the
 // unexpired token held in the targeted PhysicalHost's bootstrap-token Secret,
-// bound to the Beskar7Machine the host's ConsumerRef names (D-029). The bearer
-// middleware (auth.RequireBearer + newBearerTokenVerifier) enforces this
-// before ServeHTTP is invoked. The same bearer token authorises the inspection
+// bound to the Beskar7Machine the host's ConsumerRef names (D-029), and whose
+// run is not over. The bearer middleware (auth.RequireBearer +
+// newRunTokenVerifier) enforces this before ServeHTTP is invoked. The same bearer token authorises the inspection
 // POST and the bootstrap GET on the same host — by design (D-004).
 //
 // Resolution chain (handler internals):
@@ -614,8 +627,9 @@ const maxBootstrapDataSize = 1 << 20
 // Every failure path returns the same opaque "404 not found" body so that
 // callers cannot use the response to distinguish "host doesn't exist" from
 // "host has no consumer" from "secret missing" from "secret has no value
-// key". Specific reasons are logged at V(1) only. The single 500 case
-// (oversize secret) is operator-fault, not host-fault.
+// key". Specific reasons are logged at V(1) only. A machine that has failed
+// gets the bearer gate's 401 instead, which ends the inspector's run. The
+// single 500 case (oversize secret) is operator-fault, not host-fault.
 type BootstrapHandler struct {
 	Client client.Client
 	Log    logr.Logger
@@ -650,6 +664,12 @@ func (h *BootstrapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.Client.Get(ctx, consumerKey, b7m); err != nil {
 		log.V(1).Info("bootstrap GET: Beskar7Machine lookup failed", "err", err.Error())
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	// A 404 would keep the inspector polling (contract §9.2); a 401 ends its run.
+	if failureEndedRun(b7m, ph) {
+		log.V(1).Info("bootstrap GET: refused, the Beskar7Machine has failed")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 

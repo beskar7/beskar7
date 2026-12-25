@@ -264,8 +264,8 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	// so the log handle reflects the route.
 	claims := claimReader{Reader: mgr.GetClient(), hostPools: params.HostPools}
 	inspectionVerifier := newInspectionTokenVerifier(claims, inspectionLog)
-	bootstrapVerifier := newBearerTokenVerifier(claims, bootstrapLog)
-	networkDataVerifier := newBearerTokenVerifier(claims, networkDataLog)
+	bootstrapVerifier := newRunTokenVerifier(claims, bootstrapLog)
+	networkDataVerifier := newRunTokenVerifier(claims, networkDataLog)
 	provisionedVerifier := newBearerTokenVerifier(claims, provisionedLog)
 	provisionFailedVerifier := newBearerTokenVerifier(claims, provisionFailedLog)
 
@@ -338,10 +338,11 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	return nil
 }
 
-// newBearerTokenVerifier constructs the auth.Verifier of the claim-only
-// endpoints on the callback server (bootstrap and network-data GETs,
-// provisioned and provision-failed POSTs): only a claim's token, never a
-// cleaning or onboarding run's. It is a free function (not a
+// newBearerTokenVerifier constructs the auth.Verifier of the provisioned and
+// provision-failed POSTs: only a claim's token, never a cleaning or onboarding
+// run's. Until it expires, it is accepted after its run is over too, for the
+// inspector's retries of these two (D-031, D-036); newRunTokenVerifier is for
+// every other claim-only endpoint. It is a free function (not a
 // method) so tests can compose a verifier against a fake client without
 // standing up a full server.
 //
@@ -368,11 +369,14 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 // and at default verbosity the machine would otherwise just time out in
 // Inspecting with nothing in the manager log to say why.
 func newBearerTokenVerifier(c claimReader, log logr.Logger) auth.Verifier {
-	lookup := func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
-		creds, _, err := boundBootstrapCredentials(ctx, c, host)
-		return creds, err
-	}
-	return newCredentialVerifier(c, log, lookup)
+	return newCredentialVerifier(c, log, claimCredentials(c))
+}
+
+// newRunTokenVerifier is newBearerTokenVerifier for the endpoints only a run in
+// progress uses (bootstrap and network-data GETs): it refuses a token whose run
+// is over (#369).
+func newRunTokenVerifier(c claimReader, log logr.Logger) auth.Verifier {
+	return newCredentialVerifier(c, log, duringRun(claimCredentials(c)))
 }
 
 // newCleaningTokenVerifier accepts only the unexpired token of the host's cleaning run.
@@ -383,12 +387,13 @@ func newCleaningTokenVerifier(c client.Client, log logr.Logger) auth.Verifier {
 	return newCredentialVerifier(c, log, lookup)
 }
 
-// newInspectionTokenVerifier accepts a claim's token, or the onboarding run's on an Onboarding host.
+// newInspectionTokenVerifier accepts a claim's token, or the onboarding run's on an Onboarding host, while that
+// run is in progress.
 func newInspectionTokenVerifier(c claimReader, log logr.Logger) auth.Verifier {
 	lookup := func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
 		return inspectionReportCredentials(ctx, c, host)
 	}
-	return newCredentialVerifier(c, log, lookup)
+	return newCredentialVerifier(c, log, duringRun(lookup))
 }
 
 // inspectionReportCredentials returns the credentials an inspection report is checked
@@ -403,6 +408,28 @@ func inspectionReportCredentials(ctx context.Context, c claimReader, host *infra
 
 // credentialLookup returns the credentials a route accepts for host.
 type credentialLookup func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error)
+
+// claimCredentials looks up the credentials bound to a host's current claim.
+func claimCredentials(c claimReader) credentialLookup {
+	return func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+		creds, _, err := boundBootstrapCredentials(ctx, c, host)
+		return creds, err
+	}
+}
+
+// duringRun makes lookup refuse credentials whose run is over.
+func duringRun(lookup credentialLookup) credentialLookup {
+	return func(ctx context.Context, host *infrav1.PhysicalHost) (bootstrapCredentials, error) {
+		creds, err := lookup(ctx, host)
+		if err != nil {
+			return bootstrapCredentials{}, err
+		}
+		if creds.runEnded() {
+			return bootstrapCredentials{}, fmt.Errorf("the run of host %s/%s is over", host.Namespace, host.Name)
+		}
+		return creds, nil
+	}
+}
 
 // newCredentialVerifier accepts only the unexpired token lookup returns for the host the path names.
 // Every rejection is logged with the host and remote address, never the token (loggedVerifier).

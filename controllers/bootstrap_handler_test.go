@@ -58,7 +58,7 @@ func buildBootstrapMuxFor(c client.Client, hostPools bool) *http.ServeMux {
 		Log:       log,
 		HostPools: hostPools,
 	}
-	verifier := newBearerTokenVerifier(claimReader{Reader: c, hostPools: hostPools}, log)
+	verifier := newRunTokenVerifier(claimReader{Reader: c, hostPools: hostPools}, log)
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/v1/bootstrap/{namespace}/{hostName}",
 		auth.RequireBearer(log, verifier, handler))

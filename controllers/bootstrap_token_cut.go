@@ -43,8 +43,8 @@ type cutTokenParams struct {
 	IssuedTo func(bootstrapCredentials) bool
 }
 
-// cutBootstrapTokenSecret moves the token's expiry forward to Now + auth.TokenReadyGrace, never later, and reports
-// whether it wrote the Secret.
+// cutBootstrapTokenSecret records that the token's run is over (runEnded) and moves its expiry forward to
+// Now + auth.TokenReadyGrace, never later. It reports whether it wrote the Secret.
 func cutBootstrapTokenSecret(ctx context.Context, params cutTokenParams) (bool, error) {
 	host := params.Host
 	secret := &corev1.Secret{}
@@ -61,12 +61,15 @@ func cutBootstrapTokenSecret(ctx context.Context, params cutTokenParams) (bool, 
 
 	creds := readBootstrapCredentials(secret)
 	limit := params.Now.Add(auth.TokenReadyGrace)
-	if !params.IssuedTo(creds) || creds.token == "" ||
-		creds.tokenExpiresAt.IsZero() || !creds.tokenExpiresAt.After(limit) {
+	cut := creds.tokenExpiresAt.After(limit)
+	if !params.IssuedTo(creds) || !creds.tokenValid(params.Now) || (!cut && creds.runEnded()) {
 		return false, nil
 	}
 
-	creds.tokenExpiresAt = limit
+	if cut {
+		creds.tokenExpiresAt = limit
+	}
+	creds.runEndedHash = auth.Hash(creds.token)
 	if err := writeBootstrapCredentialsSecret(ctx, writeCredentialsParams{
 		Client:   params.Client,
 		Scheme:   params.Scheme,
