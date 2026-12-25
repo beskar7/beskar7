@@ -18,6 +18,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   counts failed machines by `reason`, and `beskar7_controller_beskar7machine_provisioning_stage_duration_seconds` splits
   the provisioning time into `pending`, `inspection` and `deployment`, so waiting for a host can be told from a slow
   install. See [Metrics](docs/metrics.md#beskar7machine-metrics).
+- **Metrics for how BMCs answer (#491).** `beskar7_controller_redfish_request_duration_seconds` times every Redfish
+  operation, by `operation` and by `outcome`: `success`, `auth`, `tls`, `timeout`, `unreachable`, `canceled` or `other`.
+  See [Metrics](docs/metrics.md#physicalhost-metrics).
 - **Target images from an OCI registry (#372, contract `v5.3`).** `Beskar7Machine.spec.targetImageURL` takes
   `oci://<registry>/<repository>[:<tag>]` for a raw disk image in the
   [OCI disk image format](docs/oci-disk-image.md), in both layouts. KubeSwift's `swiftctl image publish` writes it in
@@ -33,6 +36,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **The provisioning time histogram reaches 4 hours (#491).** `beskar7_controller_beskar7machine_provisioning_duration_seconds`
   ended at 1 hour, so a percentile could not show more than that. It gains buckets at 1.5, 2, 3 and 4 hours; the
   existing ones stay. Each namespace and outcome has 4 more series.
+- **Failed Redfish connections say why (#491).** `error_type` on
+  `beskar7_controller_physicalhost_redfish_connections_total` was always `connection` for a failure. It is now `auth`,
+  `tls`, `timeout`, `unreachable`, `canceled` or `other`. **A query or alert that selects `error_type="connection"` on this
+  metric no longer matches**; select `outcome="failed"` instead. `beskar7_controller_errors_total` keeps its values.
 
 ### Fixed
 

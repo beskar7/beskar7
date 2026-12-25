@@ -382,7 +382,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	)
 	if err != nil {
 		logger.Error(err, "Failed to create Redfish client")
-		internalmetrics.RecordRedfishConnection(physicalHost.Namespace, internalmetrics.ProvisioningOutcomeFailed, internalmetrics.ErrorTypeConnection)
+		internalmetrics.RecordRedfishConnection(physicalHost.Namespace, internalmetrics.ProvisioningOutcomeFailed, internalredfish.ClassifyFailure(err))
 		internalmetrics.RecordError("physicalhost", physicalHost.Namespace, internalmetrics.ErrorTypeConnection)
 		if internalredfish.IsTransientConnectionError(err) {
 			r.applyRunAnnotations(ctx, logger, physicalHost)
@@ -402,7 +402,7 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	defer rfClient.Close(ctx)
 
 	// Redfish client created successfully — count the connection.
-	internalmetrics.RecordRedfishConnection(physicalHost.Namespace, internalmetrics.ProvisioningOutcomeSuccess, internalmetrics.ErrorTypeUnknown)
+	internalmetrics.RecordRedfishConnection(physicalHost.Namespace, internalmetrics.ProvisioningOutcomeSuccess, internalmetrics.RedfishFailureNone)
 
 	// Get system information
 	sysInfo, err := rfClient.GetSystemInfo(ctx)

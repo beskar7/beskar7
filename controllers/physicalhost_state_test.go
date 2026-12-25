@@ -28,9 +28,11 @@ import (
 	"time"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	dto "github.com/prometheus/client_model/go"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -265,6 +267,26 @@ var _ = Describe("PhysicalHost reconcile when the BMC is unreachable", func() {
 	reconcileOnce := func() (ctrl.Result, error) {
 		return reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: hostKey})
 	}
+
+	It("Should count a failed connection by its cause and a successful one with no error type", func() {
+		connections := func(outcome, errorType string) float64 {
+			m := &dto.Metric{}
+			Expect(internalmetrics.PhysicalHostRedfishConnectionsTotal.WithLabelValues(outcome, testNs.Name, errorType).Write(m)).To(Succeed())
+			return m.GetCounter().GetValue()
+		}
+		_, err := reconcileOnce()
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = reconcileOnce()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(connections("failed", "unreachable")).To(Equal(1.0))
+
+		gate.setReachable(true)
+		_, err = reconcileOnce()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(connections("success", "")).To(Equal(1.0))
+		Expect(connections("failed", "unreachable")).To(Equal(1.0))
+	})
 
 	It("Should retry on a flat interval with no error, so the workqueue backoff cannot compound", func() {
 		By("Reconciling once to add the finalizer")
