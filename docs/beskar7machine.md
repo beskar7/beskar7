@@ -33,7 +33,7 @@ spec:
   # providerID is set by the controller once the host is fully provisioned — do not set manually
 ```
 
-`inspectionImageURL` and `targetImageURL` must match `^https?://[^\s]+$`. **Exactly one** of `targetImageDigest` and `targetImageDigestURL` must be set (a CRD rule, so it holds in a `Beskar7MachineTemplate` too): `targetImageDigest` must match `^sha256:[a-f0-9]{64}$`, and `targetImageDigestURL` must match `^https://[^\s]+$` and is at most 2048 characters, see [below](#naming-the-digest-by-url-targetimagedigesturl). The inspector refuses to mount, inject user-data, or reboot on a digest mismatch (`docs/inspector-contract.md` §8.1). There is no `osFamily`, `imageURL`, `bootMode`, `provisioningMode`, `configURL` (removed v0.3 fields), or `configurationURL` (a dead, never-wired v0.4 field removed before GA).
+`inspectionImageURL` must match `^https?://[^\s]+$`; `targetImageURL` takes the same or an `oci://` reference, see [below](#images-from-an-oci-registry-oci). **Exactly one** of `targetImageDigest` and `targetImageDigestURL` must be set (a CRD rule, so it holds in a `Beskar7MachineTemplate` too): `targetImageDigest` must match `^sha256:[a-f0-9]{64}$`, and `targetImageDigestURL` must match `^https://[^\s]+$` and is at most 2048 characters, see [below](#naming-the-digest-by-url-targetimagedigesturl). The inspector refuses to mount, inject user-data, or reboot on a digest mismatch (`docs/inspector-contract.md` §8.1). There is no `osFamily`, `imageURL`, `bootMode`, `provisioningMode`, `configURL` (removed v0.3 fields), or `configurationURL` (a dead, never-wired v0.4 field removed before GA).
 
 ## Cloud images: `targetImageLayout: Generic`
 
@@ -78,6 +78,27 @@ joinConfiguration:
 ```
 
 See [`examples/generic-cloud-image.yaml`](../examples/generic-cloud-image.yaml) for a full template. The drive is vfat, which has no file modes, so the join secret in `user-data` is readable by anyone who can mount the partition; on the installed OS that is root ([Security](../SECURITY.md)). cloud-init's `growpart` is expected to grow the root partition into the free space before the drive. The wire details are in the [inspector contract §9.5](inspector-contract.md#95-generic-layout-v5).
+
+## Images from an OCI registry: `oci://`
+
+`targetImageURL` can name a raw disk image stored in an OCI registry instead of a file on a web server:
+
+```yaml
+spec:
+  targetImageURL:    "oci://ghcr.io/acme/vm-images:noble-24.04"
+  targetImageDigest: "sha256:<digest-of-the-image-manifest>"
+  targetImageLayout: Generic      # or Kairos, for a Kairos image
+```
+
+The image has to be in the [OCI disk image format](oci-disk-image.md). `swiftctl image publish` from [KubeSwift](https://github.com/kubeswift-io/kubeswift) and `oras push` can both write it; see [Publish to an OCI registry](building-images.md#publish-to-an-oci-registry). An ordinary container image does not work. `swiftctl` stores the disk in chunks and leaves out all-zero ones, so a host downloads only the parts that hold data. `oras push` stores it as one layer, with [some limits](oci-disk-image.md#one-layer-images): the host downloads the zeros too, a broken download starts again from byte 0, and ghcr.io takes at most 10 GB per layer. The inspector writes zeros everywhere else, so nothing from the disk's previous use ends up in the new OS.
+
+- **The digest picks the image, not the tag.** `targetImageDigest` is the digest of the manifest, which `swiftctl` prints as `digest:` and `oras` as `Digest:`. The tag is there for people to read. Moving it changes nothing. A reference with a digest in it (`@sha256:...`) is refused.
+- **`targetImageDigestURL` cannot be used** with an `oci://` image.
+- **The registry must allow anonymous pulls.** There is no way to give the inspector registry credentials. The registry may speak plain HTTP, since the digest is what vouches for the image.
+- **The inspector must be at contract `v5.3` or later.** With an older one the machine fails with `InspectorContractUnsupported` before anything is written to the disk, in either layout.
+- **The host reaches the registry itself**, from the provisioning network, and also any host the registry redirects downloads to, as ghcr.io does.
+
+See [`examples/oci-image.yaml`](../examples/oci-image.yaml), and [inspector contract §8.3](inspector-contract.md#83-oci-image-source-v53) for the wire details.
 
 ## Naming the digest by URL: `targetImageDigestURL`
 
@@ -235,7 +256,7 @@ A terminal failure is `status.phase: Failed`, `status.ready: false`, and the `In
 | Reason | Trigger |
 |---|---|
 | `BootstrapDataUnavailable` | The Secret named by `Machine.Spec.Bootstrap.DataSecretName` does not exist. Checked only until the machine is provisioned. |
-| `InspectorContractUnsupported` | A `targetImageLayout: Generic` machine's inspection report declared no `contractVersion`, or one below `v5`. That inspector cannot write the config drive, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
+| `InspectorContractUnsupported` | The inspection report declared no `contractVersion`, or one too old for the machine: below `v5` for `targetImageLayout: Generic`, below `v5.3` for an `oci://` `targetImageURL`. That inspector cannot deploy it, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
 | `BootstrapFormatUnsupported` | A `targetImageLayout: Generic` machine's bootstrap data Secret has a `format` key naming something other than `cloud-config` (for example `ignition`), which the config drive cannot place. Checked only until the machine is provisioned. `Kairos` machines are not checked. |
 | `InvalidMachineHostname` | A `targetImageLayout: Generic` machine's owner `Machine` name is not a single DNS label (lowercase alphanumerics and `-`, at most 63 bytes, no dots), so it cannot be the host's `local-hostname`. Raised before any host is claimed. Rename the `Machine` (for example the `MachineDeployment`) and roll it. |
 | `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, disk, or PCI devices). |

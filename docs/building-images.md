@@ -132,6 +132,43 @@ spec:
 Rebuilding the image changes the digest; a `Beskar7MachineTemplate` that still carries the old one
 fails the write with a digest mismatch, which is the intended protection.
 
+### Publish to an OCI registry
+
+Instead of a web server, the image can live in an OCI registry that allows anonymous pulls, in the
+[OCI disk image format](oci-disk-image.md). Two tools can publish it.
+
+`swiftctl` from [KubeSwift](https://github.com/kubeswift-io/kubeswift) stores the disk in chunks and leaves out the
+all-zero ones, so it is the better choice for a large or mostly empty disk:
+
+```bash
+swiftctl image publish build/kairos.raw --to <registry>/vm-images --tag kairos-v1
+```
+
+It takes a raw or a qcow2 disk, and needs `qemu-img` for a qcow2. Add `--insecure` for a registry on plain HTTP.
+
+[`oras`](https://oras.land) stores a raw disk as one layer. Both media types are required, the inspector refuses the image
+without them:
+
+```bash
+cd build
+oras push --artifact-type application/vnd.rawdisk.image.v1 \
+  <registry>/vm-images:kairos-v1 kairos.raw:application/vnd.rawdisk.chunk.v1
+```
+
+Add `--plain-http` for a registry on plain HTTP. The host then downloads the zeros too, a broken download starts again
+from byte 0, and ghcr.io takes at most 10 GB per layer. See [One-layer images](oci-disk-image.md#one-layer-images).
+
+Use the digest the tool prints (`digest:` or `Digest:`), not the sum of the raw file:
+
+```yaml
+spec:
+  targetImageURL: "oci://<registry>/vm-images:kairos-v1"
+  targetImageDigest: "sha256:<the printed digest>"
+```
+
+This needs an inspector at contract `v5.3` or later. See
+[Images from an OCI registry](beskar7machine.md#images-from-an-oci-registry-oci).
+
 ## k0s: the start gate
 
 A k0s control plane does not form on beskar7 without

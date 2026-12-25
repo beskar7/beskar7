@@ -51,7 +51,7 @@ const (
 	firstBootMachine   = "first-boot-machine"
 )
 
-func TestContractVersionAtLeast(t *testing.T) {
+func TestReportContractAtLeast(t *testing.T) {
 	cases := map[string]bool{
 		"v5.2":     true,
 		"v5.2.1":   true,
@@ -67,7 +67,8 @@ func TestContractVersionAtLeast(t *testing.T) {
 	}
 	for in, want := range cases {
 		t.Run(in, func(t *testing.T) {
-			NewWithT(t).Expect(contractVersionAtLeast(in, 5, 2)).To(Equal(want))
+			report := &infrav1.InspectionReport{ContractVersion: in}
+			NewWithT(t).Expect(reportContractAtLeast(report, powerOffHandoffMinContract)).To(Equal(want))
 		})
 	}
 }

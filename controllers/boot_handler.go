@@ -420,7 +420,7 @@ func (h *BootHandler) renderBootScript(
 	if err := validateBootURL("InspectionImageURL", b7m.Spec.InspectionImageURL); err != nil {
 		return "", err
 	}
-	if err := validateBootURL("TargetImageURL", b7m.Spec.TargetImageURL); err != nil {
+	if err := validateTargetImageURL(&b7m.Spec); err != nil {
 		return "", err
 	}
 	// The digest is the spec's, or else the one the controller pinned from
