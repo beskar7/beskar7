@@ -17,6 +17,11 @@ IMAGE_REGISTRY ?= ghcr.io/beskar7
 IMAGE_REPO ?= manager
 IMG ?= $(IMAGE_REGISTRY)/$(IMAGE_REPO):$(VERSION)
 
+# What the build_info metric of a locally built image reports. Not VERSION: that
+# is the release being prepared, whatever commit is checked out.
+BUILD_VERSION ?= $(shell git describe --tags --match 'v*' --always --dirty 2>/dev/null)
+BUILD_COMMIT ?= $(shell git describe --always --abbrev=40 --exclude '*' --dirty 2>/dev/null)
+
 # clusterctl variable syntax (${VAR:=default}, drone/envsubst) resolved to the
 # default for consumers that never run envsubst: `make deploy` and the
 # plain-kubectl release manifest. `clusterctl init` gets the raw file.
@@ -134,7 +139,9 @@ test:
 docker-build:
 	# Ensure you have a buildx builder configured that supports cross-compilation
 	# e.g., docker buildx create --use
-	docker buildx build --platform linux/amd64 -t $(IMG) --load .
+	docker buildx build --platform linux/amd64 \
+		--build-arg VERSION="$(BUILD_VERSION)" --build-arg COMMIT="$(BUILD_COMMIT)" \
+		-t $(IMG) --load .
 
 # Docker build for mock Redfish server
 docker-build-mock-redfish:

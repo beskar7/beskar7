@@ -21,6 +21,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	"github.com/beskar7/beskar7/internal/version"
 )
 
 const (
@@ -34,6 +36,17 @@ const (
 var provisioningBuckets = []float64{30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 10800, 14400} // 30s to 4h
 
 var (
+	// BuildInfo is always 1; the labels carry the information.
+	BuildInfo = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: MetricNamespace,
+			Subsystem: MetricSubsystem,
+			Name:      "build_info",
+			Help:      "The version and commit the running manager was built from; the value is always 1",
+		},
+		[]string{"version", "commit"},
+	)
+
 	// PhysicalHost metrics
 	PhysicalHostPowerOperationsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
@@ -297,6 +310,8 @@ const (
 // metrics registry. StateCollector registers the gauges computed from the objects.
 func Init() {
 	metrics.Registry.MustRegister(
+		BuildInfo,
+
 		// PhysicalHost metrics
 		PhysicalHostPowerOperationsTotal,
 		PhysicalHostRedfishConnectionsTotal,
@@ -327,6 +342,7 @@ func Init() {
 		PhysicalHostCleaningTotal,
 		PhysicalHostCleaningDuration,
 	)
+	BuildInfo.WithLabelValues(version.Get()).Set(1)
 }
 
 // RecordReconciliation records metrics for a reconciliation operation

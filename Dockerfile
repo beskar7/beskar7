@@ -27,10 +27,15 @@ COPY LICENSE LICENSE
 # More info: https://doc.crds.dev/reference/go/go-env
 ARG TARGETOS
 ARG TARGETARCH
+# What the build_info metric reports. The build context has no .git to read them from.
+ARG VERSION
+ARG COMMIT
 # Build the package, not a single file — multi-file packages
 # (cmd/manager/{main,flags}.go) require ./cmd/manager so all sources
 # in the package are picked up.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -a -o manager ./cmd/manager
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -a \
+    -ldflags "-X github.com/beskar7/beskar7/internal/version.version=${VERSION} -X github.com/beskar7/beskar7/internal/version.commit=${COMMIT}" \
+    -o manager ./cmd/manager
 # Licence and notice texts of everything linked into the binary, for /licenses in the image.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     hack/third-party-licenses.sh licenses/third_party ./cmd/manager && cp LICENSE licenses/LICENSE

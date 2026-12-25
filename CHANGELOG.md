@@ -21,6 +21,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Metrics for how BMCs answer (#491).** `beskar7_controller_redfish_request_duration_seconds` times every Redfish
   operation, by `operation` and by `outcome`: `success`, `auth`, `tls`, `timeout`, `unreachable`, `canceled` or `other`.
   See [Metrics](docs/metrics.md#physicalhost-metrics).
+- **A metric for the running build (#491).** `beskar7_controller_build_info` is always 1 and has the manager's `version`
+  and `commit` as labels, so a fleet or a rollout can be checked from Prometheus. See
+  [Metrics](docs/metrics.md#build-information).
 - **Target images from an OCI registry (#372, contract `v5.3`).** `Beskar7Machine.spec.targetImageURL` takes
   `oci://<registry>/<repository>[:<tag>]` for a raw disk image in the
   [OCI disk image format](docs/oci-disk-image.md), in both layouts. KubeSwift's `swiftctl image publish` writes it in
