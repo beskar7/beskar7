@@ -118,7 +118,9 @@ The first field report against a physical BMC was a failure:
   BMC refuses that `PATCH`, Beskar7 retries without the mode, and the host boots
   in the mode the BMC has stored. Clearing the override sends both
   `BootSourceOverrideEnabled=Disabled` and `BootSourceOverrideTarget=None`:
-  strict implementations such as sushy-tools reject `Disabled` alone.
+  strict implementations such as sushy-tools reject `Disabled` alone. sushy-tools
+  2.2.0 refuses both together too, with HTTP 500. Beskar7 logs a refusal and
+  carries on with the override still set.
 
 ### Reporting real-hardware results
 

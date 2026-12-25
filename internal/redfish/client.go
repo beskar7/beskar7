@@ -55,7 +55,8 @@ type Client interface {
 
 	// ClearBootSourceOverride disables any pending one-shot or persistent boot
 	// source override. Used during host release so the next claimant is not
-	// surprised by a stale PXE-once setting.
+	// surprised by a stale PXE-once setting. Returns ErrBootOverrideClearRefused
+	// when the BMC answered and rejected it.
 	ClearBootSourceOverride(ctx context.Context) error
 }
 
