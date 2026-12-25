@@ -36,6 +36,7 @@ import (
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
+	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 )
 
 const (
@@ -181,6 +182,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	clientIP := h.clientIP(r)
 	if !h.allowIP(clientIP) {
 		log.V(1).Info("boot GET: rate-limited", "ip", clientIP)
+		internalmetrics.RecordBootRequest(internalmetrics.BootOutcomeRateLimited)
 		// 429 so operators can distinguish rate-limit events from opaque 404s.
 		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return
@@ -190,7 +192,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// three segments; this guards against a misconfigured mux.
 	if namespace == "" || hostName == "" || nonce == "" {
 		log.V(1).Info("boot GET: missing path values")
-		h.opaqueFailure(w)
+		h.opaqueFailure(w, internalmetrics.BootOutcomeUnknownHost)
 		return
 	}
 
@@ -200,7 +202,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ph := &infrav1.PhysicalHost{}
 	if err := h.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
 		log.V(1).Info("boot GET: PhysicalHost lookup failed", "err", err.Error())
-		h.opaqueFailure(w)
+		h.opaqueFailure(w, bootReadOutcome(err, internalmetrics.BootOutcomeUnknownHost))
 		return
 	}
 
@@ -212,18 +214,18 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	creds, consumerKey, err := bootCredentials(ctx, h.claims(), ph)
 	if err != nil {
 		log.V(1).Info("boot GET: no credentials bound to the host's claim or run", "err", err.Error())
-		h.opaqueFailure(w)
+		h.opaqueFailure(w, bootReadOutcome(err, internalmetrics.BootOutcomeNoCredentials))
 		return
 	}
 	if !verifyBootNonce(nonce, creds, time.Now()) {
 		log.V(1).Info("boot GET: nonce verification failed")
-		h.opaqueFailure(w)
+		h.opaqueFailure(w, bootNonceOutcome(creds))
 		return
 	}
 	// A PXE boot after the install, from firmware that ignored BootNext, falls through to the disk (§4.1).
 	if creds.forProvision() && provisionedReportApplied(ph, creds) {
 		log.V(1).Info("boot GET: the host's provisioned report is applied")
-		h.opaqueFailure(w)
+		h.opaqueFailure(w, internalmetrics.BootOutcomeProvisioned)
 		return
 	}
 
@@ -244,10 +246,12 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// does not apply. A Conflict is the desired outcome (the winner consumed;
 	// the loser confirms it and renders identically if it is the same client).
 	clientHash := bootNonceClientHash(creds.nonce, clientIP)
+	outcome := internalmetrics.BootOutcomeServed
 	if bootNonceConsumed(ph.Status.Bootstrap, auth.Hash(creds.nonce)) {
+		outcome = internalmetrics.BootOutcomeServedAgain
 		if !bootNonceRetryAllowed(ph.Status.Bootstrap, clientHash, time.Now()) {
 			log.V(1).Info("boot GET: nonce already consumed, and not re-served to this request")
-			h.opaqueFailure(w)
+			h.opaqueFailure(w, internalmetrics.BootOutcomeNonceConsumed)
 			return
 		}
 	} else {
@@ -273,7 +277,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if !apierrors.IsConflict(patchErr) {
 				log.V(1).Info("boot GET: consume patch failed", "err", patchErr.Error())
-				h.opaqueFailure(w)
+				h.opaqueFailure(w, internalmetrics.BootOutcomeError)
 				return
 			}
 			// Conflict: the object was mutated between our Get and our Patch.
@@ -281,7 +285,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fresh := &infrav1.PhysicalHost{}
 			if getErr := h.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: hostName}, fresh); getErr != nil {
 				log.V(1).Info("boot GET: re-get after conflict failed", "err", getErr.Error())
-				h.opaqueFailure(w)
+				h.opaqueFailure(w, bootReadOutcome(getErr, internalmetrics.BootOutcomeUnknownHost))
 				return
 			}
 			ph = fresh
@@ -293,7 +297,11 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			creds, consumerKey, err = bootCredentials(ctx, h.claims(), ph)
 			if err != nil || !verifyBootNonce(nonce, creds, time.Now()) {
 				log.V(1).Info("boot GET: nonce no longer valid after conflict re-get")
-				h.opaqueFailure(w)
+				outcome := bootNonceOutcome(creds)
+				if err != nil {
+					outcome = bootReadOutcome(err, internalmetrics.BootOutcomeNoCredentials)
+				}
+				h.opaqueFailure(w, outcome)
 				return
 			}
 			// Still this nonce, and a concurrent fetch consumed it first: we
@@ -302,9 +310,10 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if bootNonceConsumed(ph.Status.Bootstrap, auth.Hash(creds.nonce)) {
 				if !bootNonceRetryAllowed(ph.Status.Bootstrap, clientHash, time.Now()) {
 					log.V(1).Info("boot GET: lost the consume race to another client")
-					h.opaqueFailure(w)
+					h.opaqueFailure(w, internalmetrics.BootOutcomeNonceConsumed)
 					return
 				}
+				outcome = internalmetrics.BootOutcomeServedAgain
 				consumeOK = true
 				break
 			}
@@ -313,7 +322,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Exhausted retries without a durable consume or a confirmed
 			// already-consumed state.
 			log.V(1).Info("boot GET: consume retries exhausted")
-			h.opaqueFailure(w)
+			h.opaqueFailure(w, internalmetrics.BootOutcomeError)
 			return
 		}
 	}
@@ -336,16 +345,17 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		script, err = h.renderRunBootScript(ph, creds, mac)
 	default:
 		log.V(1).Info("boot GET: credentials carry an unknown purpose", "purpose", creds.purpose)
-		h.opaqueFailure(w)
+		h.opaqueFailure(w, internalmetrics.BootOutcomeNoCredentials)
 		return
 	}
 	if err != nil {
 		log.V(1).Info("boot GET: render failed", "err", err.Error())
-		h.opaqueFailure(w)
+		h.opaqueFailure(w, internalmetrics.BootOutcomeRenderFailed)
 		return
 	}
 
 	log.Info("boot GET: served iPXE script")
+	internalmetrics.RecordBootRequest(outcome)
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write([]byte(script)); err != nil {
@@ -369,9 +379,27 @@ func provisionedReportApplied(ph *infrav1.PhysicalHost, creds bootstrapCredentia
 
 // opaqueFailure writes the canonical §4.1 failure response. Every failure
 // path calls this so the response is byte-identical regardless of cause.
-// Mirrors the BootstrapHandler opaque-404 discipline.
-func (h *BootHandler) opaqueFailure(w http.ResponseWriter) {
+// Mirrors the BootstrapHandler opaque-404 discipline. Only the metric tells the
+// causes apart, by outcome.
+func (h *BootHandler) opaqueFailure(w http.ResponseWriter, outcome internalmetrics.BootOutcome) {
+	internalmetrics.RecordBootRequest(outcome)
 	http.Error(w, bootHandlerOpaqueFailureBody, bootHandlerOpaqueFailureStatus)
+}
+
+// bootReadOutcome is refused, unless err is a failed read rather than an answer.
+func bootReadOutcome(err error, refused internalmetrics.BootOutcome) internalmetrics.BootOutcome {
+	if consumerUnreadable(err) || (refused == internalmetrics.BootOutcomeUnknownHost && !apierrors.IsNotFound(err)) {
+		return internalmetrics.BootOutcomeError
+	}
+	return refused
+}
+
+// bootNonceOutcome is why verifyBootNonce refused a nonce against creds.
+func bootNonceOutcome(creds bootstrapCredentials) internalmetrics.BootOutcome {
+	if !creds.nonceValid(time.Now()) {
+		return internalmetrics.BootOutcomeNonceExpired
+	}
+	return internalmetrics.BootOutcomeNonceMismatch
 }
 
 // renderBootScript reads the Beskar7Machine the host's credentials are bound to

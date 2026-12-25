@@ -391,6 +391,7 @@ var _ = Describe("Callback signals are bound to the host's per-host token (SEC-1
 				applied := settlePhysicalHost(hostReconciler, key)
 				signal.applied(applied)
 				expectGone(applied)
+				Expect(signalRejections(signal.annotation, ns.Name)).To(BeZero())
 			})
 
 			It("is ignored and removed when someone patched it in without a binding", func() {
@@ -400,6 +401,7 @@ var _ = Describe("Callback signals are bound to the host's per-host token (SEC-1
 				ignored := settlePhysicalHost(hostReconciler, key)
 				signal.untouched(ignored)
 				expectGone(ignored)
+				Expect(signalRejections(signal.annotation, ns.Name)).To(Equal(1.0))
 			})
 
 			It("is removed, and nothing else is, when a binding is left with no signal", func() {

@@ -329,6 +329,7 @@ func rejectCallbackAnnotation(logger logr.Logger, host *infrav1.PhysicalHost, ke
 	if why != nil {
 		logger.V(1).Info("Callback annotation not bound", "host", host.Name, "annotation", key, "reason", why.Error())
 	}
+	recordCallbackSignalRejection(host.Namespace, key)
 	dropCallbackAnnotation(host, key)
 	return callbackRejected
 }
