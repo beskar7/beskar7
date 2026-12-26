@@ -218,7 +218,7 @@ func newCallbackTestServer() *httptest.Server {
 		auth.RequireBearer(log, verifier, &BootstrapHandler{Client: k8sClient, Log: log}))
 	mux.Handle("GET /api/v1/boot/{namespace}/{hostName}/{nonce}",
 		&BootHandler{Client: k8sClient, Log: log, Config: bootTestConfig()})
-	return httptest.NewServer(mux)
+	return httptest.NewServer(instrumentCallbacks(mux))
 }
 
 // callbackRequest sends one request with a bearer token and returns the status

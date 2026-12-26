@@ -250,6 +250,58 @@ Every outcome but `success` leaves the machine at `WaitingForTargetImageDigest`;
 
 An attempt is capped at 10 seconds and ends a few milliseconds past it, so a `timeout` is counted in the 12.5s bucket. A healthy checksum server answers in well under a second; a `success` that creeps towards the cap is a server about to start timing out.
 
+### Callback Server Metrics
+
+Hosts fetch their boot script and report back through the callback server (`:8082`). Every replica serves it, and so does a callback-only manager, so sum these over the pods.
+
+The server answers anyone who can reach its port, so no label is taken from a request: there is no `namespace` or host on the request metrics. The manager's log names the host.
+
+#### `beskar7_controller_callback_request_duration_seconds`
+**Type:** Histogram  
+**Labels:** `route`, `code`  
+**Description:** Time taken to answer a request, by HTTP status code. `route` is `inspection`, `bootstrap`, `network-data`, `provisioned`, `provision-failed`, `cleaned`, `clean-failed`, `boot`, or `other` for a request that matches no route. `/healthz` is not counted.
+
+#### `beskar7_controller_callback_auth_failures_total`
+**Type:** Counter  
+**Labels:** `route`, `reason`  
+**Description:** Requests answered with `401` because of their bearer token.
+
+**Reasons** (the response never says which; see [Troubleshooting](troubleshooting.md#10-inspection-or-bootstrap-callback-returns-401-unauthorized)):
+- `missing_token` - The request carried no bearer token
+- `unknown_host` - There is no such PhysicalHost
+- `no_credentials` - The host has no token this route accepts for its current claim or run
+- `expired` - The host's token has expired, or has no valid expiry
+- `mismatch` - The token is not the host's
+- `error` - The host or its credentials could not be read from the API server
+
+#### `beskar7_controller_callback_signal_rejections_total`
+**Type:** Counter  
+**Labels:** `signal`, `namespace`  
+**Description:** Signal annotations the PhysicalHost controller removed because their signature does not match the host's credentials. `signal` is the name of the annotation, such as `provisioned-request`. An annotation written by hand is one cause; a host that was claimed again between the report and its processing is another.
+
+#### `beskar7_controller_boot_requests_total`
+**Type:** Counter  
+**Labels:** `outcome`  
+**Description:** Requests for a host's iPXE boot script.
+
+**Outcomes** (all but the first three are the same `404` to the caller):
+- `served` - The first fetch with a boot nonce
+- `served_again` - The same client fetched the script again shortly after, as firmware that retries does
+- `rate_limited` - The client asked too often (`429`)
+- `unknown_host` - There is no such PhysicalHost
+- `no_credentials` - The host has no credentials for its current claim or run
+- `nonce_expired` - The host's boot nonce has expired
+- `nonce_mismatch` - The nonce is not the host's current one, for example from an earlier boot URL
+- `nonce_consumed` - The nonce was already used, by another client or too long ago
+- `provisioned` - The image is written; the host is left to boot from its disk. Normal for firmware that boots from the network first
+- `render_failed` - The script could not be rendered from the machine's spec or the manager's CA file
+- `error` - An object could not be read or written
+
+#### `beskar7_controller_callback_certificate_expiry_timestamp_seconds`
+**Type:** Gauge  
+**Labels:** none  
+**Description:** Unix time at which the certificate the callback server presents expires. It follows a renewal without a restart. Hosts verify this certificate, so once it expires none can report back. It does not cover the CA in `ca.crt`.
+
 ## Setting Up Monitoring
 
 ### Prerequisites
@@ -360,6 +412,13 @@ Create dashboards to visualize:
   annotations:
     summary: "Beskar7 controller not performing reconciliations"
 
+# The callback server's certificate is about to expire (cert-manager renews it 30 days ahead by default)
+- alert: Beskar7CallbackCertificateExpiring
+  expr: min(beskar7_controller_callback_certificate_expiry_timestamp_seconds) - time() < 14 * 86400
+  for: 1h
+  annotations:
+    summary: "The callback certificate expires in {{ $value | humanizeDuration }}; hosts cannot report back after that"
+
 # Low host availability
 - alert: Beskar7LowHostAvailability
   expr: beskar7_controller_physicalhost_availability < 0.2
@@ -379,6 +438,12 @@ Create dashboards to visualize:
         unless beskar7_controller_beskar7machine_terminal_failures_total offset 15m)
   annotations:
     summary: "A Beskar7Machine in {{ $labels.namespace }} failed: {{ $labels.reason }}"
+
+# Hosts that ask for their boot script and cannot get one
+- alert: Beskar7BootScriptFailing
+  expr: sum by (outcome) (increase(beskar7_controller_boot_requests_total{outcome=~"render_failed|error"}[15m])) > 0
+  annotations:
+    summary: "The manager cannot serve a boot script ({{ $labels.outcome }})"
 
 # Slow provisioning
 - alert: Beskar7SlowProvisioning

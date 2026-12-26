@@ -30,6 +30,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   one the machine fails with `InspectorContractUnsupported` before anything is written. `http(s)` images work as
   before with any inspector. Every ClusterClass's `image.url` variable takes `oci://` too. See
   [Images from an OCI registry](docs/beskar7machine.md#images-from-an-oci-registry-oci).
+- **Metrics for the callback server (#491).** Requests and latency by route and status code, refused bearer tokens by
+  reason, signals with a wrong signature, `/boot` requests by outcome, and when the callback certificate expires. See
+  [Metrics](docs/metrics.md#callback-server-metrics).
 
 ### Changed
 
