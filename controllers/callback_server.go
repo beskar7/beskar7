@@ -258,10 +258,9 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 		},
 	}
 
-	// Same verifier flavour for the bearer-gated endpoints: the bearer token
-	// authorises requests for a specific PhysicalHost, regardless of which
-	// host-scoped endpoint is being called. We construct one verifier per route
-	// so the log handle reflects the route.
+	// The bearer token authorises requests for one PhysicalHost. Once its run is
+	// over, only /provisioned and /provision-failed still accept it (#369). We
+	// construct one verifier per route so the log handle reflects the route.
 	claims := claimReader{Reader: mgr.GetClient(), hostPools: params.HostPools}
 	inspectionVerifier := newInspectionTokenVerifier(claims, inspectionLog)
 	bootstrapVerifier := newRunTokenVerifier(claims, bootstrapLog)
