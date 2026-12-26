@@ -69,6 +69,8 @@ working for what they already did.
 >    controller is still being provisioned.
 > 3. **Onboarding cap.** At most 5 onboarding runs are in progress at once, requested ones included. Set
 >    `onboarding.maxConcurrent: 0` to keep the old behaviour.
+> 4. **A new default certificate.** Upgrade while no host is being provisioned, cleaned or onboarded. After a
+>    `clusterctl upgrade`, delete the old certificate's Secret. If iPXE was built with that certificate, build it again.
 
 ### Added
 
@@ -163,6 +165,11 @@ working for what they already did.
   or HTTP 502, 503 or 504 on the PXE boot or power-on, the cleaning run is retried like any BMC outage, with
   `RedfishConnectionReady=False` (`BMCUnreachable`), instead of with a delay that grew to 30 minutes. A long
   `--cleaning-timeout` now ends the run on time. Any other BMC error keeps the growing delay.
+- **The default certificate has no common name (#537).** The certificate cert-manager issues for the webhook and the
+  callback server is also the callback CA on the inspector's kernel command line, where it took too much space for many
+  installs to boot a host. It is now about 175 bytes smaller and has the same DNS names and IP addresses. A Helm upgrade
+  makes cert-manager issue it again; `clusterctl upgrade` needs one extra step, see
+  [Upgrading](docs/upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7).
 
 ### Fixed
 

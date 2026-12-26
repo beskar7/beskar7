@@ -159,9 +159,18 @@ Check these before you upgrade:
 - **A long kernel command line.** The inspector's kernel keeps 2047 bytes of command line and used to drop the rest
   silently, a disk pin for example. `/boot` now answers `404` instead, the manager logs `kernel command line too long`,
   and the machine fails with `InspectionTimedOut`. Every install also takes 26 bytes more than with `v0.16.1`. The
-  callback CA takes most of the space. **A Helm install with the chart's default certificate that boots hosts today can
-  get a `404` on every boot after the upgrade**, until you replace that certificate. Check yours before you upgrade: see
-  [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
+  callback CA takes most of the space. **An install that only just fits today can get a `404` on every boot after the
+  upgrade.** The new default certificate makes up for the 26 bytes. If you use another one, check it before you upgrade:
+  see [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
+- **A new default certificate.** The certificate cert-manager issues for the webhook and the callback server has no
+  common name any more, which makes the callback CA about 175 bytes smaller. As at every renewal, hosts that are being
+  provisioned, cleaned or onboarded at that moment fail, so upgrade while there are none. Then:
+  - With `clusterctl upgrade`, cert-manager keeps the old certificate until its next renewal. Have it issue the new one
+    now: `kubectl delete secret capb7-webhook-server-cert -n capb7-system`. Helm and `kubectl apply` need no extra step.
+  - If you built iPXE with the default certificate (`TRUST=`), build it again with the new one.
+  - If a callback-only instance uses a copy of the default certificate, copy the new files over.
+
+  Certificates from your own CA and the chart's `certManager.enabled: false` don't change.
 - **Manager downtime.** A new deployment now waits while the manager is down, even if a callback-only instance still
   answers. The inspector waits for 30 minutes by default. After that it gives up, and the machine later fails with
   `DeploymentTimedOut`.
