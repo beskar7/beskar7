@@ -167,7 +167,10 @@ Check these before you upgrade:
   use `kubectl edit machine <name> --subresource=status`.
 - **Kairos clusters with several control-plane nodes need cluster-api-provider-kairos `v0.3.0` or later.** An older
   version lets another control-plane node join only if the `Machine` has an address, which it could get only from a BMC
-  that reported the real one. `v0.3.0` uses the `Node`'s address instead. Upgrade it first.
+  that reported the real one. `v0.3.0` uses the `Node`'s address instead. Upgrade it first. On a k0s cluster, then also
+  remove the old addresses from the existing control-plane `Machine`s, as above, after the Beskar7 upgrade and before you
+  add or replace a control-plane node. The provider uses the `Node`'s address only when the `Machine` has no IP, and a
+  placeholder such as `0.0.0.0` counts as one, so the new node could not join.
 
 Coming from `v0.16.0` or earlier, go straight to `v0.17.0` and follow the sections below too.
 
