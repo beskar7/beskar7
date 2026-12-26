@@ -646,6 +646,14 @@ func (h *BootstrapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+
+	// The inspector writes the disk on a 200, so it gets one only after the machine accepted its report (contract §4.3).
+	if !inspectionAccepted(ph) {
+		log.V(1).Info("bootstrap GET: the machine has not accepted this run's inspection report", "state", ph.Status.State)
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
 	b7m := &infrav1.Beskar7Machine{}
 	if err := h.Client.Get(ctx, consumerKey, b7m); err != nil {
 		log.V(1).Info("bootstrap GET: Beskar7Machine lookup failed", "err", err.Error())

@@ -146,8 +146,16 @@ into the installed OS itself, as before. Two features need inspector `v0.9.0` (`
 let that host reach `Ready` before you upgrade the controller. Otherwise the new controller waits for a power-off that
 never comes, and after 5 minutes it forces off a host that is already running its OS, then powers it on again.
 
+A host that fails `hardwareRequirements` now keeps its disk. `/bootstrap` answers `404` until the machine has accepted
+the host's inspection report. Before, the inspector could write the disk while the check was still running.
+
 Check these before you upgrade:
 
+- **Callback-only instances (`--controllers=none`).** Upgrade them too: an older one still serves the bootstrap data
+  before the hardware check.
+- **Manager downtime.** A new deployment now waits while the manager is down, even if a callback-only instance still
+  answers. The inspector waits for 30 minutes by default. After that it gives up, and the machine later fails with
+  `DeploymentTimedOut`.
 - **Onboarding cap.** At most 5 onboarding runs are in progress at once, `spec.inspection.request` runs included. Set
   the chart value `onboarding.maxConcurrent: 0` (flag `--max-concurrent-host-inspections=0`) to keep the old behaviour.
 - **`insecureSkipVerify: true` together with `caBundleSecretRef`.** Remove one of the two from the `PhysicalHost`. If the
