@@ -292,3 +292,17 @@ func (fx callbackFixture) startDeploying(t *testing.T, c client.Client) {
 		t.Fatalf("set PhysicalHost Deploying: %v", err)
 	}
 }
+
+// endRun marks the fixture's token as one whose run is over, as cutting it does.
+func (fx callbackFixture) endRun(t *testing.T, c client.Client) {
+	t.Helper()
+	ctx := context.Background()
+	secret := &corev1.Secret{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: fx.namespace, Name: fx.host + "-bootstrap-token"}, secret); err != nil {
+		t.Fatalf("get bootstrap-token Secret: %v", err)
+	}
+	secret.Data["run-ended-token-hash"] = []byte(auth.Hash(fx.token))
+	if err := c.Update(ctx, secret); err != nil {
+		t.Fatalf("mark the run as over: %v", err)
+	}
+}

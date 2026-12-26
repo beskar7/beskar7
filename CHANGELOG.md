@@ -149,6 +149,11 @@ working for what they already did.
   up with the machine's bootstrap data. `/bootstrap` now answers `404` until the host is `Deploying`. The inspector
   already retries on that `404`, so keep the one you run. A new deployment now waits while the manager is down, even if
   a callback-only instance (`--controllers=none`) is up. Upgrade that instance too.
+- **A failed machine's inspector can no longer install the host (#369).** For 5 minutes after a `Beskar7Machine` failed
+  or its host became `Ready`, the host's token opened every callback route, although it is only kept for retries of
+  `/provisioned` and `/provision-failed`. An inspector that came back after `InspectionTimedOut` could post its report,
+  fetch the bootstrap data and join a node to the cluster while Cluster API was replacing the machine. The inspection
+  report, `/bootstrap` and `/network-data` now answer `401` once the run is over. Any inspector works as before.
 
 ## [v0.16.1] - 2026-12-22
 

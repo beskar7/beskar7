@@ -471,6 +471,7 @@ func (r *Beskar7MachineReconciler) ensureBootstrapCredentials(
 			return bootstrapCredentials{}, fmt.Errorf("mint bootstrap token: %w", err)
 		}
 		creds.token, creds.tokenIssuedAt, creds.tokenExpiresAt = token, now, now.Add(r.bootstrapTokenLifetime())
+		creds.runEndedHash = ""
 		changed = true
 	}
 	if !bootNonceReusable(creds, physicalHost.Status.Bootstrap, b7machine.Name, now) {
@@ -621,7 +622,7 @@ func (r *Beskar7MachineReconciler) limitBootstrapTokenAfterFailure(
 	if physicalHost == nil {
 		return nil
 	}
-	if physicalHost.Status.State == infrav1.StateError && !provisioningRunFailed(physicalHost) {
+	if bmcErrorKeepsToken(physicalHost) {
 		logger.V(1).Info("PhysicalHost is in an Error about its BMC; leaving the bootstrap token alone so a /provisioned report can still land",
 			"host", physicalHost.Name)
 		return nil
@@ -633,6 +634,19 @@ func (r *Beskar7MachineReconciler) limitBootstrapTokenAfterFailure(
 		logger.Info("Bootstrap token now expires shortly after the machine failed", "host", physicalHost.Name, "grace", auth.TokenReadyGrace)
 	}
 	return err
+}
+
+// bmcErrorKeepsToken reports whether host is in an Error about its BMC, during
+// which a failed machine's token is not cut (limitBootstrapTokenAfterFailure).
+func bmcErrorKeepsToken(host *infrav1.PhysicalHost) bool {
+	return host.Status.State == infrav1.StateError && !provisioningRunFailed(host)
+}
+
+// failureEndedRun reports whether b7machine's terminal failure has ended the
+// run on host. The token is cut only on the pass after the failure is marked,
+// so what serves a run checks this too (#369). It waits as the cut does.
+func failureEndedRun(b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost) bool {
+	return isTerminallyFailed(b7machine) && !bmcErrorKeepsToken(host)
 }
 
 // cutBootstrapToken calls cutBootstrapTokenSecret with this reconciler's client.
