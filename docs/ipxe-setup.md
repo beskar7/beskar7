@@ -1084,7 +1084,9 @@ response does not say why; the manager's logs do (most at `V(1)`). Check, in ord
    must have resolved it, so wait for the machine to report the digest.
 5. `spec.staticIP`, `spec.targetDisk` and `PhysicalHost.Spec.Inspector.Console`
    hold valid values; an invalid one fails the render instead of being dropped.
-6. The rendered script is at most 4096 bytes. An over-large CA chain exceeds it.
+6. The inspector's kernel command line fits in 2047 bytes. The log says `kernel
+   command line too long` with its size, at the default verbosity. See
+   [Keep the callback CA small](#keep-the-callback-ca-small).
 7. The callback CA is readable from `--inspection-cert-dir` (`ca.crt`).
 
 A `429` is the per-address rate limit (1 request per second, burst of 5), not a
@@ -1147,6 +1149,30 @@ over HTTPS, and trusts only public CAs unless it is built with `TRUST=`
 the CAs of both certificates. With the Helm chart's default self-signed issuer,
 the controller's certificate is its own CA and changes when cert-manager renews
 it, so rebuild iPXE after each renewal, or use an issuer with a long-lived CA.
+
+### Keep the callback CA small
+
+`/boot` passes the callback CA to the inspector on the kernel command line, and the kernel keeps only 2047 bytes
+of it. When the line is longer, `/boot` leaves out the consoles of `spec.inspector.console`. If it still doesn't
+fit, `/boot` answers `404`, the host never starts the inspector, and the machine fails with `InspectionTimedOut`.
+
+The other parameters take about 400 to 600 bytes, depending on your URLs, names and disk pin. Check what the CA takes:
+
+```bash
+kubectl get secret <callback-cert-secret> -n capb7-system -o jsonpath='{.data.ca\.crt}' | wc -c
+```
+
+| Callback CA (one certificate, short name) | Bytes |
+|---|---|
+| ECDSA P-256 | about 800 |
+| RSA 2048 | about 1500 |
+| RSA 4096 | about 2450, never fits |
+| The certificate a default install creates | 1700 or more, doesn't fit |
+
+The certificate a default install creates for the webhook and the callback server is its own CA, so it carries all its
+names ([#537](https://github.com/beskar7/beskar7/issues/537)). Issue the callback certificate from a CA of your own
+instead, with a short name and an ECDSA P-256 key. If iPXE fetches `/boot` itself over HTTPS, an ECDSA certificate needs
+iPXE 2.0 or later; with an older iPXE use an RSA 2048 CA.
 
 ### Multi-NIC Hosts (BOOTIF)
 

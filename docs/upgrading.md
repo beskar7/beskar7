@@ -156,6 +156,11 @@ Check these before you upgrade:
 
 - **Callback-only instances (`--controllers=none`).** Upgrade them too: an older one still serves the bootstrap data
   before the hardware check.
+- **A long kernel command line.** The inspector's kernel keeps 2047 bytes of command line and used to drop the rest
+  silently, a disk pin for example. `/boot` now answers `404` instead, the manager logs `kernel command line too long`,
+  and the machine fails with `InspectionTimedOut`. Every install also takes 26 bytes more than with `v0.16.1`. The
+  callback CA takes most of the space: see
+  [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
 - **Manager downtime.** A new deployment now waits while the manager is down, even if a callback-only instance still
   answers. The inspector waits for 30 minutes by default. After that it gives up, and the machine later fails with
   `DeploymentTimedOut`.
