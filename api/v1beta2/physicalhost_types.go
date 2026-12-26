@@ -428,7 +428,9 @@ type PhysicalHostStatus struct {
 	// +optional
 	HardwareDetails HardwareDetails `json:"hardwareDetails,omitempty"`
 
-	// Addresses contains the associated addresses for the host
+	// Addresses is not filled in. Earlier releases read it from the BMC, which
+	// rarely knows the addresses of the installed OS; the controller now clears
+	// any value left from then. The field stays because v1beta2 only adds fields.
 	// +optional
 	Addresses []clusterv1.MachineAddress `json:"addresses,omitempty"`
 

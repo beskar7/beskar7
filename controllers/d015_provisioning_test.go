@@ -38,6 +38,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -227,6 +228,8 @@ var _ = Describe("D-015 StateDeploying + provisioned signal → StateReady", fun
 		Expect(k8sClient.Status().Update(ctx, ph)).To(Succeed())
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ph.Name, Namespace: testNs.Name}, ph)).To(Succeed())
 
+		ph.Status.Addresses = []clusterv1.MachineAddress{{Type: clusterv1.MachineInternalIP, Address: "192.0.2.7"}}
+
 		b7m := &infrav1.Beskar7Machine{
 			ObjectMeta: metav1.ObjectMeta{Name: "b7m-ready", Namespace: testNs.Name},
 			Spec: infrav1.Beskar7MachineSpec{
@@ -255,6 +258,9 @@ var _ = Describe("D-015 StateDeploying + provisioned signal → StateReady", fun
 		By("Verifying Phase == Provisioned")
 		Expect(b7m.Status.Phase).NotTo(BeNil())
 		Expect(*b7m.Status.Phase).To(Equal("Provisioned"))
+
+		By("Verifying no address is taken from the host")
+		Expect(b7m.Status.Addresses).To(BeEmpty())
 	})
 
 	It("handleReadyHost: does NOT call ClearBootSourceOverride on re-reconcile (already Ready)", func() {

@@ -468,7 +468,9 @@ type Beskar7MachineStatus struct {
 	// Phase represents the current phase of the machine
 	Phase *string `json:"phase,omitempty"`
 
-	// Addresses contains the associated addresses for the machine.
+	// Addresses is not filled in. Earlier releases copied it from the
+	// PhysicalHost, which read it from the BMC; the controller now clears any
+	// value left from then. The field stays because v1beta2 only adds fields.
 	Addresses []clusterv1.MachineAddress `json:"addresses,omitempty"`
 
 	// TargetImageDigest is the digest the controller resolved from

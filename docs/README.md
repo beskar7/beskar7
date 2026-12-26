@@ -81,7 +81,7 @@ If you are operating an existing install:
 
 ## Vendor notes
 
-Beskar7 uses a small set of standard Redfish operations (power state, one-time PXE boot source, system info, network interface enumeration). It does not require vendor-specific extensions and does not ship vendor-specific code paths.
+Beskar7 uses a small set of standard Redfish operations (power state, one-time PXE boot source, system info). It does not require vendor-specific extensions and does not ship vendor-specific code paths.
 
 For the hardware where a full run passed, see
 [Tested hardware](hardware-compatibility.md#tested-hardware). Other Redfish BMCs are expected to

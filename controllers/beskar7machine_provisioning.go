@@ -285,12 +285,6 @@ func (r *Beskar7MachineReconciler) handleReadyHost(ctx context.Context, logger l
 		b7machine.Spec.ProviderID = currentProviderID
 	}
 
-	// Copy addresses from PhysicalHost
-	if len(physicalHost.Status.Addresses) > 0 {
-		b7machine.Status.Addresses = physicalHost.Status.Addresses
-		logger.V(1).Info("Copied network addresses", "count", len(physicalHost.Status.Addresses))
-	}
-
 	// Checked before Status.Ready is updated, so a re-reconcile of a machine that
 	// is already provisioned does not repeat the steps below.
 	firstProvisioning := !b7machine.Status.Ready
