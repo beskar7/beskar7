@@ -1167,9 +1167,11 @@ kubectl get secret <callback-cert-secret> -n capb7-system -o jsonpath='{.data.ca
 | ECDSA P-256 | about 800 |
 | RSA 2048 | about 1500 |
 | RSA 4096 | about 2450, never fits |
-| The certificate a default install creates | 1700 or more, doesn't fit |
+| Release manifests (clusterctl, kustomize), default certificate | about 1750, never fits |
+| Helm chart, default certificate from cert-manager | about 1670, fits only with short names and URLs |
+| Helm chart, `certManager.enabled: false` | about 1560 |
 
-The certificate a default install creates for the webhook and the callback server is its own CA, so it carries all its
+The default certificate from cert-manager serves the webhook and the callbacks and is its own CA, so it carries all its
 names ([#537](https://github.com/beskar7/beskar7/issues/537)). Issue the callback certificate from a CA of your own
 instead, with a short name and an ECDSA P-256 key. If iPXE fetches `/boot` itself over HTTPS, an ECDSA certificate needs
 iPXE 2.0 or later; with an older iPXE use an RSA 2048 CA.
