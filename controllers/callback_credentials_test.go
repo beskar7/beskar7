@@ -217,12 +217,12 @@ func recreateWithLayout(key client.ObjectKey, layout infrav1.TargetImageLayout) 
 // them, below TLS.
 func newCallbackTestServer() *httptest.Server {
 	log := ctrl.Log.WithName("callback-credentials")
-	verifier := newBearerTokenVerifier(claimReader{Reader: k8sClient}, log)
+	claims := claimReader{Reader: k8sClient}
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/inspection/{namespace}/{hostName}",
-		auth.RequireBearer(log, verifier, &InspectionHandler{Client: k8sClient, Log: log}))
+		auth.RequireBearer(log, newInspectionTokenVerifier(claims, log), &InspectionHandler{Client: k8sClient, Log: log}))
 	mux.Handle("GET /api/v1/bootstrap/{namespace}/{hostName}",
-		auth.RequireBearer(log, verifier, &BootstrapHandler{Client: k8sClient, Log: log}))
+		auth.RequireBearer(log, newRunTokenVerifier(claims, log), &BootstrapHandler{Client: k8sClient, Log: log}))
 	mux.Handle("GET /api/v1/boot/{namespace}/{hostName}/{nonce}",
 		&BootHandler{Client: k8sClient, Log: log, Config: bootTestConfig()})
 	return httptest.NewServer(mux)

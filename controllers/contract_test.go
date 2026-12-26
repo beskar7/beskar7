@@ -870,7 +870,8 @@ func serveGoldenNetworkData(t *testing.T, fixture goldenNetworkDataArtifact, tc 
 		},
 		Data: map[string][]byte{fixture.SecretKey: []byte(fixture.Content)},
 	}
-	objects := []client.Object{host, credentials, networkData}
+	machine := &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{Namespace: fixture.Namespace, Name: goldenNetworkDataMachine}}
+	objects := []client.Object{host, credentials, networkData, machine}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 
 	req := httptest.NewRequest(http.MethodGet, fixture.Endpoint, nil)

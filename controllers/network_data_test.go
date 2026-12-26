@@ -36,6 +36,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -292,7 +293,7 @@ func buildNetworkDataMux() *http.ServeMux {
 	log := ctrl.Log.WithName("network-data-handler-test")
 	handler := &NetworkDataHandler{Client: k8sClient, Log: log}
 	mux := http.NewServeMux()
-	mux.Handle(networkDataRoute, auth.RequireBearer(log, newBearerTokenVerifier(claimReader{Reader: k8sClient}, log), handler))
+	mux.Handle(networkDataRoute, auth.RequireBearer(log, newRunTokenVerifier(claimReader{Reader: k8sClient}, log), handler))
 	return mux
 }
 
@@ -484,6 +485,10 @@ type networkDataStatusCase struct {
 	claimedBy string
 	noHost    bool
 	secret    *corev1.Secret
+	// noMachine leaves the machine the credentials are bound to out.
+	noMachine bool
+	// phase is that machine's status.phase.
+	phase string
 	// failGet makes a Get of an object of this type fail with an API error.
 	failGet client.Object
 	// liveSecret, when set, is the network data Secret as the API server has
@@ -511,6 +516,12 @@ func serveNetworkDataStatus(t *testing.T, tc networkDataStatusCase) int {
 	objects := []client.Object{credentials}
 	if !tc.noHost {
 		objects = append(objects, host)
+	}
+	if !tc.noMachine {
+		objects = append(objects, &infrav1.Beskar7Machine{
+			ObjectMeta: metav1.ObjectMeta{Namespace: networkDataTestNamespace, Name: networkDataStatusMachine},
+			Status:     infrav1.Beskar7MachineStatus{Phase: ptr.To(tc.phase)},
+		})
 	}
 	if tc.secret != nil {
 		objects = append(objects, tc.secret)
@@ -543,6 +554,9 @@ func sameKind(a, b client.Object) bool {
 	case *infrav1.PhysicalHost:
 		_, ok := a.(*infrav1.PhysicalHost)
 		return ok
+	case *infrav1.Beskar7Machine:
+		_, ok := a.(*infrav1.Beskar7Machine)
+		return ok
 	case *corev1.Secret:
 		_, ok := a.(*corev1.Secret)
 		return ok
@@ -563,6 +577,10 @@ func TestNetworkDataHandlerStatus(t *testing.T) {
 		{name: "served", claimedBy: networkDataStatusMachine, secret: served, want: http.StatusOK},
 		{name: "claim moved to another machine", claimedBy: "b7m-02", secret: served, want: http.StatusUnauthorized},
 		{name: "host gone", claimedBy: networkDataStatusMachine, noHost: true, secret: served, want: http.StatusUnauthorized},
+		{name: "machine gone", claimedBy: networkDataStatusMachine, noMachine: true, secret: served, want: http.StatusUnauthorized},
+		{name: "machine failed", claimedBy: networkDataStatusMachine, phase: infrav1.PhaseFailed, secret: served, want: http.StatusUnauthorized},
+		{name: "machine read fails", claimedBy: networkDataStatusMachine, secret: served,
+			failGet: &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{Name: networkDataStatusMachine}}, want: http.StatusInternalServerError},
 		{name: "host read fails", claimedBy: networkDataStatusMachine, secret: served,
 			failGet: &infrav1.PhysicalHost{ObjectMeta: metav1.ObjectMeta{Name: networkDataTestHost}}, want: http.StatusInternalServerError},
 		{name: "credentials read fails", claimedBy: networkDataStatusMachine, secret: served,

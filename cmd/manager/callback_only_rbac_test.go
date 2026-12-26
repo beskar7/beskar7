@@ -200,6 +200,17 @@ func TestCallbackOnlyRoleServesEveryRoute(t *testing.T) {
 	}
 	requireBinding(controllers.ProvisionFailedRequestAnnotation)
 
+	// Once the run is over, its token opens only the two outcome routes (#369).
+	fx.endRun(t, admin)
+	expectStatus(t, c, http.MethodPost, fx.route(base, "inspection"), "Bearer "+fx.token, http.StatusUnauthorized)
+	expectStatus(t, c, http.MethodGet, fx.route(base, "bootstrap"), "Bearer "+fx.token, http.StatusUnauthorized)
+	expectStatus(t, c, http.MethodGet, fx.route(base, "network-data"), "Bearer "+fx.token, http.StatusUnauthorized)
+	for _, route := range []string{"provisioned", "provision-failed"} {
+		if status, _ := callbackRequest(t, c, http.MethodPost, fx.route(base, route), fx.token, ""); status != http.StatusAccepted {
+			t.Fatalf("POST /%s after the run: status %d, want 202", route, status)
+		}
+	}
+
 	// /cleaned and /clean-failed (v4.4): the host is released into a cleaning
 	// run whose own token is the only one these routes accept.
 	cleaningToken := startCleaningRun(t, admin, hostKey)
