@@ -24,6 +24,7 @@ jobs:
       checks: read
       actions: read
     outputs:
+      version: ${{ steps.gate.outputs.version }}
       prerelease: ${{ steps.gate.outputs.prerelease }}
       publish_latest: ${{ steps.gate.outputs.publish_latest }}
       publish_major_alias: ${{ steps.gate.outputs.publish_major_alias }}
@@ -94,6 +95,10 @@ jobs:
         load: true
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
+        # Only the manager reads them; the mock images ignore them.
+        build-args: |
+          VERSION=${{ needs.gate.outputs.version }}
+          COMMIT=${{ github.sha }}
         provenance: false
         sbom: false
 

@@ -26,6 +26,24 @@ The metrics provide insights into:
 - Only the leader exports them. A standby replica and a callback-only manager (`--controllers=none`) have no such series, so a sum over all pods counts each object once.
 - A namespace has series while it holds at least one object of the kind. Every state is then exported, at 0 when no object is in it. When the last object is deleted, the series end instead of staying at 0; use `absent()` to alert on that.
 
+### Build Information
+
+#### `beskar7_controller_build_info`
+**Type:** Gauge  
+**Labels:** `version`, `commit`  
+**Description:** The version and commit the running manager was built from. The value is always 1. Every replica exports it, standby and callback-only ones included.
+
+- A released image has its tag as `version`, for example `v0.17.0`.
+- An image built with `make docker-build` has the `git describe` output, for example `v0.17.0-8-ge2abc43`. `commit` ends in `-dirty` when tracked files were changed.
+- A binary built with `make build` has the version and commit the Go toolchain records from the checkout.
+- An image built with `docker build` alone has `unknown` for both, because `.git` is not in the image build. Pass `--build-arg VERSION=...` and `--build-arg COMMIT=...`.
+
+Show how many managers run each build; more than one row outside a rollout means the replicas differ:
+
+```promql
+count by (version, commit) (beskar7_controller_build_info)
+```
+
 ### Controller Performance Metrics
 
 These metrics track the overall performance and health of the Beskar7 controllers.
