@@ -138,6 +138,10 @@ working for what they already did.
   and the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
   inspectors ignore the parameter and reboot as before. See [`docs/inspector-contract.md`](docs/inspector-contract.md)
   §4.4 and §9.1.
+- **`targetDisk` takes a `/dev/disk/by-id` or `/dev/disk/by-path` link (#350).** It needs inspector `v0.9.0`, which works
+  out the links' names itself; with an older one the run still fails. Unlike a kernel name such as `/dev/sda`, a link
+  doesn't move to another disk between boots. See
+  [the names that work](https://github.com/beskar7/beskar7-inspector/blob/main/docs/how-it-works.md#pinning-the-target-disk).
 - **Signed checksums.** `checksums.txt`, which covers the manifests, `metadata.yaml` and the templates of a release, now
   comes with a keyless cosign bundle, `checksums.txt.cosign.bundle`. See
   [Verify release artifacts](docs/installation.md#verify-release-artifacts-supply-chain).
