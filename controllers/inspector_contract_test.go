@@ -217,6 +217,7 @@ var _ = Describe("Bootstrap GET handler, Generic layout gate (contract v5 §4.3)
 			},
 		}
 		Expect(k8sClient.Create(ctx, host)).To(Succeed())
+		startDeploying(client.ObjectKeyFromObject(host))
 
 		var err error
 		token, _, err = auth.MintToken()
@@ -255,7 +256,7 @@ var _ = Describe("Bootstrap GET handler, Generic layout gate (contract v5 §4.3)
 		return w
 	}
 
-	It("serves a Kairos machine without any report", func() {
+	It("does not ask a Kairos machine for a v5 report", func() {
 		w := serve()
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(w.Body.String()).To(ContainSubstring(gateMarker))

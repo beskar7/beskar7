@@ -159,12 +159,16 @@ var _ = Describe("The token of a run that is over opens only the two outcome rou
 		expectOnlyOutcomeRoutes()
 	})
 
-	It("does not serve a failed machine whose token is not cut yet", func() {
-		claimed(infrav1.StateDeploying)
+	DescribeTable("does not serve a failed machine whose token is not cut yet", func(state string) {
+		claimed(state)
 		failMachine()
 		Expect(call(http.MethodGet, "bootstrap")).To(Equal(http.StatusUnauthorized))
 		Expect(call(http.MethodGet, "network-data")).To(Equal(http.StatusUnauthorized))
-	})
+	},
+		Entry("while its host is Deploying", infrav1.StateDeploying),
+		// The accepted report gate alone would answer 404, which the inspector keeps polling.
+		Entry("while its host is Inspecting", infrav1.StateInspecting),
+	)
 
 	It("waits, as the cut does, while the host is in an Error about its BMC", func() {
 		claimed(infrav1.StateError)

@@ -532,6 +532,13 @@ gatewayed winner on a multi-NIC host (§8.2).
   bootstrap data, and a re-pointed `ConsumerRef` never serves another machine's
   (SEC-12). The one exception is a pool claim under `--enable-host-pools`, which
   resolves to the machine in the namespace the pool grants (§4.1).
+- **Accepted report gate**: the controller serves the bytes only while the host
+  is `Deploying`, which means the machine has checked this run's report against
+  its `hardwareRequirements` and accepted it. Until then it answers the same
+  opaque `404`, which the inspector polls (§9.2). A host whose report was
+  rejected never gets a `200`: its machine has failed, so the next poll gets
+  `401` (§3) and the inspector aborts with the disk untouched. The gate covers
+  every layout.
 - **Layout gate** (v5): for a machine with `spec.targetImageLayout: Generic`,
   the controller serves the bytes only once the host holds this run's report
   (`status.inspectionPhase: Complete`) and that report declared a
@@ -540,8 +547,8 @@ gatewayed winner on a multi-NIC host (§8.2).
   `contractVersion`, or with a lower one, never passes: the machine fails with
   `InspectorContractUnsupported` instead (§6). The next poll of a failed
   machine's inspector gets `401` (§3) and the inspector aborts (§9.2), with the
-  disk untouched. A
-  `Kairos` machine on an `http(s)` image is not gated.
+  disk untouched. This check does not apply to a `Kairos` machine on an
+  `http(s)` image.
 - **Image source gate** (v5.3): a machine with an `oci://` `spec.targetImageURL`,
   in either layout, is gated the same way on a `contractVersion` of `v5.3` or
   later.
@@ -587,12 +594,11 @@ before the power-off of a `v5.2` handoff (§9.1 step 7).
     once the BMC answers. Only a host that v0.8.0 or earlier left in that `Error`
     reaches it; the current controller keeps a `StateDeploying` host
     `StateDeploying` through a BMC failure;
-  - claimed and still `StateInspecting` — the inspector does not wait for the host
-    (§9.2), and the host reaches `StateDeploying` only once the controller has
-    validated the inspection report, which can come after the whole deployment when
-    the controllers were unavailable while a callback-only instance kept answering
-    the inspector. The report is kept until the host reaches `StateDeploying` and
-    applied then; it is dropped if the host never gets there (the hardware fails
+  - claimed and still `StateInspecting`: a controller or callback-only instance
+    from before the accepted report gate (§4.3) serves `/bootstrap` without
+    waiting for the inspection report to be validated, so the whole deployment
+    can finish before the host reaches `StateDeploying`. The report is kept until
+    the host gets there and applied then; it is dropped if the host never gets there (the hardware fails
     `HardwareRequirementsNotMet`, the host is released), or if it arrived before the
     run's inspection report.
 
@@ -662,12 +668,14 @@ deployment-timeout.
   (`status.phase=Failed`, `InfrastructureReady=False` reason `DeploymentFailed`).
   The report is honoured on a host that is:
   - `StateDeploying`;
-  - claimed and still `StateInspecting` — the inspector enters Phase 2 as soon as
-    `/bootstrap` answers (§9.2), so a fast failure can be reported before the
-    controller has validated the inspection report. The report is kept until the
-    host reaches `StateDeploying` and applied then; it is dropped if the host
-    never gets there (the hardware fails `HardwareRequirementsNotMet`, the host is
-    released), or if it arrived before the run's inspection report;
+  - claimed and still `StateInspecting`: an inspector that found no target disk
+    (§9.1 step 2) reports that right after its inspection report, before it
+    polls `/bootstrap`. An instance from before the accepted report gate (§4.3)
+    also serves `/bootstrap` early, so a deploy step can fail before the
+    controller has validated the inspection report. The failure report is kept
+    until the host reaches `StateDeploying` and applied then; it is dropped if
+    the host never gets there (the hardware fails `HardwareRequirementsNotMet`,
+    the host is released), or if it arrived before the run's inspection report;
   - claimed and in a BMC-level `StateError` (credentials, certificate, TLS
     configuration) that interrupted `StateDeploying`. Only a host that v0.8.0 or
     earlier left in that `Error` reaches it, as for §4.4.
@@ -1477,7 +1485,8 @@ The inspector MUST:
 
 The bootstrap user-data is produced asynchronously by the CAPI bootstrap provider
 and is **not** guaranteed to exist when the inspector finishes Phase 1. The
-`/bootstrap` endpoint returns an **opaque `404`** for the not-ready case *and* for
+controller also holds it back until the machine has accepted the inspection
+report (§4.3). The `/bootstrap` endpoint returns an **opaque `404`** for the not-ready case *and* for
 genuine resolution failures (§4.3) — it gives the inspector no oracle to tell them
 apart. The inspector therefore MUST treat the GET as a **poll**, not a one-shot:
 
@@ -1940,6 +1949,12 @@ change. These are not new contract versions.
   implements them as specified, so the markers are gone. §4.2 now says that a
   wrong JSON type inside `pciDevices` discards the list too, and that one in any
   other field is a `400`. Nothing changed on the wire, and no fixture changed.
+- **Accepted report gate (2026-12-25, #511):** §4.3 let a `Kairos` machine have
+  `/bootstrap` before its inspection report was checked, so a host that failed
+  `hardwareRequirements` still had its disk written. The controller now answers
+  `404` until the host is `Deploying`, for every layout. Inspectors need no
+  change, because they already have to poll on that `404` (§9.2). No endpoint, cmdline
+  parameter, report field or fixture changed.
 - **A token whose run is over (2026-12-25, #369):** §3 kept a cut token for the
   retries of `/provisioned` and `/provision-failed`, but every bearer route still
   accepted it. An inspector whose machine had already failed with a timeout could

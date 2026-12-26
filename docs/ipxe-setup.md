@@ -234,7 +234,9 @@ Ingress — is reachable while a host PXE-boots. The answer is a second copy of
 the manager on a machine that *is* on that network (the boot server is the
 natural place), started with `--controllers=none`. It serves the callback
 endpoints and the health probes and registers **no reconciler and no webhook**;
-the in-cluster manager keeps doing all the reconciling.
+the in-cluster manager keeps doing all the reconciling. A deployment starts only
+after the in-cluster manager has checked the inspection report, so while that
+manager is down, `/bootstrap` answers `404` here and the inspector waits.
 
 The binary is `manager` (`make build` writes `bin/manager`; the container image's
 entrypoint is `/manager`).

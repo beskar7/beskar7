@@ -135,6 +135,13 @@ func setHostConsumer(host client.ObjectKey, machineName string) {
 	Expect(k8sClient.Patch(ctx, claimed, client.MergeFrom(current))).To(Succeed())
 }
 
+// startDeploying puts the host in the state an accepted inspection report leaves it in, which opens /bootstrap.
+func startDeploying(host client.ObjectKey) {
+	current := getPhysicalHost(host)
+	current.Status.State = infrav1.StateDeploying
+	Expect(k8sClient.Status().Update(ctx, current)).To(Succeed())
+}
+
 // annotateHost sets one annotation on the host, as anyone allowed to patch
 // PhysicalHosts can.
 func annotateHost(host client.ObjectKey, annotation, value string) {
@@ -324,6 +331,7 @@ var _ = Describe("Callback credentials come only from the host's bootstrap-token
 			Expect(host.Annotations).NotTo(HaveKey(BootstrapTokenAnnotation), "the retired annotation is removed")
 
 			By("the token the machine minted still working")
+			startDeploying(key)
 			code, body = callbackRequest(http.MethodGet, bootstrapURL(key), realToken)
 			Expect(code).To(Equal(http.StatusOK))
 			Expect(body).To(ContainSubstring("VICTIM-BOOTSTRAP-DATA"))
@@ -367,6 +375,7 @@ var _ = Describe("Callback credentials come only from the host's bootstrap-token
 		other, _ := consumerWithBootstrapData(ns.Name, "machine-m", "M-BOOTSTRAP-DATA")
 		key := provisioningHost(ns.Name, "repointed-host", holder.Name, infrav1.StateInUse, nil)
 		token, _ := mintFor(holder, key)
+		startDeploying(key)
 
 		code, body := callbackRequest(http.MethodGet, bootstrapURL(key), token)
 		Expect(code).To(Equal(http.StatusOK))
@@ -395,6 +404,7 @@ var _ = Describe("Callback credentials come only from the host's bootstrap-token
 		next, _ := consumerWithBootstrapData(ns.Name, "machine-y", "Y-BOOTSTRAP-DATA")
 		key := provisioningHost(ns.Name, "reclaimed-host", first.Name, infrav1.StateInUse, nil)
 		firstToken, _ := mintFor(first, key)
+		startDeploying(key)
 		code, _ := callbackRequest(http.MethodGet, bootstrapURL(key), firstToken)
 		Expect(code).To(Equal(http.StatusOK))
 
@@ -404,6 +414,7 @@ var _ = Describe("Callback credentials come only from the host's bootstrap-token
 		setHostConsumer(key, next.Name)
 		Expect(reconcileHost(key, 2).Status.State).To(Equal(infrav1.StateInUse))
 		nextToken, _ := mintFor(next, key)
+		startDeploying(key)
 
 		code, body := callbackRequest(http.MethodGet, bootstrapURL(key), firstToken)
 		Expect(body).NotTo(ContainSubstring("Y-BOOTSTRAP-DATA"), "the first claim's token must not open the next claim's data")
@@ -477,6 +488,7 @@ var _ = Describe("Callback credentials come only from the host's bootstrap-token
 		staleSecret := getCredentialSecret(key)
 
 		token, _ := mintFor(machine, key)
+		startDeploying(key)
 		code, _ := callbackRequest(http.MethodGet, bootstrapURL(key), token)
 		Expect(code).To(Equal(http.StatusOK))
 
@@ -666,6 +678,7 @@ var _ = Describe("Callback credentials come only from the host's bootstrap-token
 			Expect(string(secret.Data[bootstrapConsumerUIDSecretKey])).To(Equal(string(b7m.UID)))
 			Expect(auth.Verify(newToken, host.Status.Bootstrap.TokenHash)).To(BeTrue(), "the mirror follows the fresh token")
 
+			startDeploying(key)
 			code, body := callbackRequest(http.MethodGet, bootstrapURL(key), newToken)
 			Expect(code).To(Equal(http.StatusOK))
 			Expect(body).To(ContainSubstring("CLAIMED-BOOTSTRAP-DATA"))

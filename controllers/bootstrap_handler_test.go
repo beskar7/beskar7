@@ -153,6 +153,7 @@ var _ = Describe("Bootstrap GET handler (PR-5.3)", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, physicalHost)).To(Succeed())
+		startDeploying(client.ObjectKeyFromObject(physicalHost))
 
 		// Beskar7Machine (consumer of the host).
 		b7machine = &infrav1.Beskar7Machine{
@@ -379,6 +380,7 @@ var _ = Describe("Bootstrap GET handler (PR-5.3)", func() {
 					Namespace:  "n",
 				},
 			},
+			Status: infrav1.PhysicalHostStatus{State: infrav1.StateDeploying},
 		}
 		b7m := &infrav1.Beskar7Machine{
 			ObjectMeta: metav1.ObjectMeta{

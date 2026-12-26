@@ -163,6 +163,10 @@ working for what they already did.
   or cleaning run was held by a pre-boot hook and the hook owner removed its annotation during the outage, the run's
   `HardwareInventoried` / `HostCleaned` condition and `status.inspection.message` stayed on `WaitingForBootHook` once
   the BMC returned. `bootHoldWait` now checks the run condition too and ends the hold once the BMC answers again.
+- **`insecureSkipVerify` with a CA bundle is always reported as `InsecureCABundleConflict` (#437).** Without the
+  `bmc-insecure-transport` annotation on the credentials Secret, such a host reported `CredentialsNotAuthorized` and
+  asked for the annotation, which then only revealed the real conflict. A machine that has claimed such a host and not
+  started its inspection now fails instead of waiting, as it already did with the annotation set.
 - **Failed Beskar7Cluster reconciles are counted as errors.** When the pause check, failure domain discovery, the node
   provider ID annotation or the final status patch failed, `beskar7_controller_reconciliation_total` counted the pass
   as `outcome="success"` and `beskar7_controller_errors_total` got an empty `error_type`. They now count as `error`
@@ -172,6 +176,11 @@ working for what they already did.
   `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
   such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
   now saves its new boot clock first and boots one pass later.
+- **A host that fails `hardwareRequirements` keeps its disk (#511).** The inspector could fetch the bootstrap data and
+  write the disk before the machine had checked the inspection report, so a rejected host was still erased and could end
+  up with the machine's bootstrap data. `/bootstrap` now answers `404` until the host is `Deploying`. The inspector
+  already retries on that `404`, so keep the one you run. A new deployment now waits while the manager is down, even if
+  a callback-only instance (`--controllers=none`) is up. Upgrade that instance too.
 - **A failed machine's inspector can no longer install the host (#369).** For 5 minutes after a `Beskar7Machine` failed
   or its host became `Ready`, the host's token opened every callback route, although it is only kept for retries of
   `/provisioned` and `/provision-failed`. An inspector that came back after `InspectionTimedOut` could post its report,
