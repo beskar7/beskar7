@@ -159,6 +159,12 @@ working for what they already did.
 
 ### Fixed
 
+- **A `Machine` no longer gets wrong addresses from the BMC (#414).** `status.addresses` of a `PhysicalHost` came from the
+  BMC, and was copied to the `Beskar7Machine` and from there to the `Machine`. A BMC rarely knows the IP of the installed
+  OS, so these were usually placeholders such as `0.0.0.0` and link-local addresses. Beskar7 no longer reads them. Both
+  fields stay in the API, empty, and the next reconcile clears what an earlier release stored. A `Machine` that already
+  has such addresses keeps them. See
+  [`docs/upgrading.md`](docs/upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7).
 - **Pre-boot hold cleared after a BMC outage (#474).** If a BMC outage cleared `InspectorBooted` while an onboarding
   or cleaning run was held by a pre-boot hook and the hook owner removed its annotation during the outage, the run's
   `HardwareInventoried` / `HostCleaned` condition and `status.inspection.message` stayed on `WaitingForBootHook` once

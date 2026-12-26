@@ -142,7 +142,6 @@ func TestEveryOperationIsRecordedOnce(t *testing.T) {
 	operations := map[string]func(Client) error{
 		"get_system_info":            func(c Client) error { _, err := c.GetSystemInfo(ctx); return err },
 		"get_power_state":            func(c Client) error { _, err := c.GetPowerState(ctx); return err },
-		"get_network_addresses":      func(c Client) error { _, err := c.GetNetworkAddresses(ctx); return err },
 		"set_power_state":            func(c Client) error { return c.SetPowerState(ctx, schemas.OnPowerState) },
 		"force_power_off":            func(c Client) error { return c.ForcePowerOff(ctx) },
 		"reset":                      func(c Client) error { return c.Reset(ctx) },

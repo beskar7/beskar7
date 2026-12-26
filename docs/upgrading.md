@@ -170,6 +170,18 @@ Check these before you upgrade:
 - **State gauges.** A namespace whose last host, machine or cluster is deleted no longer has series for that kind, where
   it had zeros. An alert that compares one of these gauges to `0` stops matching there: use `absent()`, or
   `sum(...) or vector(0)`. See [Metrics](metrics.md#how-the-state-gauges-are-computed).
+- **`status.addresses` is empty.** The controllers no longer read addresses from the BMC, because a BMC rarely knows the
+  IP of the installed OS and usually reported placeholders such as `0.0.0.0`. `PhysicalHost.status.addresses` and
+  `Beskar7Machine.status.addresses` stay in the API, empty, and the first reconcile after the upgrade clears what an
+  earlier release stored. New `Machine`s get no addresses; the node's are on its `Node`. Cluster API doesn't clear a
+  `Machine`'s addresses when the `Beskar7Machine` has none, so an existing `Machine` keeps the old ones. To remove them,
+  use `kubectl edit machine <name> --subresource=status`.
+- **Kairos clusters with several control-plane nodes need cluster-api-provider-kairos `v0.3.0` or later.** An older
+  version lets another control-plane node join only if the `Machine` has an address, which it could get only from a BMC
+  that reported the real one. `v0.3.0` uses the `Node`'s address instead. Upgrade it first. On a k0s cluster, then also
+  remove the old addresses from the existing control-plane `Machine`s, as above, after the Beskar7 upgrade and before you
+  add or replace a control-plane node. The provider uses the `Node`'s address only when the `Machine` has no IP, and a
+  placeholder such as `0.0.0.0` counts as one, so the new node could not join.
 
 Coming from `v0.16.0` or earlier, go straight to `v0.17.0` and follow the sections below too.
 
