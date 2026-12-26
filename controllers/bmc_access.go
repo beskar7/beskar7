@@ -142,6 +142,12 @@ func resolveBMCAccess(ctx context.Context, c client.Reader, host *infrav1.Physic
 	}
 
 	insecure := ptr.Deref(conn.InsecureSkipVerify, false)
+	// Before the opt-in below: allowing the transport on the Secret would not
+	// resolve this conflict, only reveal it on the next pass.
+	if err := validateRedfishTLSCombination(insecure, conn.CABundleSecretRef); err != nil {
+		return bmcAccess{}, refuseBMCAccess(infrav1.InsecureCABundleConflictReason, "%s", err.Error())
+	}
+
 	if (plaintext || insecure) && secret.Annotations[BMCInsecureTransportAnnotation] != "true" {
 		transport := "insecureSkipVerify: true"
 		if plaintext {
@@ -151,10 +157,6 @@ func resolveBMCAccess(ctx context.Context, c client.Reader, host *infrav1.Physic
 			"BMC credentials not sent: redfishConnection uses %s, which does not verify the BMC; "+
 				"set %s: \"true\" on Secret %q to allow it",
 			transport, BMCInsecureTransportAnnotation, secretName)
-	}
-
-	if err := validateRedfishTLSCombination(insecure, conn.CABundleSecretRef); err != nil {
-		return bmcAccess{}, refuseBMCAccess(infrav1.InsecureCABundleConflictReason, "%s", err.Error())
 	}
 
 	// The CA decides who can answer as the BMC, so it is the Secret's to

@@ -158,6 +158,9 @@ Check these before you upgrade:
   `DeploymentTimedOut`.
 - **Onboarding cap.** At most 5 onboarding runs are in progress at once, `spec.inspection.request` runs included. Set
   the chart value `onboarding.maxConcurrent: 0` (flag `--max-concurrent-host-inspections=0`) to keep the old behaviour.
+- **`insecureSkipVerify: true` together with `caBundleSecretRef`.** Remove one of the two from the `PhysicalHost`. If the
+  credentials Secret doesn't carry `bmc-insecure-transport: "true"`, a machine that claimed such a host used to wait for
+  that annotation (`WaitingForBMC`). If its inspection hasn't started, it now fails with `PhysicalHostError`.
 - **Cleaning and onboarding timeouts.** A BMC that keeps refusing the boot now ends the run once `--cleaning-timeout`
   or `--onboarding-timeout` has passed.
 - **`clusterctl generate cluster` without `--flavor`** now renders a kubeadm cluster on a cloud image. See
