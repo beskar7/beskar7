@@ -165,6 +165,8 @@ func TestCallbackOnlyRoleServesEveryRoute(t *testing.T) {
 	}
 
 	// /bootstrap: walks Beskar7Machine → owner Machine → bootstrap data Secret.
+	fx.startDeploying(t, admin)
+	expectStatus(t, c, http.MethodGet, fx.route(base, "bootstrap"), "Bearer "+fx.token, http.StatusOK)
 	status, body := callbackRequest(t, c, http.MethodGet, fx.route(base, "bootstrap"), fx.token, "")
 	if status != http.StatusOK {
 		t.Fatalf("GET /bootstrap: status %d, want 200", status)

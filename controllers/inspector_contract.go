@@ -130,6 +130,11 @@ func reportSupportsGenericLayout(report *infrav1.InspectionReport) bool {
 	return ok && major >= genericLayoutMinContractMajor
 }
 
+// inspectionAccepted reports whether the machine has accepted this run's report, which alone makes a host Deploying.
+func inspectionAccepted(host *infrav1.PhysicalHost) bool {
+	return host.Status.State == infrav1.StateDeploying
+}
+
 // genericBootstrapAllowed reports whether the host holds this run's report from a Generic-capable inspector (§4.3).
 func genericBootstrapAllowed(host *infrav1.PhysicalHost) bool {
 	if host.Status.InspectionPhase != infrav1.InspectionPhaseComplete {
