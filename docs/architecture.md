@@ -229,7 +229,6 @@ type Client interface {
     SetPowerState(ctx context.Context, state schemas.PowerState) error
     SetBootSourcePXE(ctx context.Context) error
     Reset(ctx context.Context) error
-    GetNetworkAddresses(ctx context.Context) ([]NetworkAddress, error)
     ForcePowerOff(ctx context.Context) error
     ClearBootSourceOverride(ctx context.Context) error
 }
@@ -243,7 +242,6 @@ type Client interface {
 - Force an immediate power-off (`ForcePowerOff`) where nothing running needs a clean shutdown
 - Set one-time PXE boot flag, and clear a boot source override
 - Reset system: a forced restart of a host that is already on, so it takes the PXE override
-- Discover network interfaces and IP addresses
 
 **What it does NOT do:**
 - Virtual media operations (removed in v0.4.0)

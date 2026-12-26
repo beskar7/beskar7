@@ -18,7 +18,7 @@ Beskar7 has no vendor-specific code paths: one code path drives every BMC throug
 
 - **Power management** - `ComputerSystem.Reset` with `On`, `GracefulShutdown`, `ForceOff` and `ForceRestart`
 - **PXE boot override** - `Boot` set to target `Pxe`, enabled `Once`, and mode `UEFI` when the BMC reports a mode; cleared with enabled `Disabled` and target `None`
-- **System information** - power state, manufacturer, model, serial, and addresses from `EthernetInterfaces` (with `NetworkInterfaces` as a fallback)
+- **System information** - power state, manufacturer, model and serial
 
 ## Requirements
 
@@ -328,7 +328,6 @@ Submit to: https://github.com/beskar7/beskar7/issues
 | **Set PXE boot** | Sets `Boot.BootSourceOverrideTarget = Pxe` with `BootSourceOverrideEnabled = Once`, and `BootSourceOverrideMode = UEFI` when the BMC reports a mode. Retries without the mode if the BMC refuses it |
 | **Clear boot override** | Sets `BootSourceOverrideEnabled = Disabled` and `BootSourceOverrideTarget = None` |
 | **System info** | Reads manufacturer, model and serial from the system |
-| **Network info** | Reads `EthernetInterfaces`, falling back to `NetworkInterfaces` |
 
 No vendor-specific handling is needed, because Beskar7 uses only these standard
 operations. Whether a given BMC *implements* them correctly is a firmware
