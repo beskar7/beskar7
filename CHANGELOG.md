@@ -134,6 +134,11 @@ working for what they already did.
   recorded in `beskar7_controller_beskar7machine_provisioning_duration_seconds` as provisioned a second time, and one that
   failed long after it was Ready as a failed run as long as its whole life. If you alert on `outcome="failed"` to catch
   such late failures, use the `Failed` phase of `beskar7_controller_beskar7machine_states_total` instead.
+- **A host that fails `hardwareRequirements` keeps its disk (#511).** The inspector could fetch the bootstrap data and
+  write the disk before the machine had checked the inspection report, so a rejected host was still erased and could end
+  up with the machine's bootstrap data. `/bootstrap` now answers `404` until the host is `Deploying`. The inspector
+  already retries on that `404`, so keep the one you run. A new deployment now waits while the manager is down, even if
+  a callback-only instance (`--controllers=none`) is up. Upgrade that instance too.
 
 ## [v0.16.1] - 2026-12-22
 

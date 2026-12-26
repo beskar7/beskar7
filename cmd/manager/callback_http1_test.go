@@ -58,6 +58,7 @@ func TestCallbackServerServesHTTP1Only(t *testing.T) {
 		t.Fatalf("create client: %v", err)
 	}
 	fx := createCallbackFixture(t, admin, createNamespace(t, admin, "http1-only-"))
+	fx.startDeploying(t, admin)
 
 	certDir := t.TempDir()
 	pool := writeServingCert(t, certDir)
