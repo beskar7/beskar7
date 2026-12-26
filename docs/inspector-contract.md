@@ -252,7 +252,7 @@ Two distinct per-host secrets, by design (decision D-009). Do not conflate them.
 | Secret | Gates | Lifetime | Reuse | Delivered to host via |
 |---|---|---|---|---|
 | **Boot nonce** | `GET /api/v1/boot/...` | ~10 min | **single-use**: after its first fetch, served again only to the same client address, within 2 min (§4.1) | the operator's iPXE script URL (the nonce IS the capability) |
-| **Bearer token** | `POST /inspection`, `GET /bootstrap`, `GET /network-data` (v4.3), `POST /provisioned`, `POST /provision-failed` | 60 min (`auth.TokenLifetime`), cut to 5 min (`auth.TokenReadyGrace`) once the host is `Ready` (v5.2: once it applies the `/provisioned` report) or its machine has failed terminally | multi-use | rendered into the kernel cmdline by `/boot` |
+| **Bearer token** | `POST /inspection`, `GET /bootstrap`, `GET /network-data` (v4.3), `POST /provisioned`, `POST /provision-failed` | 60 min (`auth.TokenLifetime`), cut to 5 min (`auth.TokenReadyGrace`) once the host is `Ready` (v5.2: once it applies the `/provisioned` report) or its machine has failed terminally; from then on only `/provisioned` and `/provision-failed` accept it | multi-use | rendered into the kernel cmdline by `/boot` |
 
 The booting host holds no bearer token, so the endpoint that *hands out* the
 bearer token (`/boot`) cannot itself be bearer-gated. The boot nonce breaks that
@@ -295,6 +295,13 @@ hour. The failure cut
 is not made while the host is in an `Error` about its BMC rather than one the
 run reported, because a `/provisioned` report lands on such a host (§4.4) and
 authenticates with this token; it follows once the host leaves that `Error`.
+
+A cut token opens only `POST /provisioned` and `POST /provision-failed`, the two
+routes the grace is for. `POST /inspection`, `GET /bootstrap` and
+`GET /network-data` answer it with the opaque `401` of an expired one, so a late
+inspector of a failed machine stops before it writes the disk (§9.2, #369). The
+two `GET`s refuse a failed machine from the moment it is marked failed, without
+waiting for the cut.
 
 What the bearer-gated callbacks leave for the controller to act on is bound to
 the bearer token as well (D-034, SEC-15). `POST /inspection`, `POST /provisioned`
@@ -473,7 +480,7 @@ gatewayed winner on a multi-NIC host (§8.2).
   with it MUST be in the future, and the host's `ConsumerRef` MUST name the
   machine the Secret is bound to (§3; `auth.RequireBearer` +
   `newBearerTokenVerifier`). Any failure is the same opaque `401`, including a
-  host nobody claims.
+  host nobody claims and a token whose run is over (§3).
 - **Inspect mode** (v4.5): the host of an onboarding run is unclaimed, so this
   rule cannot hold for it as written. The inspector presents `beskar7.token`
   exactly as in a provisioning run. On an unclaimed host that is `Onboarding`
@@ -514,7 +521,8 @@ gatewayed winner on a multi-NIC host (§8.2).
   the cloud-init/Ignition payload (the CAPI Secret `data["value"]`) — see
   `controllers/bootstrap_credentials.go`. **It may contain cluster join secrets.**
 - **Failure**: opaque `401` from the bearer gate (§4.2), which already rejects a
-  host whose `ConsumerRef` does not name the machine the token was minted for;
+  host whose `ConsumerRef` does not name the machine the token was minted for and
+  a token whose run is over (§3); the same `401` for a machine that has failed;
   opaque `404` for every resolution-chain failure (host → ConsumerRef
   → Beskar7Machine → owner Machine → `Spec.Bootstrap.DataSecretName` → Secret);
   `500` only for an oversize secret. The `ConsumerRef` step resolves only within
@@ -528,20 +536,19 @@ gatewayed winner on a multi-NIC host (§8.2).
   is `Deploying`, which means the machine has checked this run's report against
   its `hardwareRequirements` and accepted it. Until then it answers the same
   opaque `404`, which the inspector polls (§9.2). A host whose report was
-  rejected never gets a `200`. The terminal failure cuts the bearer token to
-  5 minutes (§3, D-036); after that the poll gets `401` and the inspector aborts
-  with the disk untouched. The gate covers every layout.
+  rejected never gets a `200`: its machine has failed, so the next poll gets
+  `401` (§3) and the inspector aborts with the disk untouched. The gate covers
+  every layout.
 - **Layout gate** (v5): for a machine with `spec.targetImageLayout: Generic`,
   the controller serves the bytes only once the host holds this run's report
   (`status.inspectionPhase: Complete`) and that report declared a
   `contractVersion` of `v5` or later (§6). Until then it answers the same
   opaque `404`, which the inspector polls (§9.2). A report without
   `contractVersion`, or with a lower one, never passes: the machine fails with
-  `InspectorContractUnsupported` instead (§6). The terminal failure cuts the
-  bearer token to 5 minutes (§3, D-036); the next poll then gets `401` and the
-  inspector aborts (§9.2), with the disk untouched. If `beskar7.timeout` comes
-  first, it ends the run the same way. #369 would make the cut immediate. This
-  check does not apply to a `Kairos` machine on an `http(s)` image.
+  `InspectorContractUnsupported` instead (§6). The next poll of a failed
+  machine's inspector gets `401` (§3) and the inspector aborts (§9.2), with the
+  disk untouched. This check does not apply to a `Kairos` machine on an
+  `http(s)` image.
 - **Image source gate** (v5.3): a machine with an `oci://` `spec.targetImageURL`,
   in either layout, is gated the same way on a `contractVersion` of `v5.3` or
   later.
@@ -720,8 +727,8 @@ provider renders that per `Machine`, before beskar7 claims a host.
   `networkDataSecretRef`. A v4.2 controller has no such route and answers `404`
   too, so both read the same to the inspector.
 - **`401`**: the bearer gate, and any resolution failure after it: the host is
-  not found, its credentials are not bound to a claiming machine, or the claim
-  changed during the request. Unlike on `/bootstrap` (§4.3), these are not
+  not found, its credentials are not bound to a claiming machine, the claim
+  changed during the request, or the machine is gone or has failed. Unlike on `/bootstrap` (§4.3), these are not
   `404`s, because a `404` here means "install without the file".
 - **`409`**: the ref is set but the controller cannot serve it: the Secret is
   missing, does not opt in for this host, names another consumer, has no
@@ -1948,6 +1955,16 @@ change. These are not new contract versions.
   `404` until the host is `Deploying`, for every layout. Inspectors need no
   change, because they already have to poll on that `404` (§9.2). No endpoint, cmdline
   parameter, report field or fixture changed.
+- **A token whose run is over (2026-12-25, #369):** §3 kept a cut token for the
+  retries of `/provisioned` and `/provision-failed`, but every bearer route still
+  accepted it. An inspector whose machine had already failed with a timeout could
+  post its report, fetch the bootstrap data and install a node while Cluster API
+  was replacing the machine. `/inspection`, `/bootstrap` and `/network-data` now
+  refuse such a token with the opaque `401`, and the two `GET`s refuse a failed
+  machine before its token is cut. **The wire is unchanged** and an inspector
+  needs no change: a `401` on these three routes already ends its run (§9.1, §9.2).
+  §4.3 gave the token cut as the reason a late poll ends; it is now the failure
+  itself.
 
 ---
 
@@ -2124,8 +2141,8 @@ the v4.1 inspector treats that 404 as "unavailable, fall back to the timeout" (�
   renders the `v4.6` script and a `v5` controller serves any `v4.x` inspector for it. The harm is
   kept out by the controller, not by the inspector: a `Generic` machine is served `/bootstrap` only
   after a report that declared `contractVersion` `v5` or later (§4.3), and since the inspector never
-  writes the disk before `/bootstrap` answers `200`, an older inspector polls until the failure's
-  token cut (D-036) answers `401`, or its own timeout comes first, and leaves the disk as it was. Within `v5.x` the additive rules above apply unchanged.
+  writes the disk before `/bootstrap` answers `200`, an older inspector polls until the failed
+  machine's `401` (§3) ends its run, and leaves the disk as it was. Within `v5.x` the additive rules above apply unchanged.
 - **v5.3 is additive although an older inspector cannot serve it.** The `oci://` scheme (§8.3) is
   opt-in and nothing else changes. An older inspector refuses a scheme it does not know before it
   writes, and the controller's gate (§4.3) keeps the machine from getting there.

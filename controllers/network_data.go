@@ -178,17 +178,17 @@ func networkDataWaitForMachine(b7machine *infrav1.Beskar7Machine, physicalHost *
 //
 // Responses:
 //   - 200: the "networkData" bytes, verbatim, never parsed.
-//   - 401: boundCallbackHost refused the request: the host is gone, its claim
-//     moved or its token changed since the bearer check. Unlike /bootstrap,
-//     this is not a 404, because a 404 here installs the host without its
-//     network.
+//   - 401: boundCallbackHost refused the request (the host is gone, its claim
+//     moved or its token changed since the bearer check), or the machine is
+//     gone or has failed. This is never a 404, because a 404 here installs the
+//     host without its network.
 //   - 404: only when the host has no spec.networkDataSecretRef. A controller
 //     before v4.3 answers 404 too, so the inspector reads both as "no network
 //     data".
 //   - 409: the ref is set but the Secret is missing, not opted in or invalid.
 //     The host must not be installed without the network it was given, so the
 //     inspector fails the deploy. NetworkDataReady on the host says why.
-//   - 500: the host, its credentials or the Secret could not be read. The
+//   - 500: the host, its machine, its credentials or the Secret could not be read. The
 //     inspector retries it.
 type NetworkDataHandler struct {
 	Client client.Client
@@ -218,7 +218,7 @@ func (h *NetworkDataHandler) secretReader() client.Reader {
 func (h *NetworkDataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	log := h.Log.WithValues("method", r.Method, "namespace", r.PathValue("namespace"), "host", r.PathValue("hostName"), "remote", r.RemoteAddr)
 
-	ph, _, err := boundCallbackHost(h.claims(), r)
+	ph, consumerKey, err := boundCallbackHost(h.claims(), r)
 	if err != nil && callbackReadFailed(err) {
 		log.Error(err, "network-data GET: host could not be resolved")
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -229,6 +229,20 @@ func (h *NetworkDataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+
+	b7m := &infrav1.Beskar7Machine{}
+	err = h.Client.Get(r.Context(), consumerKey, b7m)
+	if client.IgnoreNotFound(err) != nil {
+		log.Error(err, "network-data GET: Beskar7Machine could not be read")
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err != nil || failureEndedRun(b7m, ph) {
+		log.V(1).Info("network-data GET: refused, the Beskar7Machine is gone or has failed")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
 	if ph.Spec.NetworkDataSecretRef == "" {
 		log.V(1).Info("network-data GET: host has no network data")
 		http.Error(w, "not found", http.StatusNotFound)
