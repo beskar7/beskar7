@@ -661,12 +661,14 @@ deployment-timeout.
   (`status.phase=Failed`, `InfrastructureReady=False` reason `DeploymentFailed`).
   The report is honoured on a host that is:
   - `StateDeploying`;
-  - claimed and still `StateInspecting`: an instance from before the accepted
-    report gate (§4.3) serves `/bootstrap` early, so a fast failure can be
-    reported before the controller has validated the inspection report. The
-    failure report is kept until the host reaches `StateDeploying` and applied then; it is dropped if the host
-    never gets there (the hardware fails `HardwareRequirementsNotMet`, the host is
-    released), or if it arrived before the run's inspection report;
+  - claimed and still `StateInspecting`: an inspector that found no target disk
+    (§9.1 step 2) reports that right after its inspection report, before it
+    polls `/bootstrap`. An instance from before the accepted report gate (§4.3)
+    also serves `/bootstrap` early, so a deploy step can fail before the
+    controller has validated the inspection report. The failure report is kept
+    until the host reaches `StateDeploying` and applied then; it is dropped if
+    the host never gets there (the hardware fails `HardwareRequirementsNotMet`,
+    the host is released), or if it arrived before the run's inspection report;
   - claimed and in a BMC-level `StateError` (credentials, certificate, TLS
     configuration) that interrupted `StateDeploying`. Only a host that v0.8.0 or
     earlier left in that `Error` reaches it, as for §4.4.

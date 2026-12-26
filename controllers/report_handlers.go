@@ -366,10 +366,11 @@ func sanitizeReportedReason(reason, prefix string) string {
 //
 // The annotation is set on a host the report can be about:
 //   - Deploying: the expected case.
-//   - Claimed and still Inspecting. An instance from before the accepted report gate
-//     (contract §4.3) serves /bootstrap early, so a fast failure reports before
-//     the Beskar7Machine has validated that report and the host is Deploying; the
-//     reconciler keeps the report until then. Any inspection phase is accepted: this
+//   - Claimed and still Inspecting. An inspector that found no target disk reports that
+//     before it polls /bootstrap, so before the Beskar7Machine has validated the
+//     inspection report and the host is Deploying. A deploy step can fail this early
+//     too, when an instance from before the accepted report gate (contract §4.3) serves
+//     /bootstrap. The reconciler keeps the report until then. Any inspection phase is accepted: this
 //     read may come from a cache that predates the inspection report, while the
 //     reconciler reads the annotation from a copy of the host at least as new as the
 //     annotation and tells a report that followed this run's inspection report from

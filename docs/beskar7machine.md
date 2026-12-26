@@ -170,7 +170,7 @@ To claim hosts that live in another namespace, set `spec.poolRef` to a `Physical
 
 `spec.hardwareRequirements.matchAt` says when the minimums are checked:
 
-- **`Inspection`** (the default, also when the field is unset) — today's behaviour. The minimums are checked against the report of the claim's own inspection run, and a miss is terminal (`HardwareRequirementsNotMet`). The disk is not touched: the inspector gets the bootstrap data, and starts writing, only after the check passes. In `v0.17.0` and earlier the inspector did not wait for the check, so a miss could still erase the disk.
+- **`Inspection`** (the default, also when the field is unset) — today's behaviour. The minimums are checked against the report of the claim's own inspection run, and a miss is terminal (`HardwareRequirementsNotMet`). The disk is not touched: the inspector gets the bootstrap data, and starts writing, only after the check passes. In `v0.16.1` and earlier the inspector did not wait for the check, so a miss could still erase the disk.
 - **`Claim`** — the minimums are also a claim filter. A host is a candidate only if it **already holds an inspection report** that meets them. A host with no report, or with a report that falls short, is skipped. The filter applies on top of `hostSelector` and the Machine's failure domain; a machine never claims outside its failure domain, however well a host elsewhere fits.
 
 ```yaml

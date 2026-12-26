@@ -326,12 +326,12 @@ func (r *PhysicalHostReconciler) applyProvisionedRequestAnnotation(ctx context.C
 //     deployment (deployInterruptedByBMCError): applied.
 //   - Claimed, still Inspecting, and in possession of this run's inspection report
 //     (inspectionReportReceived): kept, and applied once the host is Deploying. An
-//     instance from before the accepted report gate (contract §4.3) serves /bootstrap
-//     early, so a fast failure (a target image URL that answers 404) reports before
-//     the Beskar7Machine has validated the inspection report and sent
-//     inspect-complete. A machine that rejects the hardware
-//     (HardwareRequirementsNotMet) never sends it, so a kept report is never applied
-//     over that verdict.
+//     inspector that found no target disk reports that before it polls /bootstrap, so
+//     before the Beskar7Machine has validated the inspection report and sent
+//     inspect-complete. A deploy step can fail this early too, when an instance from
+//     before the accepted report gate (contract §4.3) serves /bootstrap. A machine that
+//     rejects the hardware (HardwareRequirementsNotMet) never sends inspect-complete,
+//     so a kept report is never applied over that verdict.
 //   - Anything else is cleared without a transition: a released host (the claim the
 //     report was about has ended, and the host cannot be claimed again before a pass
 //     that clears it), a host whose /provisioned report is applied and waits for its
