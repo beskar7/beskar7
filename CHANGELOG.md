@@ -130,6 +130,10 @@ working for what they already did.
   `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
   such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
   now saves its new boot clock first and boots one pass later.
+- **The provisioning time metric counts only provisioning runs (#523).** A machine moved with `clusterctl move` was
+  recorded in `beskar7_controller_beskar7machine_provisioning_duration_seconds` as provisioned a second time, and one that
+  failed long after it was Ready as a failed run as long as its whole life. If you alert on `outcome="failed"` to catch
+  such late failures, use the `Failed` phase of `beskar7_controller_beskar7machine_states_total` instead.
 
 ## [v0.16.1] - 2026-12-22
 
