@@ -132,7 +132,7 @@ Apply the CRDs before the controller, as in [Before you start](#before-you-start
 in `status.inspectionReport`, `pciDevices` and `pciDevicesError`.
 
 The contract moves to `v5.2`. It only adds to `v5`, so the inspector you run today keeps working: it reboots the host
-into the installed OS itself, as before. Two features need inspector `v0.9.0` (`contract-v5.2`):
+into the installed OS itself, as before. Three features need inspector `v0.9.0` (`contract-v5.2`):
 
 - `hardwareRequirements.pciDevices`. With an older inspector the requirement fails with "report lists no PCI devices".
   With `matchAt: Claim` the machine waits instead (`NoMatchingPhysicalHost`), because no report stored before the upgrade
@@ -141,6 +141,9 @@ into the installed OS itself, as before. Two features need inspector `v0.9.0` (`
 - The first boot started by Beskar7. The inspector powers the host off after it writes the disk, and the controller
   powers it on again once no [pre-boot hook](physicalhost.md#holding-a-boot) is left. The host stays `Deploying` until
   then, and the `InstalledOSBooted` condition says what it waits for. The BMC must be reachable at that point.
+- A `/dev/disk/by-id` or `/dev/disk/by-path` link as `targetDisk`. An older inspector fails the run on it, so upgrade the
+  inspector before you change a pin. The inspector's docs list
+  [the names that work](https://github.com/beskar7/beskar7-inspector/blob/main/docs/how-it-works.md#pinning-the-target-disk).
 
 **Upgrade the controller first, then the inspector.** If a `v0.16.x` controller booted a host into inspector `v0.9.0`,
 let that host reach `Ready` before you upgrade the controller. Otherwise the new controller waits for a power-off that
@@ -285,7 +288,7 @@ the provisioning run, because the inspector has no udev and those links don't ex
 ([#350](https://github.com/beskar7/beskar7/issues/350)). Change any pin on a `Beskar7Machine` or
 `Beskar7MachineTemplate` to a kernel name (`/dev/nvme0n1`, `sda`), or leave `targetDisk` empty so the inspector
 picks the smallest eligible disk. A kernel name can point at a different disk on a host with several disks of one
-kind.
+kind. Inspector `v0.9.0` and later accept these links.
 
 ### Inspector: `v0.5.2` or `v0.6.0`
 
