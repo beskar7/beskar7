@@ -197,6 +197,8 @@ working for what they already did.
   `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
   such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
   now saves its new boot clock first and boots one pass later.
+- **The `PhysicalHostPool` controller honors `--max-concurrent-reconciles` (#438).** It always ran one worker, whatever
+  the flag said. It now uses the same worker count as the other controllers.
 - **A host that fails `hardwareRequirements` keeps its disk (#511).** The inspector could fetch the bootstrap data and
   write the disk before the machine had checked the inspection report, so a rejected host was still erased and could end
   up with the machine's bootstrap data. `/bootstrap` now answers `404` until the host is `Deploying`. The inspector

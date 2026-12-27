@@ -38,6 +38,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -506,6 +507,9 @@ const poolRevokedListMax = 5
 // PhysicalHostPoolReconciler keeps a pool's status and holds it until no host is claimed through it.
 type PhysicalHostPoolReconciler struct {
 	client.Client
+	// MaxConcurrentReconciles is the worker count for this controller. Zero
+	// means DefaultMaxConcurrentReconciles (1).
+	MaxConcurrentReconciles int
 }
 
 // Reconcile adds the finalizer, refreshes the status, and on deletion removes
@@ -637,6 +641,9 @@ func (r *PhysicalHostPoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&infrav1.PhysicalHost{}, handler.EnqueueRequestsFromMapFunc(poolsOfHost)).
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.allPools),
 			builder.WithPredicates(predicate.LabelChangedPredicate{})).
+		WithOptions(controller.Options{
+			MaxConcurrentReconciles: maxConcurrentOrDefault(r.MaxConcurrentReconciles),
+		}).
 		Complete(r)
 }
 

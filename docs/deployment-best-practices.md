@@ -610,7 +610,7 @@ args:
 ```
 
 `--max-concurrent-reconciles` sets the reconcile worker count of the Beskar7Machine,
-Beskar7Cluster, PhysicalHost and Node providerID controllers; the default `1` matches controller-runtime, so leaving it unset
+Beskar7Cluster, PhysicalHost, PhysicalHostPool (with `--enable-host-pools`) and Node providerID controllers; the default `1` matches controller-runtime, so leaving it unset
 preserves the historical serial behaviour exactly. There is no `--worker-count`
 or `--resync-period` flag.
 
