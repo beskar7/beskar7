@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Decides whether this release run may publish and which floating aliases it may move.
+# Decides whether this release run may publish, which floating aliases it may move
+# and which release its notes start from.
 # Writes key=value lines to $GITHUB_OUTPUT (stdout when unset); exits non-zero when a tag push must not publish.
 set -euo pipefail
 
@@ -12,6 +13,7 @@ readonly CI_CHECK_NAME="${CI_CHECK_NAME:-CI Success}"
 readonly CI_APP_ID="${CI_APP_ID:-15368}"
 readonly CI_WORKFLOW_PATH="${CI_WORKFLOW_PATH:-.github/workflows/ci.yml}"
 readonly DEV_VERSION_PREFIX="0.0.0-dev."
+readonly RELEASE_LIST_LIMIT=1000
 
 # Test seams: each GATE_* file replaces one git or GitHub API read.
 list_tags() {
@@ -40,6 +42,12 @@ release_exists() {
   [[ "$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null)" == "false" ]]
 }
 
+list_published_stable_releases() {
+  if [[ -n "${GATE_RELEASES_FILE:-}" ]]; then cat "$GATE_RELEASES_FILE"; return; fi
+  gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+    --limit "$RELEASE_LIST_LIMIT" --json tagName -q '.[].tagName'
+}
+
 out() { printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT:-/dev/stdout}"; }
 
 fail() {
@@ -63,6 +71,21 @@ is_newest_stable_in() {
     [[ "$(version_key "$tag")" > "$own" ]] && return 1
   done < <(list_tags)
   return 0
+}
+
+# Prints the newest published stable release older than the version being released, or nothing.
+previous_stable_release() {
+  local releases own tag key best="" best_key=""
+  releases="$(list_published_stable_releases)" || return 1
+  own="$(version_key "$GITHUB_REF_NAME")"
+  while read -r tag; do
+    [[ "$tag" =~ $STABLE_RE ]] || continue
+    key="$(version_key "$tag")"
+    [[ "$key" < "$own" && "$key" > "$best_key" ]] || continue
+    best="$tag"
+    best_key="$key"
+  done <<< "$releases"
+  printf '%s' "$best"
 }
 
 on_allowed_branch() {
@@ -96,6 +119,7 @@ emit_no_publish() {
   out publish_major_alias false
   out publish_minor_alias false
   out make_latest false
+  out previous_tag ""
 }
 
 main() {
@@ -127,6 +151,9 @@ main() {
     fail "release $tag is already published; cut a new patch instead of re-running it"
   fi
 
+  local previous_tag
+  previous_tag="$(previous_stable_release)" || fail "cannot list the published releases"
+
   local latest=false major_alias=false minor_alias=false
   if [[ "$prerelease" == "false" ]]; then
     is_newest_stable_in "v" && latest=true
@@ -140,6 +167,7 @@ main() {
   out publish_major_alias "$major_alias"
   out publish_minor_alias "$minor_alias"
   out make_latest "$latest"
+  out previous_tag "$previous_tag"
 }
 
 main "$@"
