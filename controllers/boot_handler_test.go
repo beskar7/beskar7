@@ -1106,9 +1106,8 @@ var _ = Describe("Boot GET handler (D-009 / D-010)", func() {
 
 	It("length cap (SEC-10): oversized CA → opaque 404", func() {
 		// Construct a BootHandlerConfig with a CA large enough to push the
-		// rendered script over bootScriptMaxBytes. The base script without the
-		// CA is around 200 bytes; 4096 bytes of CA ensures we exceed the cap.
-		oversizedCA := make([]byte, bootScriptMaxBytes)
+		// kernel command line over kernelCmdlineMaxBytes on its own.
+		oversizedCA := make([]byte, kernelCmdlineMaxBytes)
 		for i := range oversizedCA {
 			oversizedCA[i] = 'A' // not a real PEM, but the cap check fires before parsing
 		}
