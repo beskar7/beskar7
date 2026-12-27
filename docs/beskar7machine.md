@@ -1,6 +1,10 @@
 # Beskar7Machine
 
 > **Audience:** Operators
+>
+> This page describes `main`, which can be ahead of the latest release. Items marked *from v0.18.0* are
+> not in v0.17.x, and items marked *from v0.17.0* are not in v0.16.x. For the release you run, read the docs at its
+> tag, for example [v0.17.0](https://github.com/beskar7/beskar7/tree/v0.17.0/docs).
 
 `Beskar7Machine` is the Beskar7 CRD that implements the CAPI infrastructure-machine contract. The reconciler that owns it is `controllers/beskar7machine_controller.go`. One Beskar7Machine maps to one Kubernetes node.
 
@@ -33,7 +37,7 @@ spec:
   # providerID is set by the controller once the host is fully provisioned — do not set manually
 ```
 
-`inspectionImageURL` must match `^https?://[^\s]+$`; `targetImageURL` takes the same or an `oci://` reference, see [below](#images-from-an-oci-registry-oci). **Exactly one** of `targetImageDigest` and `targetImageDigestURL` must be set (a CRD rule, so it holds in a `Beskar7MachineTemplate` too): `targetImageDigest` must match `^sha256:[a-f0-9]{64}$`, and `targetImageDigestURL` must match `^https://[^\s]+$` and is at most 2048 characters, see [below](#naming-the-digest-by-url-targetimagedigesturl). The inspector refuses to mount, inject user-data, or reboot on a digest mismatch (`docs/inspector-contract.md` §8.1). There is no `osFamily`, `imageURL`, `bootMode`, `provisioningMode`, `configURL` (removed v0.3 fields), or `configurationURL` (a dead, never-wired v0.4 field removed before GA).
+`inspectionImageURL` must match `^https?://[^\s]+$`; `targetImageURL` takes the same or, *from v0.18.0*, an `oci://` reference, see [below](#images-from-an-oci-registry-oci). **Exactly one** of `targetImageDigest` and `targetImageDigestURL` must be set (a CRD rule, so it holds in a `Beskar7MachineTemplate` too): `targetImageDigest` must match `^sha256:[a-f0-9]{64}$`, and `targetImageDigestURL` must match `^https://[^\s]+$` and is at most 2048 characters, see [below](#naming-the-digest-by-url-targetimagedigesturl). The inspector refuses to mount, inject user-data, or reboot on a digest mismatch (`docs/inspector-contract.md` §8.1). There is no `osFamily`, `imageURL`, `bootMode`, `provisioningMode`, `configURL` (removed v0.3 fields), or `configurationURL` (a dead, never-wired v0.4 field removed before GA).
 
 ## Cloud images: `targetImageLayout: Generic`
 
@@ -81,7 +85,7 @@ See [`examples/generic-cloud-image.yaml`](../examples/generic-cloud-image.yaml) 
 
 ## Images from an OCI registry: `oci://`
 
-`targetImageURL` can name a raw disk image stored in an OCI registry instead of a file on a web server:
+*From v0.18.0.* `targetImageURL` can name a raw disk image stored in an OCI registry instead of a file on a web server:
 
 ```yaml
 spec:
