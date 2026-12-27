@@ -31,7 +31,8 @@
 #
 # This shows the infrastructure and bootstrap templates of one worker pool.
 # The Cluster, its control plane and the PhysicalHosts are as in your own
-# setup. Not yet validated end to end on the project's lab (#330). Replace
+# setup. The Generic layout has run end to end in the project's lab with Ubuntu
+# 24.04, Debian 13 and Rocky Linux 9; this worker pool itself has not. Replace
 # every <...> placeholder.
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
