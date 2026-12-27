@@ -165,8 +165,12 @@ Check these before you upgrade:
 - **A new default certificate.** The certificate cert-manager issues for the webhook and the callback server has no
   common name any more, which makes the callback CA about 175 bytes smaller. As at every renewal, hosts that are being
   provisioned, cleaned or onboarded at that moment fail, so upgrade while there are none. Then:
-  - With `clusterctl upgrade`, cert-manager keeps the old certificate until its next renewal. Have it issue the new one
-    now: `kubectl delete secret capb7-webhook-server-cert -n capb7-system`. Helm and `kubectl apply` need no extra step.
+  - `clusterctl upgrade` creates the `Certificate` `capb7-serving-cert` again without the changes you made to it. **If you
+    added your external address by hand, add it again right after the upgrade**: until then hosts refuse the callback
+    server. If you never added one, cert-manager keeps the old certificate until its next renewal, so have it issue the
+    new one now: `kubectl delete secret capb7-webhook-server-cert -n capb7-system`.
+  - `kubectl apply` also resets `spec.dnsNames`, so add your external names again. It keeps IP addresses you added.
+  - Helm needs no extra step.
   - If you built iPXE with the default certificate (`TRUST=`), build it again with the new one.
   - If a callback-only instance uses a copy of the default certificate, copy the new files over.
 

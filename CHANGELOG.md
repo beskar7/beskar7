@@ -70,7 +70,8 @@ working for what they already did.
 > 3. **Onboarding cap.** At most 5 onboarding runs are in progress at once, requested ones included. Set
 >    `onboarding.maxConcurrent: 0` to keep the old behaviour.
 > 4. **A new default certificate.** Upgrade while no host is being provisioned, cleaned or onboarded. After a
->    `clusterctl upgrade`, delete the old certificate's Secret. If iPXE was built with that certificate, build it again.
+>    `clusterctl upgrade`, add your external address to the `Certificate` again, or delete the old certificate's Secret
+>    if you never added one. If iPXE was built with the old certificate, build it again.
 
 ### Added
 
