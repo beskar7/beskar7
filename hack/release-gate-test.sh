@@ -14,7 +14,11 @@ failures=0
 
 printf '%s\n' v0.14.0 v0.14.0-rc.3 v0.15.0 v0.15.1 v0.16.0-rc.1 v0.16.0 latest v0.1.0-dev contract/v5 > "$work/tags"
 printf '%s\n' v0.14.0 v0.15.0 v0.15.1 v0.15.2 v0.16.0 > "$work/tags-with-patch"
+# Newest first by date, as GitHub lists them: v0.15.2 is a later patch of an older line.
+printf '%s\n' v0.15.2 v0.16.0 v0.15.1 v0.15.0 v0.14.0 v0.10.0 v0.9.0 > "$work/releases"
+: > "$work/releases-none"
 printf '%s\n' HEAD main > "$work/on-main"
+printf '%s\n' release-0.9 > "$work/on-release-0.9"
 printf '%s\n' release-0.15 > "$work/on-release-0.15"
 printf '%s\n' HEAD main release-0.15 > "$work/on-both"
 printf '%s\n' feat/x > "$work/on-feature"
@@ -32,6 +36,7 @@ check_run "CI Success" success 99999 "$CI_SUITE" > "$work/ci-other-app"
 echo '{"total_count":0,"check_runs":[]}' > "$work/ci-none"
 workflow_run push .github/workflows/ci.yml main success "$REPO" > "$work/runs-main"
 workflow_run push .github/workflows/ci.yml release-0.15 success "$REPO" > "$work/runs-release-0.15"
+workflow_run push .github/workflows/ci.yml release-0.9 success "$REPO" > "$work/runs-release-0.9"
 workflow_run pull_request .github/workflows/ci.yml main success "$REPO" > "$work/runs-pr"
 workflow_run push .github/workflows/ci.yml main success someone/beskar7 > "$work/runs-fork"
 workflow_run push .github/workflows/ci.yml develop success "$REPO" > "$work/runs-develop"
@@ -45,7 +50,8 @@ case_() {
   : > "$outfile"
   env -i PATH="$PATH" GITHUB_OUTPUT="$outfile" EXPECTED_REPOSITORY="$REPO" GITHUB_REPOSITORY="$REPO" \
     GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag GITHUB_SHA="$SHA" GATE_TAGS_FILE="$work/tags" \
-    GATE_BRANCHES_FILE="$work/on-main" GATE_CHECK_RUNS_FILE="$work/ci-ok" GATE_WORKFLOW_RUNS_FILE="$work/runs-main" \
+    GATE_RELEASES_FILE="$work/releases" GATE_BRANCHES_FILE="$work/on-main" \
+    GATE_CHECK_RUNS_FILE="$work/ci-ok" GATE_WORKFLOW_RUNS_FILE="$work/runs-main" \
     GATE_RELEASE_EXISTS=false "$@" bash "$GATE" > /dev/null 2> "$work/err" || rc=$?
   local got
   got="$(sort "$outfile" | tr '\n' ' ')"
@@ -92,6 +98,15 @@ case_ "older rerun after a newer patch, not yet published" 0 \
   "publish=true publish_latest=false publish_major_alias=false publish_minor_alias=false" -- \
   GITHUB_REF_NAME=v0.15.1 GATE_TAGS_FILE="$work/tags-with-patch" \
   GATE_BRANCHES_FILE="$work/on-release-0.15" GATE_WORKFLOW_RUNS_FILE="$work/runs-release-0.15"
+case_ "notes of a patch on an older line start from that line" 0 "previous_tag=v0.9.0" -- GITHUB_REF_NAME=v0.9.1 \
+  GATE_BRANCHES_FILE="$work/on-release-0.9" GATE_WORKFLOW_RUNS_FILE="$work/runs-release-0.9"
+case_ "notes of a new minor skip a later patch of an older line" 0 "previous_tag=v0.16.0" -- GITHUB_REF_NAME=v0.17.0
+case_ "notes of an rc start from the last stable release" 0 "previous_tag=v0.16.0" -- GITHUB_REF_NAME=v0.17.0-rc.2
+case_ "notes of a release never start from itself" 0 "previous_tag=v0.15.2" -- GITHUB_REF_NAME=v0.16.0
+case_ "notes compare versions as numbers" 0 "previous_tag=v0.9.0" -- GITHUB_REF_NAME=v0.10.0
+case_ "notes of the first release have no base" 0 "previous_tag=" -- GITHUB_REF_NAME=v0.16.1 \
+  GATE_RELEASES_FILE="$work/releases-none"
+case_ "release list unavailable" 1 "" -- GITHUB_REF_NAME=v0.16.1 GATE_RELEASES_FILE="$work/missing"
 case_ "commit on main and its release branch" 0 "$ALL" -- GITHUB_REF_NAME=v0.16.0 GATE_BRANCHES_FILE="$work/on-both"
 case_ "commit on no allowed branch" 1 "" -- GITHUB_REF_NAME=v0.16.1 GATE_BRANCHES_FILE="$work/on-feature"
 case_ "tag on another line's release branch" 1 "" -- GITHUB_REF_NAME=v0.16.1 GATE_BRANCHES_FILE="$work/on-release-0.15"
