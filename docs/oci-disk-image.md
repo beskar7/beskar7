@@ -1,7 +1,7 @@
 # OCI disk image format
 
 How a raw disk image is stored in an OCI registry so that a host can be installed from it with an `oci://`
-`targetImageURL`. The format is not specific to Beskar7: any tool can write it, and any tool can read it. What the
+`targetImageURL`, which Beskar7 takes *from v0.18.0*. The format is not specific to Beskar7: any tool can write it, and any tool can read it. What the
 inspector does with such an image is in the [inspector contract §8.3](inspector-contract.md#83-oci-image-source-v53),
 and how to publish one is in [Building a target image](building-images.md#publish-to-an-oci-registry).
 

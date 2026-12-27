@@ -14,6 +14,7 @@
 # the image; the tag is informational.
 #
 # It needs:
+#   - Beskar7 v0.18.0 or later. The v0.17.x CRDs refuse an oci:// URL;
 #   - an inspector at contract v5.3 or later. With an older one the machine
 #     fails with InspectorContractUnsupported and the disk is not touched;
 #   - a registry that allows anonymous pulls and that the hosts can reach from

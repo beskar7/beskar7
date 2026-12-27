@@ -1,6 +1,10 @@
 # Monitoring and Metrics
 
 > **Audience:** Operators
+>
+> This page describes `main`, which can be ahead of the latest release. Items marked *from v0.18.0* are
+> not in v0.17.x. For the release you run, read the docs at its tag, for example
+> [v0.17.0](https://github.com/beskar7/beskar7/blob/v0.17.0/docs/metrics.md).
 
 Beskar7 exposes Prometheus metrics for its controllers. The callback server (`:8082`) and onboarding runs have no metrics of their own; use the controller log and the `PhysicalHost` conditions and events for them. This page lists what's actually registered (source of truth: `internal/metrics/metrics.go` and `internal/metrics/state_collector.go`), how to scrape them, and which ones are useful for alerting.
 
@@ -31,7 +35,7 @@ The metrics provide insights into:
 #### `beskar7_controller_build_info`
 **Type:** Gauge  
 **Labels:** `version`, `commit`  
-**Description:** The version and commit the running manager was built from. The value is always 1. Every replica exports it, standby and callback-only ones included.
+**Description:** *From v0.18.0.* The version and commit the running manager was built from. The value is always 1. Every replica exports it, standby and callback-only ones included.
 
 - A released image has its tag as `version`, for example `v0.17.0`.
 - An image built with `make docker-build` has the `git describe` output, for example `v0.17.0-8-ge2abc43`. `commit` ends in `-dirty` when tracked files were changed.
@@ -110,14 +114,14 @@ These metrics track the state and health of physical hosts managed by Beskar7.
 #### `beskar7_controller_physicalhost_redfish_connections_total`
 **Type:** Counter  
 **Labels:** `outcome`, `namespace`, `error_type`  
-**Description:** Total number of Redfish connection attempts by the PhysicalHost controller. `outcome` is `success` or `failed`. `error_type` is empty on `success`; on `failed` it is one of the failures listed under the next metric.
+**Description:** Total number of Redfish connection attempts by the PhysicalHost controller. `outcome` is `success` or `failed`. `error_type` is empty on `success`; on `failed` it is one of the failures listed under the next metric (*from v0.18.0*; always `connection` before).
 
 A BMC usually answers the first request without credentials, so a wrong password counts as a successful connection here. Look for `outcome="auth"` in the next metric instead.
 
 #### `beskar7_controller_redfish_request_duration_seconds`
 **Type:** Histogram  
 **Labels:** `operation`, `outcome`  
-**Description:** Time taken by one operation against a BMC, from either controller (buckets from 50 ms to 1 min). One operation can be several HTTP requests, each capped at 30 seconds. There is no `namespace` or host label; `outcome` is `success` or the kind of failure. A host that never got as far as a request, for example because its credentials Secret is missing, is not counted.
+**Description:** *From v0.18.0.* Time taken by one operation against a BMC, from either controller (buckets from 50 ms to 1 min). One operation can be several HTTP requests, each capped at 30 seconds. There is no `namespace` or host label; `outcome` is `success` or the kind of failure. A host that never got as far as a request, for example because its credentials Secret is missing, is not counted.
 
 **Operations:** `connect`, `get_system_info`, `get_power_state`, `set_power_state`, `force_power_off`, `reset`, `set_boot_source_pxe`, `clear_boot_source_override`.
 
@@ -168,12 +172,12 @@ These metrics track machine provisioning and lifecycle management.
 **Labels:** `outcome`, `namespace`  
 **Description:** Time taken to provision a Beskar7Machine from creation to ready. `outcome` is `success` (the machine's first transition to Ready) or `failed` (it failed terminally before it was ever Ready). A machine that was provisioned before is not counted again, for example after `clusterctl move` or when it fails later. The time counts from the machine's creation, so it includes waiting for a free host or a [pre-boot hook](physicalhost.md#holding-a-boot).
 
-**Buckets:** 30s, 60s, 2m, 5m, 10m, 20m, 30m, 1h, 1.5h, 2h, 3h, 4h
+**Buckets:** 30s, 60s, 2m, 5m, 10m, 20m, 30m, 1h, and *from v0.18.0* 1.5h, 2h, 3h, 4h
 
 #### `beskar7_controller_beskar7machine_provisioning_stage_duration_seconds`
 **Type:** Histogram  
 **Labels:** `stage`, `outcome`, `namespace`  
-**Description:** The same time split into consecutive stages. A run's stages are recorded together when it ends, so a machine that is still waiting is not in this metric yet.
+**Description:** *From v0.18.0.* The same time split into consecutive stages. A run's stages are recorded together when it ends, so a machine that is still waiting is not in this metric yet.
 
 | `stage` | From | To | Includes |
 |---|---|---|---|
@@ -188,7 +192,7 @@ A failed run records the stages it completed with `outcome="success"` and the on
 #### `beskar7_controller_beskar7machine_terminal_failures_total`
 **Type:** Counter  
 **Labels:** `reason`, `namespace`  
-**Description:** Beskar7Machines that failed terminally, counted once each. `reason` is the reason on the machine's `InfrastructureReady` condition. A machine that was Ready and failed later is counted too.
+**Description:** *From v0.18.0.* Beskar7Machines that failed terminally, counted once each. `reason` is the reason on the machine's `InfrastructureReady` condition. A machine that was Ready and failed later is counted too.
 
 | `reason` | Meaning |
 |---|---|
@@ -286,7 +290,7 @@ kubectl create clusterrolebinding prometheus-metrics-reader \
   --serviceaccount=monitoring:prometheus
 ```
 
-**Helm.** The chart creates a `<fullname>-metrics` Service (`capb7-metrics` by default) on `:8443`. With the Prometheus Operator, turn on the `ServiceMonitor` too:
+**Helm.** *From chart 0.18.0.* The chart creates a `<fullname>-metrics` Service (`capb7-metrics` by default) on `:8443`. With the Prometheus Operator, turn on the `ServiceMonitor` too:
 
 ```yaml
 monitoring:
@@ -298,7 +302,7 @@ monitoring:
 
 The chart renders it only when the cluster serves `monitoring.coreos.com/v1`. `helm template`, and GitOps tools that use it, need `--api-versions monitoring.coreos.com/v1`.
 
-**Release manifest or kustomize.** These ship neither object, so create both:
+**Release manifest, kustomize, or a chart before 0.18.0.** These ship neither object, so create both:
 
 ```yaml
 apiVersion: v1
@@ -433,6 +437,8 @@ Create dashboards to visualize:
     summary: "Checksum fetches for targetImageDigestURL are slow"
 ```
 
+> `Beskar7MachineFailed`, `Beskar7BMCCredentialsRejected` and `Beskar7SlowBMC` need metrics that come with v0.18.0.
+>
 > `Beskar7MachineFailed` has a second half because `increase()` does not see the first sample of a new series, and the
 > first failure for a reason starts one.
 
@@ -451,7 +457,7 @@ Create dashboards to visualize:
 
 1. Check `beskar7_controller_errors_total` by `error_type`
 2. Look for patterns in `controller` and `namespace` labels
-3. Check `beskar7_controller_redfish_request_duration_seconds_count` by `outcome` to tell rejected credentials, certificate problems, timeouts and unreachable BMCs apart
+3. Check `beskar7_controller_redfish_request_duration_seconds_count` (*from v0.18.0*) by `outcome` to tell rejected credentials, certificate problems, timeouts and unreachable BMCs apart
 
 ### Slow Provisioning
 

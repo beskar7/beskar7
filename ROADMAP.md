@@ -12,14 +12,15 @@ The [latest release](https://github.com/beskar7/beskar7/releases/latest) and the
 
 ## In progress
 
+Merged on `main`, for the next minor release:
+
+- **Target images from an OCI registry** (contract v5.3): [#372](https://github.com/beskar7/beskar7/issues/372).
+- **Metrics for failed machines, provisioning stages and BMC answers**, and a metrics Service in the Helm chart:
+  part of [#491](https://github.com/beskar7/beskar7/issues/491).
+
 Work with an open pull request:
 
-- **PCI devices in the inspection report** (contract v5.1): [#345](https://github.com/beskar7/beskar7/issues/345),
-  in [#421](https://github.com/beskar7/beskar7/pull/421).
-- **Holding boots while a pre-boot hook annotation is set**: [#466](https://github.com/beskar7/beskar7/issues/466),
-  in [#470](https://github.com/beskar7/beskar7/pull/470).
-- **A kubeadm ClusterClass shipped with the release**: draft
-  [#423](https://github.com/beskar7/beskar7/pull/423).
+- **Callback server metrics**: [#521](https://github.com/beskar7/beskar7/pull/521).
 
 ## Planned
 
@@ -28,14 +29,17 @@ Each theme is an open epic with its tasks listed in the issue.
 - **A stable `v1` API and a frozen inspector contract for `1.0.0`**
   ([#454](https://github.com/beskar7/beskar7/issues/454)): a review of every CRD and of every contract surface,
   then `api/v1/` with conversion from `v1beta2` and an in-place upgrade.
-- **Images other than Kairos** ([#402](https://github.com/beskar7/beskar7/issues/402)): qcow2 images, images from an
-  OCI registry and per-machine meta-data, on top of the `Generic` layout that ships today.
+- **Images other than Kairos** ([#402](https://github.com/beskar7/beskar7/issues/402)): qcow2 images and
+  per-machine meta-data, on top of the `Generic` layout that ships today.
 - **Per-host network data rendered per machine** ([#300](https://github.com/beskar7/beskar7/issues/300)): the second
   step, after the per-host Secret that ships today.
 - **Host onboarding** ([#284](https://github.com/beskar7/beskar7/issues/284)): choosing the target disk by size, type
   and model ([#334](https://github.com/beskar7/beskar7/issues/334)).
-- **Hardware inventory and health** ([#404](https://github.com/beskar7/beskar7/issues/404)): PCI devices, firmware
-  and RAID details on the `PhysicalHost`, and keeping hosts with failing hardware out of claims. Read only.
+- **Hardware inventory and health** ([#404](https://github.com/beskar7/beskar7/issues/404)): firmware and RAID
+  details on the `PhysicalHost`, next to the PCI devices that ship today, and keeping hosts with failing hardware out
+  of claims. Read only.
+- **Metrics and monitoring** ([#491](https://github.com/beskar7/beskar7/issues/491)): provisioning, BMC, callback
+  server and fleet.
 - **BMC host operations** ([#403](https://github.com/beskar7/beskar7/issues/403)): choosing a Redfish system on a
   multi-system BMC, power and reboot from the `PhysicalHost`, boot mode and Secure Boot, and validation on a
   physical BMC ([#387](https://github.com/beskar7/beskar7/issues/387)).
