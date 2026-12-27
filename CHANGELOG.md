@@ -6,7 +6,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
-## [v0.17.0] - 2026-12-23
+## [v0.17.0] - 2026-12-27
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
 too. Hosts can onboard on their own at registration, machines can require PCI devices such as GPUs, and
