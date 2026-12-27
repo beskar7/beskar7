@@ -91,7 +91,7 @@ Other flags: `--bmc-proxy` (Helm: `bmcProxy`; the one `http(s)://` proxy every B
 
 From v0.17.0, `--max-concurrent-host-inspections` caps the onboarding runs in progress at once, so registering many hosts together does not boot them all into the inspector together (see [Onboarding cap](physicalhost.md#onboarding-cap)).
 
-`--max-concurrent-reconciles` sets the worker count of the `Beskar7Machine`, `Beskar7Cluster`, `PhysicalHost` and Node providerID controllers (default `1`, matching controller-runtime). There is no `--reconciliation-interval` flag; per-resource requeue intervals are encoded in the controllers (steady-state `PhysicalHost` resync is 5 minutes).
+`--max-concurrent-reconciles` sets the worker count of the `Beskar7Machine`, `Beskar7Cluster`, `PhysicalHost`, `PhysicalHostPool` (with `--enable-host-pools`) and Node providerID controllers (default `1`, matching controller-runtime). There is no `--reconciliation-interval` flag; per-resource requeue intervals are encoded in the controllers (steady-state `PhysicalHost` resync is 5 minutes).
 
 The single-worker default is adequate for small fleets. Raise it when the 5-minute resync cannot keep up with your host count, or, more commonly, when unreachable BMCs burning 30s timeouts would otherwise block reconciles for healthy hosts.
 
