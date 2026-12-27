@@ -640,6 +640,10 @@ For k0s there is no working kubelet-flag route — the Kairos k0s provider drops
 
 ### If no Node appears because the host never left the inspector
 
+This happens with inspector `v0.8.0` and older. With `v0.9.0` or later (contract `v5.2`) the controller recovers by
+itself: the host stays `Deploying` with `InstalledOSBooted=False`, `WaitingForPowerOff`, is forced off 5 minutes after
+the report, and is then powered on into the installed OS.
+
 **Symptom:** the `Beskar7Machine` is `Provisioned` and its `PhysicalHost` is `Ready`, but no Node ever
 registers, and the host's console (serial or BMC KVM) still shows the inspector. After
 `beskar7: bootstrap: data received` it ends with
@@ -647,7 +651,7 @@ registers, and the host's console (serial or BMC KVM) still shows the inspector.
 and there is no `beskar7: callback: provisioned callback accepted` line. Inspector `v0.6.0` and
 older print the same messages with a `beskar7-inspector:` prefix.
 
-**Cause:** the inspector reboots into the deployed OS only once the controller has acknowledged
+**Cause:** such an inspector reboots into the deployed OS only once the controller has acknowledged
 `POST /api/v1/provisioned` ([contract §9.1 step 6](inspector-contract.md#91-required-steps)), and it
 retries that call for about 2.5 minutes. Here the call reached the controller — that is why the host is
 `Ready` — but no response got back within those retries, because of a network partition or a callback
