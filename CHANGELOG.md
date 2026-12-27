@@ -17,7 +17,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Metrics for why and where provisioning fails (#491).** `beskar7_controller_beskar7machine_terminal_failures_total`
   counts failed machines by `reason`, and `beskar7_controller_beskar7machine_provisioning_stage_duration_seconds` splits
   the provisioning time into `pending`, `inspection` and `deployment`, so waiting for a host can be told from a slow
-  install. See [Metrics](docs/metrics.md#beskar7machine-metrics).
+  install. The first also counts machines that fail long after they were Ready, so alert on it to catch those. See
+  [Metrics](docs/metrics.md#beskar7machine-metrics).
 - **Metrics for how BMCs answer (#491).** `beskar7_controller_redfish_request_duration_seconds` times every Redfish
   operation, by `operation` and by `outcome`: `success`, `auth`, `tls`, `timeout`, `unreachable`, `canceled` or `other`.
   See [Metrics](docs/metrics.md#physicalhost-metrics).
@@ -44,14 +45,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `tls`, `timeout`, `unreachable`, `canceled` or `other`. **A query or alert that selects `error_type="connection"` on this
   metric no longer matches**; select `outcome="failed"` instead. `beskar7_controller_errors_total` keeps its values.
 
-### Fixed
-
-- **The provisioning time metric counts only provisioning runs (#491).** A machine moved with `clusterctl move` was
-  recorded in `beskar7_controller_beskar7machine_provisioning_duration_seconds` as provisioned a second time, and one that
-  failed long after it was Ready as a failed run as long as its whole life. For such failures, alert on
-  `beskar7_controller_beskar7machine_terminal_failures_total`.
-
-## [v0.17.0] - 2026-12-23
+## [v0.17.0] - 2026-12-27
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
 too. Hosts can onboard on their own at registration, machines can require PCI devices such as GPUs, and
@@ -199,6 +193,10 @@ working for what they already did.
   now saves its new boot clock first and boots one pass later.
 - **The `PhysicalHostPool` controller honors `--max-concurrent-reconciles` (#438).** It always ran one worker, whatever
   the flag said. It now uses the same worker count as the other controllers.
+- **The provisioning time metric counts only provisioning runs (#523).** A machine moved with `clusterctl move` was
+  recorded in `beskar7_controller_beskar7machine_provisioning_duration_seconds` as provisioned a second time, and one that
+  failed long after it was Ready as a failed run as long as its whole life. If you alert on `outcome="failed"` to catch
+  such late failures, use the `Failed` phase of `beskar7_controller_beskar7machine_states_total` instead.
 - **A host that fails `hardwareRequirements` keeps its disk (#511).** The inspector could fetch the bootstrap data and
   write the disk before the machine had checked the inspection report, so a rejected host was still erased and could end
   up with the machine's bootstrap data. `/bootstrap` now answers `404` until the host is `Deploying`. The inspector
