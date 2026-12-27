@@ -227,6 +227,9 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 - The inspector has no driver for the host's NIC: the console shows
   `run failed: no network interface found`. See
   [When a driver is missing](hardware-compatibility.md#when-a-driver-is-missing).
+- The kernel command line is too long, so `/boot` answers `404`: the manager logs
+  `kernel command line too long`. See
+  [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
 
 **Debug:**
 ```bash

@@ -201,6 +201,12 @@ working for what they already did.
   `/provisioned` and `/provision-failed`. An inspector that came back after `InspectionTimedOut` could post its report,
   fetch the bootstrap data and join a node to the cluster while Cluster API was replacing the machine. The inspection
   report, `/bootstrap` and `/network-data` now answer `401` once the run is over. Any inspector works as before.
+- **A disk pin can no longer get lost on a long kernel command line (#536).** The inspector's kernel keeps only 2047 bytes of
+  command line and drops the rest without failing, while `/boot` served up to 4096. With a large callback CA or long
+  URLs, `beskar7.disk` could be dropped, and the inspector then wrote the image to the smallest disk instead of
+  `spec.targetDisk`. `/boot` now leaves out the consoles of `spec.inspector.console` when the line is too long, and
+  answers `404` if it still doesn't fit. See
+  [Keep the callback CA small](docs/ipxe-setup.md#keep-the-callback-ca-small).
 
 ## [v0.16.1] - 2026-12-22
 
