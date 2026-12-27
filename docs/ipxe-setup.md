@@ -1167,9 +1167,12 @@ kubectl get secret <callback-cert-secret> -n capb7-system -o jsonpath='{.data.ca
 | ECDSA P-256 | about 800 |
 | RSA 2048 | about 1500 |
 | RSA 4096 | about 2450, never fits |
-| Release manifests (clusterctl, kustomize), default certificate | about 1750, never fits |
-| Helm chart, default certificate from cert-manager | about 1670, fits only with short names and URLs |
-| Helm chart, `certManager.enabled: false` | about 1560 |
+| Release manifests (clusterctl, kustomize), default certificate | about 1560, fits for Kairos images with short names and URLs, not for most cloud images |
+| Helm chart, default certificate from cert-manager | about 1490, fits for most cloud images too, but not with a long `by-id` disk pin |
+| Helm chart, `certManager.enabled: false` | about 1560, as with the release manifests |
+
+An install that was first made with `v0.16.1` or older may still have the old, larger default certificate, see
+[Upgrading](upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7).
 
 The default certificate from cert-manager serves the webhook and the callbacks and is its own CA, so it carries all its
 names ([#537](https://github.com/beskar7/beskar7/issues/537)). Issue the callback certificate from a CA of your own

@@ -10,7 +10,7 @@ spec:
   subject:
     organizations:
     - beskar7
-  commonName: capb7-webhook-service.capb7-system.svc
+  # No commonName: this certificate is also the callback CA on the inspector's kernel command line, where space is short.
   dnsNames:
   - capb7-webhook-service.capb7-system.svc
   # The callback server (:8082) serves from the same certificate directory;
