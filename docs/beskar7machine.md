@@ -162,6 +162,17 @@ By default a Beskar7Machine claims the first `Available` PhysicalHost in its nam
 
   `matchExpressions` work too (`In`, `NotIn`, `Exists`, `DoesNotExist`). An absent or empty selector means any host, so existing deployments are unaffected. See [`examples/host-selector.yaml`](../examples/host-selector.yaml).
 
+  GPU hosts can be selected through the readable labels set from the inspection report (see [PCI device labels](physicalhost.md#pci-device-labels)):
+
+  ```yaml
+  hostSelector:
+    matchExpressions:
+      - key: pci.beskar7.infrastructure.cluster.x-k8s.io/nvidia-h100
+        operator: Exists
+  ```
+
+  Those labels exist only on hosts that have already been inspected: a host with no stored inspection report carries none. A cleaning run drops the report and the labels with it, and every pool member cleans on release. With `spec.inspection.policy: OnDemand` (the default) they return only after a new inspection run, so set `OnRegistration` on hosts that should be re-inspected after cleaning. Because a never-inspected or wiped GPU host has no labels either, `DoesNotExist` cannot keep machines off GPU hosts: select GPU hosts with `Exists` and enforce minimums with `hardwareRequirements.pciDevices`. The label value is the device count, but selectors cannot compare numbers, so "at least 4 GPUs" stays in `hardwareRequirements.pciDevices` (`minCount: 4`). A label change, from a new report or a ConfigMap edit, changes which hosts the next claim matches; it never releases a host that is already claimed, because `hostSelector` is evaluated only at claim time.
+
 - **`Machine.spec.failureDomain`** — CAPI's placement. `Beskar7Cluster` publishes failure domains from the `topology.kubernetes.io/zone` label on hosts; when CAPI assigns a Machine to one, the claim only considers hosts carrying that zone label.
 
 Placement applies to a **fresh claim only**: a host the machine already holds is never re-evaluated, so labelling or relabelling hosts moves future claims, not running nodes. By default `hardwareRequirements` does **not** steer the claim — it is validated after inspection, and a mismatch is terminal — so on a mixed inventory use a selector to land on the right class of host in the first place, or opt in to [claim-time matching](#matching-hardware-at-claim-hardwarerequirementsmatchat-claim).
@@ -486,6 +497,9 @@ A report that lists no PCI devices fails every entry with `report lists no PCI d
 the hardware: the inspector is older than `v5.1`, could not read the devices, or sent a list that breaks the contract.
 In the last case the message adds why the list was discarded, and so does
 `PhysicalHost.status.inspectionReport.pciDevicesError`.
+
+The same report also sets readable GPU labels on the host (for example `pci.beskar7.infrastructure.cluster.x-k8s.io/nvidia-h100: "2"`),
+so `hostSelector` can use `operator: Exists` instead of raw IDs. See [PhysicalHost PCI device labels](physicalhost.md#pci-device-labels).
 
 ## Example
 

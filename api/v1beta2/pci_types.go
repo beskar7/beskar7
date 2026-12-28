@@ -16,6 +16,9 @@ limitations under the License.
 
 package v1beta2
 
+// PCILabelPrefix is the prefix of labels the PCI label reconciler sets on inspected PhysicalHosts.
+const PCILabelPrefix = "pci.beskar7.infrastructure.cluster.x-k8s.io/"
+
 // PCIDevice is one PCI function from the inspection report, with the raw IDs the kernel reads from the device.
 type PCIDevice struct {
 	// Address is the PCI address in sysfs form, "domain:bus:device.function", such as "0000:17:00.0".

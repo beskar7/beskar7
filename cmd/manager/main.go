@@ -34,7 +34,6 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -94,6 +93,7 @@ func main() {
 	var bmcProxyRaw string
 	var enableNodeProviderID bool
 	var enableHostPools bool
+	var pciLabelConfigMapRaw string
 	var cleaningImageURL string
 	var cleaningTimeout time.Duration
 	var onboardingTimeout time.Duration
@@ -213,6 +213,11 @@ func main() {
 			"PhysicalHostPool (spec.poolRef). Needs the PhysicalHostPool CRD and the host pool "+
 			"ClusterRole (read pools and namespaces cluster-wide). Off (the default) watches neither, "+
 			"and every claim stays in the machine's own namespace. Rejected with --controllers=none.")
+	flag.StringVar(&pciLabelConfigMapRaw, "pci-label-configmap", defaultPCILabelConfigMap,
+		"Namespace/name of the ConfigMap mapping vendorID-deviceID to readable GPU label names. "+
+			"The manager sets pci.beskar7.infrastructure.cluster.x-k8s.io/<name> count labels on "+
+			"inspected PhysicalHosts and recomputes them when reports or the ConfigMap change. "+
+			"Empty disables the PCI label reconciler.")
 
 	// Default to production-safe zap config: structured JSON output, no stack
 	// traces below Error, level-based encoding. Operators who want
@@ -261,6 +266,11 @@ func main() {
 		setupLog.Error(err, "invalid --bmc-proxy")
 		os.Exit(1)
 	}
+	pciLabelConfigMap, err := parsePCILabelConfigMap(pciLabelConfigMapRaw)
+	if err != nil {
+		setupLog.Error(err, "invalid --pci-label-configmap")
+		os.Exit(1)
+	}
 
 	if maxConcurrentReconciles < 1 {
 		setupLog.Info("--max-concurrent-reconciles below 1; using the default",
@@ -280,6 +290,7 @@ func main() {
 		enableNodeProviderID:    enableNodeProviderID,
 		enableHostPools:         enableHostPools,
 		watchNamespaces:         watchNamespaces,
+		pciLabelConfigMap:       pciLabelConfigMap,
 		inspectionTimeout:       inspectionTimeout,
 		deploymentTimeout:       deploymentTimeout,
 		maxConcurrentReconciles: maxConcurrentReconciles,
@@ -354,11 +365,7 @@ func main() {
 	// avoid setting DefaultNamespaces in that case so we don't accidentally lock
 	// the cache to an empty map (which would cache nothing).
 	if len(watchNamespaces) > 0 {
-		defaultNamespaces := make(map[string]cache.Config, len(watchNamespaces))
-		for _, ns := range watchNamespaces {
-			defaultNamespaces[ns] = cache.Config{}
-		}
-		managerOpts.Cache = cache.Options{DefaultNamespaces: defaultNamespaces}
+		managerOpts.Cache = cfg.cacheOptions()
 		setupLog.Info("Scoping informers to namespaces", "namespaces", watchNamespaces)
 	}
 
@@ -538,6 +545,17 @@ func setupControllers(mgr ctrl.Manager, cfg managerConfig) error {
 		return fmt.Errorf("unable to add the state metrics collector: %w", err)
 	}
 
+	if cfg.pciLabels() {
+		if err := (&controllers.PhysicalHostPCILabelReconciler{
+			Client:                  mgr.GetClient(),
+			Log:                     ctrl.Log.WithName("controllers").WithName("PhysicalHostPCILabel"),
+			Recorder:                mgr.GetEventRecorder("beskar7-pci-label-controller"),
+			LabelConfigMap:          cfg.pciLabelConfigMap,
+			MaxConcurrentReconciles: cfg.maxConcurrentReconciles,
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("unable to create controller %s: %w", "PhysicalHostPCILabel", err)
+		}
+	}
 	if cfg.hostPools() {
 		if err := (&controllers.PhysicalHostPoolReconciler{
 			Client:                  mgr.GetClient(),

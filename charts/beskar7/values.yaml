@@ -189,6 +189,23 @@ nodeProviderID:
 hostPools:
   enabled: false
 
+# Readable GPU names on inspected PhysicalHosts (#501). The manager labels a
+# host with pci.beskar7.infrastructure.cluster.x-k8s.io/<name>: "<count>" for
+# each GPU or accelerator PCI function whose lowercase vendorID-deviceID
+# key appears below (ConfigMap keys cannot contain ':'). Only display (class 03) and accelerator (class 12) functions
+# are labeled, and only hosts that already have an inspection report.
+#
+# The default map lives in files/pci-device-names.yaml and is refreshed from
+# hack/scripts/pci-device-families.tsv with `make sync-chart-cm-devices`.
+# Override deviceNames with a map to replace it, or set `{}` for an empty
+# ConfigMap; values must be valid Kubernetes label names (max 63 characters).
+# Invalid entries are skipped and reported with a Warning event on the
+# ConfigMap. The controller reloads labels when this ConfigMap changes, but
+# hostSelector is evaluated only when a Beskar7Machine claims a host.
+# See docs/beskar7machine.md and docs/physicalhost.md.
+pciLabels:
+  deviceNames: null
+
 # Disk cleaning of released hosts (PhysicalHost spec.cleaning.mode: Metadata).
 cleaning:
   # HTTP(S) base URL serving the inspector vmlinuz and initrd.img a released host

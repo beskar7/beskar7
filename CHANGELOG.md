@@ -8,6 +8,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Added
 
+- **Readable GPU labels on inspected hosts (#501).** `PhysicalHostPCILabelReconciler` sets
+  `pci.beskar7.infrastructure.cluster.x-k8s.io/<name>: "<count>"` on inspected `PhysicalHost`s from the
+  `capb7-system/capb7-pci-device-names` ConfigMap (`--pci-label-configmap`), so `hostSelector` can pick GPU hosts without
+  hex IDs. The chart ships the default device list (`pciLabels.deviceNames` overrides it), and `make sync-chart-cm-devices`
+  refreshes it. Cleaning drops the inspection report and the labels with it, so set `spec.inspection.policy: OnRegistration`
+  if hosts should be re-inspected after cleaning; `DoesNotExist` also matches never-inspected and wiped GPU hosts. With
+  `--watch-namespaces`, hand-maintained namespaced Roles need `get`/`list`/`watch` on `configmaps` in the manager's
+  namespace. See [PCI device labels](docs/physicalhost.md#pci-device-labels).
 - **The Helm chart creates a metrics Service and a ServiceMonitor (#435).** `monitoring.enabled`, on by default, creates
   the `<fullname>-metrics` Service on `:8443`; `monitoring.serviceMonitor.enabled` adds a Prometheus Operator
   `ServiceMonitor` for it. The chart had these values but no template read them. **If you made your own Service and

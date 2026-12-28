@@ -125,6 +125,15 @@ Beskar7 need `v5.1` and `v5.2` (inspector v0.9.0 or later). Onboarding runs need
 (inspector v0.6.0 or later) and cleaning runs `v4.4` (v0.5.1 or later). See
 `docs/inspector-contract.md` §14.
 
+## `v0.17.0` → `v0.18.0`: readable GPU labels on inspected hosts
+
+`PhysicalHostPCILabelReconciler` is on by default and reads the PCI label ConfigMap (`--pci-label-configmap`, Helm
+`pciLabels.deviceNames`) from the namespace the manager runs in. With `--watch-namespaces`, the chart's per-namespace
+Roles and `config/rbac/namespace-scoped/leader-election-role.yaml` now include `get`, `list` and `watch` on
+`configmaps` in the operator's own namespace. **If you maintain the manager's namespaced Roles by hand**, add that rule
+before upgrading: without it the cache cannot sync and the manager fails at startup. Pass `--pci-label-configmap=""` to
+disable the reconciler, or point it at another namespace and grant ConfigMap access there.
+
 ## `v0.16.1` to `v0.17.0`: contract `v5.2`, first boot started by Beskar7
 
 Apply the CRDs before the controller, as in [Before you start](#before-you-start). `Beskar7Machine` and

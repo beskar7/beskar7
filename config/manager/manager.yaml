@@ -41,6 +41,7 @@ spec:
         args:
         - --leader-elect
         - --enable-webhook=true
+        - --pci-label-configmap=capb7-system/capb7-pci-device-names
         - --metrics-bind-address=:8443
         - --health-probe-bind-address=:8081
         # clusterctl variable (drone/envsubst syntax): `clusterctl init` resolves

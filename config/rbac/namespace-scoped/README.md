@@ -12,11 +12,18 @@ install overlay of their own that references this dir (see
 
 | File | Purpose |
 |---|---|
-| `leader-election-role.yaml` | `Role` + `RoleBinding` in `capb7-system` for leader-election `Lease` access and operator-side `Event` creation. Leases live where the operator runs, not where its watched CRs live. |
+| `leader-election-role.yaml` | `Role` + `RoleBinding` in `capb7-system` for leader-election `Lease` access, operator-side `Event` creation, and `get`/`list`/`watch` on `configmaps` for the PCI label ConfigMap (`--pci-label-configmap`). The lease and that ConfigMap live where the operator runs, not where its watched CRs live. |
 | `watch-role.template.yaml` | **Template** for the per-namespace `Role` + `RoleBinding`. Not included in `kustomization.yaml`. Copy and patch the `namespace:` fields once per watched namespace. |
 | `kustomization.yaml` | Resource list — references everything except `watch-role.template.yaml`. Sets no `namespace:` (see [Why there is no `namespace:`](#why-there-is-no-namespace)). |
 
 ## Usage
+
+If you maintain these namespaced Roles by hand, add the ConfigMap rule from
+`leader-election-role.yaml` (`get`, `list`, `watch` on `configmaps` in the
+operator's namespace) before upgrading: the manager reads the PCI label
+ConfigMap there, and the cache fails to sync at startup without it. Pass
+`--pci-label-configmap=""` to disable the reconciler, or point it at another
+namespace and grant access there.
 
 For each namespace the manager should reconcile in:
 

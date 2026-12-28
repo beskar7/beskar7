@@ -19,6 +19,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"sort"
@@ -27,8 +28,16 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+const (
+	defaultPCILabelConfigMapNamespace = "capb7-system"
+	defaultPCILabelConfigMapName      = "capb7-pci-device-names"
+	defaultPCILabelConfigMap          = defaultPCILabelConfigMapNamespace + "/" + defaultPCILabelConfigMapName
 )
 
 // parseWatchNamespaces parses a --watch-namespaces flag value into a
@@ -47,7 +56,7 @@ func parseWatchNamespaces(raw string) []string {
 	}
 
 	seen := make(map[string]struct{})
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		ns := strings.TrimSpace(part)
 		if ns == "" {
 			continue
@@ -85,6 +94,28 @@ func resolveWatchNamespaces(namespace, watchNamespaces string) ([]string, error)
 		return nil, fmt.Errorf("invalid --namespace %q: %s", namespace, strings.Join(errs, "; "))
 	}
 	return []string{namespace}, nil
+}
+
+// parsePCILabelConfigMap parses a <namespace>/<name> --pci-label-configmap value.
+func parsePCILabelConfigMap(raw string) (types.NamespacedName, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return types.NamespacedName{}, nil
+	}
+	parts := strings.Split(raw, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return types.NamespacedName{}, fmt.Errorf(
+			"invalid --pci-label-configmap %q: expected <namespace>/<name>", raw)
+	}
+	if errs := validation.IsDNS1123Label(parts[0]); len(errs) > 0 {
+		return types.NamespacedName{}, fmt.Errorf(
+			"invalid --pci-label-configmap namespace %q: %s", parts[0], strings.Join(errs, "; "))
+	}
+	if errs := validation.IsDNS1123Subdomain(parts[1]); len(errs) > 0 {
+		return types.NamespacedName{}, fmt.Errorf(
+			"invalid --pci-label-configmap name %q: %s", parts[1], strings.Join(errs, "; "))
+	}
+	return types.NamespacedName{Namespace: parts[0], Name: parts[1]}, nil
 }
 
 // parseBMCProxy parses a --bmc-proxy flag value: the one proxy every BMC
@@ -195,7 +226,8 @@ type managerConfig struct {
 	// enableHostPools is --enable-host-pools; without it no claim crosses a namespace.
 	enableHostPools bool
 	// watchNamespaces is the resolved --namespace/--watch-namespaces set the cache is scoped to; empty means all.
-	watchNamespaces []string
+	watchNamespaces   []string
+	pciLabelConfigMap types.NamespacedName
 
 	bootstrapURLBase  string
 	inspectionPort    int
@@ -219,6 +251,34 @@ type managerConfig struct {
 // --namespace or --watch-namespaces reads them cluster-wide.
 func (c managerConfig) hostPools() bool {
 	return c.enableHostPools && c.controllers == controllersAll
+}
+
+// pciLabels reports whether the PCI label reconciler is registered.
+func (c managerConfig) pciLabels() bool {
+	return c.controllers == controllersAll && c.pciLabelConfigMap.Name != ""
+}
+
+// cacheOptions scopes informers to watchNamespaces and keeps the PCI label
+// ConfigMap namespace visible when it sits outside the watched namespaces.
+func (c managerConfig) cacheOptions() cache.Options {
+	if len(c.watchNamespaces) == 0 {
+		return cache.Options{}
+	}
+	defaultNamespaces := make(map[string]cache.Config, len(c.watchNamespaces))
+	for _, ns := range c.watchNamespaces {
+		defaultNamespaces[ns] = cache.Config{}
+	}
+	opts := cache.Options{DefaultNamespaces: defaultNamespaces}
+	if !c.pciLabels() {
+		return opts
+	}
+	configMapNamespaces := make(map[string]cache.Config, len(defaultNamespaces)+1)
+	maps.Copy(configMapNamespaces, defaultNamespaces)
+	configMapNamespaces[c.pciLabelConfigMap.Namespace] = cache.Config{}
+	opts.ByObject = map[client.Object]cache.ByObject{
+		&corev1.ConfigMap{}: {Namespaces: configMapNamespaces},
+	}
+	return opts
 }
 
 // validate rejects flag combinations that contradict each other. It runs

@@ -96,7 +96,7 @@ The Helm chart variant is identical apart from name templating; the chart does n
 
 When `watchNamespaces` is set, the chart and kustomize variants both generate two pieces, and no cluster-scoped role for the manager's reconcile permissions:
 
-1. **Leader-election `Role` + `RoleBinding`** in the operator's own namespace (`capb7-system` by default) covering `coordination.k8s.io/leases` (the leader-election lease) and operator-side `events` creation. The lease lives where the operator runs, regardless of which namespaces it watches.
+1. **Leader-election `Role` + `RoleBinding`** in the operator's own namespace (`capb7-system` by default) covering `coordination.k8s.io/leases` (the leader-election lease), operator-side `events` creation, and `get`/`list`/`watch` on ConfigMaps for the PCI label ConfigMap that lives where the operator runs. The lease and that default ConfigMap live where the operator runs, regardless of which namespaces it watches; when `--pci-label-configmap` points to another namespace, grant the same ConfigMap access there.
 2. **Watch `Role` + `RoleBinding`** in each listed namespace covering everything the controller needs to reconcile a Beskar7 CR there: `Secrets`, `ConfigMaps`, `Events`, the Beskar7 CRDs, the CAPI `Machine` / `Cluster` reads.
 
 The manager's `--watch-namespaces` flag must list the same namespaces — otherwise the controller-runtime cache will try to watch namespaces it has no RBAC for and the manager will fail at startup. For a single namespace, `--namespace=<ns>` (the flag the Cluster API provider contract requires) is equivalent to `--watch-namespaces=<ns>`; the two flags are mutually exclusive.
@@ -204,6 +204,7 @@ The manager pod does not need to be restarted between steps 2 and 4 — Kubernet
 | Controller | What it accesses | Why |
 |---|---|---|
 | `PhysicalHostReconciler` | `physicalhosts`, `physicalhosts/status`, `physicalhosts/finalizers`, `secrets` (get + list/watch via informer), `configmaps` (get + create/delete/patch/update + list/watch via informer), `events` (core and `events.k8s.io`) | Manage the host's lifecycle, fetch BMC credentials, consume the inspection-result ConfigMap (handoff from the inspection HTTP handler). |
+| `PhysicalHostPCILabelReconciler` | `physicalhosts` (get + list/watch via informer + patch), `configmaps` (get + list/watch via informer), `events` (`events.k8s.io`) | Recompute readable GPU labels on inspected hosts from the inspection report and the PCI label ConfigMap. |
 | `Beskar7MachineReconciler` | `beskar7machines`, `beskar7machines/status`, `beskar7machines/finalizers`, `physicalhosts` (get + patch), `secrets` (get + create/update/patch/delete), `machines` / `machines/status` (read), `cluster.x-k8s.io` resources (read) | Claim a host, read bootstrap data, mint per-host token Secret, walk to owner Machine. |
 | `Beskar7ClusterReconciler` | `beskar7clusters`, `beskar7clusters/status`, `beskar7clusters/finalizers`, `clusters` / `clusters/status` (read; also watched, so a Cluster edit wakes the reconciler), `clusters` (patch, only the `set-node-provider-id` annotation), `physicalhosts` (read for failure-domain discovery) | Mirror the control-plane endpoint already set on `Cluster` or `Beskar7Cluster` spec, mirror `spec.setNodeProviderID` onto the `Cluster`, and discover failure domains. |
 
@@ -213,6 +214,8 @@ In the **cluster-wide topology** (default), two resources have cluster-wide `lis
 
 - **Secrets**: required by the controller-runtime informer registered by `PhysicalHostReconciler` to trigger reconciles on credential rotation. The data path of every controller fetches Secrets by name only; the cluster-wide scope is for the watch only.
 - **ConfigMaps**: required by the controller-runtime cache to populate the informer used by the inspection HTTP handler's `CreateOrUpdate` of the per-host inspection-result ConfigMap. Without `list, watch` the reflector loops on `configmaps is forbidden` and the first POST stalls waiting for an initial sync.
+
+The PCI label reconciler also watches the PCI label ConfigMap. With `--watch-namespaces`, the cache scopes ConfigMaps to the watched namespaces plus the PCI label ConfigMap's namespace, and the leader-election Role grants read access in the operator's namespace for the default one.
 
 In the **namespace-scoped topology**, both scopes are tightened to per-namespace, and the manager's reconcile permissions are all namespaced. Two sets of cluster-scoped rules remain: the metrics ClusterRoles, and, only with `hostPools.enabled`, the host pool ClusterRole (`PhysicalHostPool` objects and namespaces are cluster-scoped, so per-namespace Roles cannot grant them; see [PhysicalHostPool](../physicalhostpool.md)). (Earlier releases also granted cluster-wide read on `clusterroles` and `clusterrolebindings` from a leftover kubebuilder marker that nothing used; it is gone.)
 
