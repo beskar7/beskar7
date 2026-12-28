@@ -115,7 +115,7 @@ jobs:
 
     - name: Scan ${{ matrix.image.name }} with OSV-Scanner
       id: scan
-      uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+      uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
       continue-on-error: true # any non-zero exit; "Fail on scan result" below acts on it after the reports
       with:
         scan-args: |-
@@ -128,7 +128,7 @@ jobs:
           --output=osv-image-results.json
 
     - name: Convert the ${{ matrix.image.name }} scan to SARIF
-      uses: google/osv-scanner-action/osv-reporter-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+      uses: google/osv-scanner-action/osv-reporter-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
       with:
         scan-args: |-
           --new=osv-image-results.json
@@ -143,7 +143,7 @@ jobs:
         category: osv-scanner-release-${{ matrix.image.name }}
 
     - name: Write the human-readable ${{ matrix.image.name }} report
-      uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+      uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
       continue-on-error: true
       with:
         scan-args: |-
@@ -537,7 +537,7 @@ jobs:
         echo "All three container images are signed with keyless cosign. The manager image also carries a signed SPDX SBOM attestation, and the same SBOM is attached to this release as \`sbom.spdx.json\`. \`checksums.txt\` lists the SHA-256 sums of the manifests, metadata and templates, and is signed with keyless cosign (\`checksums.txt.cosign.bundle\`). [docs/installation.md](https://github.com/beskar7/beskar7/blob/${{ github.ref_name }}/docs/installation.md#verify-release-artifacts-supply-chain) has the verification commands." >> release-notes.md
         
     - name: Create Release
-      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+      uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
       with:
         name: Beskar7 ${{ github.ref_name }}
         body_path: release-notes.md
