@@ -1,6 +1,6 @@
 # Beskar7 Controller ↔ Inspector Contract
 
-**Contract version: `v5.3`**
+**Contract version: `v5.4`**
 
 > The wire contract was **frozen** as of `v0.4.0`. Within a major line, changes
 > MUST be additive and backward-compatible, as specified in
@@ -19,6 +19,18 @@ ramdisk (`beskar7-inspector`). Both repositories pin to a contract version; a
 change to the wire format, auth, endpoints, or cmdline parameters is a contract
 version bump and requires updating this document and the golden fixture
 (see [Versioning and anti-drift](#10-versioning-and-anti-drift)).
+
+> **v5.4 in one line:** four optional `beskar7.disk-*` parameters (section 5.1,
+> #334) describe the target disk by size, type and model instead of naming it,
+> so one `Beskar7MachineTemplate` fits hosts whose disks have different names.
+> The inspector takes the smallest eligible disk that matches all of them and
+> writes to no other. The controller checks the reported `targetDisk` against
+> the same rules before the host is `Deploying`, so `/bootstrap` stays closed
+> after a miss. Additive: without the parameters the selection is unchanged,
+> and an older inspector ignores them and is caught by that check (section 6).
+> **No endpoint or report field added.** The controller side
+> (`hardwareRequirements.targetDisk`, the render and the check) is not
+> implemented yet.
 
 > **v5.3 in one line:** `beskar7.target` may be an `oci://` reference to a raw
 > disk image stored in chunks in an OCI registry (§8.3, #372), so a host downloads
@@ -391,7 +403,7 @@ boots the inspector image with the §5 parameters on the kernel cmdline:
 
 ```ipxe
 #!ipxe
-kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.layout=generic beskar7.hostname={machine}] [beskar7.disk={disk}] [beskar7.ip={ip}] [BOOTIF={01-mac}] loglevel=5 [console={c} ...]
+kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.layout=generic beskar7.hostname={machine}] [beskar7.disk={disk} | beskar7.disk-min-gb={n} beskar7.disk-max-gb={n} beskar7.disk-type={type} beskar7.disk-model={model}] [beskar7.ip={ip}] [BOOTIF={01-mac}] loglevel=5 [console={c} ...]
 initrd {InspectionImageURL}/initrd.img
 boot
 ```
@@ -452,6 +464,12 @@ gatewayed winner on a multi-NIC host (§8.2).
   `Machine` that owns the `Beskar7Machine`: the workload Node must carry that
   name for the controller to find it (§9.5). A `Generic` machine without an
   owner `Machine` gets the opaque failure.
+- `beskar7.disk-min-gb`, `beskar7.disk-max-gb`, `beskar7.disk-type` and
+  `beskar7.disk-model` (v5.4, section 5.1) take the place of `beskar7.disk`, in
+  that order, one for each field the machine sets in
+  `spec.hardwareRequirements.targetDisk`. They are never rendered together with
+  `beskar7.disk`. An invalid value fails the render with the opaque `404`, like
+  an invalid `beskar7.disk`. Not implemented yet.
 - The script boots the inspector image directly; it does NOT chainload another
   iPXE script (the per-host script IS this response).
 
@@ -670,7 +688,8 @@ deployment-timeout.
   The report is honoured on a host that is:
   - `StateDeploying`;
   - claimed and still `StateInspecting`: an inspector that found no target disk
-    (§9.1 step 2) reports that right after its inspection report, before it
+    (§9.1 step 2), or was given invalid `beskar7.disk-*` parameters (v5.4,
+    section 5.1), reports that right after its inspection report, before it
     polls `/bootstrap`. An instance from before the accepted report gate (§4.3)
     also serves `/bootstrap` early, so a deploy step can fail before the
     controller has validated the inspection report. The failure report is kept
@@ -812,11 +831,15 @@ these from `/proc/cmdline`.
 | `beskar7.layout` | no (v5) | How the per-host data lands on the target disk. **Absent** means `kairos`: the `COS_OEM` inject of §9.1 step 5. `generic` means the `CIDATA` config drive of §9.5. Rendered right after `beskar7.ca`, and only as `generic` (from `Beskar7Machine.Spec.TargetImageLayout: Generic`); the controller never renders `kairos`, which the inspector MUST accept as the same as absent. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A `v4.x` inspector ignores the parameter, which is why `/bootstrap` gates a `Generic` machine on the reported `contractVersion` (§4.3). Not rendered with `beskar7.mode`. Non-secret. |
 | `beskar7.hostname` | with `beskar7.layout=generic` (v5) | The name of the Cluster API `Machine` that owns the `Beskar7Machine`, rendered right after `beskar7.layout=generic` and never without it. The inspector writes it as `local-hostname` in the config drive's `meta-data` (§9.5), so the installed OS names itself, and its Node, after the `Machine`. A single DNS label (`[a-z0-9-]`, at most 63 characters): cloud-init would use only the first label of a dotted name, and the controller finds the Node by the full `Machine` name. An inspector given `beskar7.layout=generic` without it MUST fail closed like an unknown layout. The controller refuses a `Generic` machine whose `Machine` name is not such a label before it claims a host (§9.5). Non-secret. |
 | `beskar7.disk` | no | Operator override pinning the target disk — a device path (`/dev/nvme0n1`, or a `/dev/disk/by-id/...` or `/dev/disk/by-path/...` link) or a kernel name (`sda`). The beskar7-inspector initramfs has no udev, so nothing creates those links in it. Since `v0.9.0` that inspector computes the names udev gives each disk from sysfs instead, and takes the disk with exactly the pinned name; a name that no disk or several disks have aborts the run. Up to `v0.8.0` a pin by link fails as missing (§10.2, #350). When **absent**, the inspector auto-selects the smallest eligible disk (§9.1 step 2). When **present**, the inspector MUST resolve it once to its canonical whole-disk kernel device (`/dev/<kname>`, following any `by-id`/`by-path` symlink) and thereafter use *that resolved node* for both validation and the write, so the device validated is the device written (no TOCTOU re-lookup). It MUST use exactly that device and MUST abort — never silently falling back to auto-selection (a wrong pin fails loudly) — if the device is missing, not a block device, **not a whole disk** (a partition, `dm`/loop, or other non-whole-disk node), removable, read-only, **backs the running ramdisk**, or is smaller than the image. The image's size is known only once it streams, so that last check is the §8.1 size bound: the write is capped at the pinned disk's capacity, and an image that does not fit aborts as a size-limit breach. Sourced from the optional `Beskar7Machine.Spec.TargetDisk` field, rendered by `/boot` after `beskar7.ca` when set. Non-secret. |
-| `beskar7.mode` | no (v4.4) | `clean` on a cleaning boot (§4.1, §9.3), or `inspect` on an onboarding boot (v4.5; §4.1, §9.4). **Absent** means a provisioning run, as before v4.4. A cleaning or inspect boot carries none of `beskar7.target`, `beskar7.target-digest`, `beskar7.provider-id`, `beskar7.disk`, `beskar7.ip`, `beskar7.layout` (v5), `beskar7.hostname` (v5) or `beskar7.handoff` (v5.2), so the inspector MUST NOT require them in either mode, and MUST NOT act on them if present. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A v4.4 inspector therefore refuses `inspect`. Non-secret. |
+| `beskar7.disk-min-gb` | no (v5.4) | Smallest allowed size of the target disk, in the report's `sizeGB`, inclusive. Section 5.1. Non-secret. |
+| `beskar7.disk-max-gb` | no (v5.4) | Largest allowed size of the target disk, in the report's `sizeGB`, inclusive. Section 5.1. Non-secret. |
+| `beskar7.disk-type` | no (v5.4) | Type of the target disk: `HDD`, `SSD` or `NVMe`. Section 5.1. Non-secret. |
+| `beskar7.disk-model` | no (v5.4) | Model of the target disk, percent-encoded, with `*` as the only wildcard. Section 5.1. Non-secret. |
+| `beskar7.mode` | no (v4.4) | `clean` on a cleaning boot (§4.1, §9.3), or `inspect` on an onboarding boot (v4.5; §4.1, §9.4). **Absent** means a provisioning run, as before v4.4. A cleaning or inspect boot carries none of `beskar7.target`, `beskar7.target-digest`, `beskar7.provider-id`, `beskar7.disk`, `beskar7.disk-*` (v5.4), `beskar7.ip`, `beskar7.layout` (v5), `beskar7.hostname` (v5) or `beskar7.handoff` (v5.2), so the inspector MUST NOT require them in either mode, and MUST NOT act on them if present. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A v4.4 inspector therefore refuses `inspect`. Non-secret. |
 | `beskar7.timeout` | no | Inspector-side overall timeout (seconds). The controller does not render it today. |
 | `beskar7.debug` | no | `true` asks for verbose console logging. The log format is not part of the contract, and the inspector has no shell to drop to. The controller does not render it today. |
 | `BOOTIF` | no | The provisioning NIC's MAC in the pxelinux/iPXE form `01-aa-bb-cc-dd-ee-ff` (a `01` hardware-type prefix + the MAC with dashes). **Not** a `beskar7.*` key — it is the established netboot convention. `/boot` renders it from a `?mac=<mac>` query the operator's first-stage iPXE appends (e.g. `${net0/mac}`); see §4.1, §8.2. The inspector DHCP-configures the matching interface. **Absent** → a single-NIC host uses its one NIC; a multi-NIC host DHCP-races all links and applies the gatewayed winner (§8.2). `BOOTIF` is the deterministic pin and is the way to select a specific network. Non-secret. |
-| `beskar7.ip` | no | Static-network override for DHCP-less / VLAN-pinned provisioning networks. Format: kernel `ip=` subset `<ip>::[<gw>]:<mask>[:<dns>]` where `<ip>` is a dotted IPv4, `<gw>` is an optional dotted IPv4 gateway (omit for a gateway-less net), `<mask>` is a dotted IPv4 netmask or a bare CIDR prefix-length integer (`0`–`32`), and `<dns>` is an optional dotted IPv4 resolver. Sourced from the optional `Beskar7Machine.Spec.StaticIP` field; rendered by `/boot` after `beskar7.disk` (or after `beskar7.ca` when `beskar7.disk` is absent) when set, and omitted entirely when absent. When `beskar7.ip` is present, the inspector configures the selected provisioning NIC statically and **skips DHCP**. The inspector selects the NIC by `BOOTIF` (when present); a multi-NIC host with `beskar7.ip` but no `BOOTIF` is rejected by the inspector (§8.2). Non-secret. |
+| `beskar7.ip` | no | Static-network override for DHCP-less / VLAN-pinned provisioning networks. Format: kernel `ip=` subset `<ip>::[<gw>]:<mask>[:<dns>]` where `<ip>` is a dotted IPv4, `<gw>` is an optional dotted IPv4 gateway (omit for a gateway-less net), `<mask>` is a dotted IPv4 netmask or a bare CIDR prefix-length integer (`0`–`32`), and `<dns>` is an optional dotted IPv4 resolver. Sourced from the optional `Beskar7Machine.Spec.StaticIP` field; rendered by `/boot` after `beskar7.disk` or the `beskar7.disk-*` parameters (or after `beskar7.ca` when there are none) when set, and omitted entirely when absent. When `beskar7.ip` is present, the inspector configures the selected provisioning NIC statically and **skips DHCP**. The inspector selects the NIC by `BOOTIF` (when present); a multi-NIC host with `beskar7.ip` but no `BOOTIF` is rejected by the inspector (§8.2). Non-secret. |
 | `console` | no | The kernel's own console parameter, **not** a `beskar7.*` key, so the inspector does not parse it; the kernel does. One `console=` per entry of the optional `PhysicalHost.spec.inspector.console` (at most 4, e.g. `console=tty0 console=ttyS0,115200n8`), rendered last on the kernel line of every boot (a claim's, a cleaning and an inspect boot), in the order given, so the last one is `/dev/console`. The kernel writes its messages to every console listed; the order only decides where an inspector's stdout goes, which matters for one that does not write to every active console itself. Absent, the kernel uses its default console, usually VGA only, and a serial console shows nothing after iPXE. Each value matches `^[A-Za-z][A-Za-z0-9]{0,15}(,[0-9]{1,7}([noe][5-8]?r?)?)?$`, checked by the CRD and again by `/boot` before rendering (SEC-7): an invalid value fails the render with the opaque `404`. Non-secret. |
 | `loglevel` | no | The kernel's own console log level, **not** a `beskar7.*` key, so the inspector does not parse it. Always rendered as `loglevel=5`, after every other parameter but `console=`, on every boot, with or without `console=`. The kernel prints a message on a console only when its level is below `loglevel`, so `5` keeps the notice-level (5) `Kernel command line:` print, which carries `beskar7.token`, off every console: VGA, serial and a BMC's virtual KVM, any of which can be recorded. Warnings (4) and worse still show, such as a driver's `Direct firmware load for ... failed`. The line stays in the kernel's ring buffer. It does not filter the inspector's own lines, which the inspector writes to the console devices directly. Non-secret. |
 
@@ -826,6 +849,62 @@ inspector MUST NOT persist the cmdline to durable logs. The bearer token cannot
 leak into the provisioned OS's persistent `/proc/cmdline` — v2 reboots via host
 firmware (§9), so the target OS boots with its own cmdline carrying no `beskar7.*`
 parameters.
+
+### 5.1 Target disk requirements (v5.4)
+
+Four optional parameters describe the target disk of a provisioning run:
+
+```
+beskar7.disk-min-gb=400 beskar7.disk-max-gb=2000 beskar7.disk-type=NVMe beskar7.disk-model=ACME%20SSD*
+```
+
+They come from `Beskar7Machine.spec.hardwareRequirements.targetDisk` (not
+implemented yet). A field that is not set renders no parameter.
+
+**Matching.** A disk matches when it meets every parameter present. Both sides
+compare the values of the disk's `disks[]` entry exactly as the report carries
+them (section 6):
+
+- `beskar7.disk-min-gb`, `beskar7.disk-max-gb`: compared with `sizeGB`, both
+  ends included. `sizeGB` is whole decimal GB, rounded down. The inspector MUST
+  NOT compare bytes: a "2 TB" disk of 2,000,398,934,016 bytes reports `2000`
+  and meets `beskar7.disk-max-gb=2000`.
+- `beskar7.disk-type`: equal to `type`, case included.
+- `beskar7.disk-model`: matched against the whole `model`, case included. Each
+  `*` stands for any run of characters, an empty one too. Every other character
+  stands for itself: there is no `?`, no `[...]` and no escape.
+
+**Encoding of the model.** The controller writes every byte outside
+`A-Z a-z 0-9 . _ - *` as `%XX` with upper-case hex digits, so a space is `%20`
+and `%` is `%25`. The inspector splits the command line on whitespace, decodes
+the value once, and only then reads the wildcards. `%2A` is therefore a wildcard
+like a plain `*`.
+
+**Valid values:**
+
+| Parameter | Valid value |
+|---|---|
+| `beskar7.disk-min-gb`, `beskar7.disk-max-gb` | decimal digits only, 1 to 2147483647; the minimum is not above the maximum |
+| `beskar7.disk-type` | `HDD`, `SSD` or `NVMe` |
+| `beskar7.disk-model` | 1 to 64 printable ASCII characters (`0x20` to `0x7E`) after decoding; each `%` is followed by two hex digits |
+
+The parameters are invalid as a set when any value is invalid or empty, when one
+of them is given twice with different values, or when any of them comes together
+with `beskar7.disk`.
+
+**Invalid parameters.** The inspector MUST NOT ignore an invalid parameter or
+fall back to the smallest disk. It selects no disk and goes on as if none
+matched (section 9.1 step 2): the report goes out without `targetDisk`, then
+`/provision-failed` (section 4.5) with the reason `invalid target disk
+requirements`. An unknown `beskar7.layout` stops the inspector before it calls
+any endpoint, and that run ends only on the inspection timeout. Here the report
+lets the controller fail the machine at once. The controller also validates the
+values before it renders them.
+
+With `beskar7.mode` the inspector ignores all four, valid or not (section 5).
+
+`test/contract/golden_disk_match.json` lists requirements, disks and whether
+they match. The matchers of both repositories MUST agree with it.
 
 ---
 
@@ -890,7 +969,9 @@ a provisioning run and in inspect mode, and omits any it cannot determine:
   machine pins a disk), it is the pin as resolved; when it is not (every
   inspect-mode run, and a provisioning run without a pin), it is the
   auto-selected smallest eligible disk, the one a claim without a pin would
-  write. Selection happens before the image size is known (§9.1 step 2), so
+  write. With `beskar7.disk-*` (v5.4, section 5.1) it is the smallest eligible
+  disk that matches them, and it is omitted when none does. Selection happens
+  before the image size is known (§9.1 step 2), so
   `targetDisk` says nothing about whether a given image fits. Omitted when no
   disk qualifies; in inspect mode that is not a failure, and the report is
   still posted.
@@ -980,6 +1061,24 @@ otherwise.
 > §6.1 (`controllers/inspection_pci.go`), records it in
 > `status.inspectionReport.pciDevices`, and matches
 > `hardwareRequirements.pciDevices` against it (`controllers/hardware_pci.go`).
+
+**`targetDisk` and disk requirements (v5.4, not implemented yet).** For a machine
+with `spec.hardwareRequirements.targetDisk` the controller finds the `disks[]`
+entry that `targetDisk` names and matches it as section 5.1 says, before it
+accepts the report. It does not check that the disk is the smallest match. On a
+match the run goes on with any `contractVersion`, since an older inspector that
+ignored the parameters still picked a disk that fits. Otherwise (`targetDisk`
+misses the requirements, is absent, or names no `disks[]` entry) the machine
+fails for good, the host never gets `Deploying`, and `/bootstrap` never answers
+`200` (section 4.3), so the disk is not touched. The reason is:
+
+| Report | Reason |
+|---|---|
+| `contractVersion` below `v5.4` or absent, and a disk in `disks[]` matches | `InspectorContractUnsupported`: the hardware is fine, the inspector needs an upgrade |
+| anything else | `HardwareRequirementsNotMet` |
+
+A `/provision-failed` sent after such a report changes nothing: the controller
+drops it (section 4.5), and the reason above stays.
 
 ### 6.1 Validation rules the inspector MUST satisfy
 
@@ -1354,7 +1453,13 @@ The inspector MUST:
    ramdisk, or smaller than the image, and never silently falling back; otherwise
    auto-select the **smallest** eligible whole disk, excluding partitions, virtual
    devices (`loop`, `ram`, `zram`, `dm`, `md`), removable/USB media, read-only or
-   empty devices, and any device backing the running ramdisk. The inspector selects
+   empty devices, and any device backing the running ramdisk. *(v5.4)* With any
+   `beskar7.disk-*` parameter, only the eligible disks that match all of them
+   (section 5.1) are candidates, and the smallest of those is taken. Between disks
+   of the same size the first by kernel name wins. If none matches, the inspector
+   MUST NOT fall back to another disk: it sends the report without `targetDisk`,
+   then `/provision-failed` (section 4.5) with the reason `no disk matches the
+   requirements`, and never asks for `/bootstrap`. The inspector selects
    before it posts the report, so in either mode it does not yet know the image's
    size, and it never sees `MinDiskGB`, which the controller checks against the
    report's summed `disks[].sizeGB` (§6.1). Whether the image fits is settled by the
@@ -1744,6 +1849,18 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
     pins the render to it byte for byte, and
     `TestGoldenOCIBootCmdline_MatchesProvisioningRender` (`test/contract/`)
     checks it differs from the provisioning fixture only by the target.
+  - [`test/contract/golden_disk_requirements_boot_cmdline.txt`](../test/contract/golden_disk_requirements_boot_cmdline.txt)
+    (v5.4): the byte-exact `/boot` render for a machine with all four disk
+    requirements, the inputs of `golden_boot_cmdline.txt` with the
+    `beskar7.disk-*` parameters in place of `beskar7.disk`.
+    `TestGoldenDiskRequirementsBootCmdline_MatchesProvisioningRender`
+    (`test/contract/`) derives it from the provisioning fixture. The test against
+    the real render comes with the controller side of #334.
+  - [`test/contract/golden_disk_match.json`](../test/contract/golden_disk_match.json)
+    (v5.4): requirements, disks and whether they match (section 5.1), for the
+    matchers of both repositories. `TestGoldenDiskMatch_IsWellFormed`
+    (`test/contract/`) checks that every case follows the section 5.1 rules. The
+    test against the real matcher comes with the controller side of #334.
   - [`test/contract/golden_config_drive_artifact.json`](../test/contract/golden_config_drive_artifact.json)
     (v5): the `CIDATA` config drive of §9.5 (placement, size, filesystem,
     partition types, mount options, the three files and the `meta-data` keys).
@@ -1796,6 +1913,7 @@ so a drive of 16 MiB or less is zeroed entirely, join secret included.
 | **v5.1** | **PCI devices in the report (#345). §6 gains `pciDevices`, always sent; the golden report fixture gains it and `contractVersion` `v5.1`. Additive; no endpoint or cmdline parameter added.** The inspector reports every PCI function under `/sys/bus/pci/devices`, bridges and SR-IOV virtual functions included, sorted by address, as `address`, `vendorID`, `deviceID`, `classCode` (lower-case hex, no `0x`) and `numaNode` (`-1` when unknown), reading only `vendor`, `device`, `class` and `numa_node` (§6). `[]` means no PCI devices or an unreadable `/sys/bus/pci/devices`; a report without the field comes from an older inspector. The list is complete or `[]`: a function removed mid-scan is skipped, any other read error sends `[]`. A list over 2048 entries or with an entry that breaks §6.1 never fails the report: the controller treats it as `[]` and never truncates (§4.2). **Controller side**: `InspectionReportRequest.PCIDevices` came with the spec (#421); `status.inspectionReport.pciDevices`, the §4.2 check and `Beskar7Machine.spec.hardwareRequirements.pciDevices` landed with #345's controller PR. Inspector side: `CONTRACT_VERSION="v5.1"`, the PCI probe. A `v5` controller ignores the field, and a `v5.1` controller serves any older inspector, whose report simply has no PCI devices. |
 | **v5.2** | **Beskar7 starts the first boot of the installed OS (#467). §5 gains `beskar7.handoff`; the claim boot fixtures `golden_boot_cmdline.txt` and `golden_generic_boot_cmdline.txt` gain `beskar7.handoff=power-off` before `beskar7.ca`. Additive; no endpoint or report field added.** Every claim boot carries `beskar7.handoff=power-off` (§5). After a `2xx` on `/provisioned` a `v5.2` inspector sets `BootNext` to the boot entry of the disk it wrote and powers the host off instead of rebooting (§9.1 step 7). For a host whose report declares `v5.2` or later, the controller keeps it `Deploying`, waits for it to be off (forcing it off after 5 minutes) and for any pre-boot hook, clears the one-time boot override, powers it on and only then moves it to `Ready` (§4.4). `/boot` refuses a host once its `/provisioned` report is applied (§4.1), and the bearer token is cut when the report is applied rather than at `Ready` (§3). An older inspector ignores the parameter and reboots; the controller keeps the old path for its host. **Controller side**: the spec came first (#484); the render in `buildBootIPXEScript`, the `InstalledOSBooted` condition and the first boot on the `PhysicalHost` reconciler, the `/boot` refusal and the token cut at report apply landed with #467's controller PR. Inspector side: `CONTRACT_VERSION="v5.2"`, `BootNext` and the power-off. |
 | **v5.3** | **OCI image source (#372). Additive; no endpoint, cmdline parameter or §6 field added; existing golden fixtures unchanged.** `beskar7.target` may be `oci://<registry>/<repository>[:<tag>]`, with `beskar7.target-digest` the manifest digest (§5). The inspector resolves the manifest by digest, writes each chunk at its offset, verifies it, and zeroes every range the image does not carry (§8.3). The image uses the neutral names of the [OCI disk image format](oci-disk-image.md) or KubeSwift's, and with the neutral names can be one layer. Anonymous registries only. The controller compares the major and minor of the report's `contractVersion`: a machine with an `oci://` image on an inspector below `v5.3` fails with `InspectorContractUnsupported` (§6) and is never served `/bootstrap` (§4.3), in either layout. New fixture `test/contract/golden_oci_boot_cmdline.txt`. **Controller side**: the `targetImageURL` pattern and the `targetImageDigestURL` rule in `api/v1beta2`, `controllers/target_image_oci.go`, `controllers/inspector_contract.go`. Inspector side: `CONTRACT_VERSION="v5.3"`, the registry client and the chunked write. |
+| **v5.4** | **Target disk by size, type and model (#334). Additive; no endpoint or section 6 field added; existing golden fixtures unchanged.** Four optional parameters, `beskar7.disk-min-gb`, `beskar7.disk-max-gb`, `beskar7.disk-type` and `beskar7.disk-model`, rendered in place of `beskar7.disk` on a claim boot (section 5.1). The inspector takes the smallest eligible disk that matches all of them, comparing the values it reports in `disks[]`; the model is percent-encoded and `*` is its only wildcard. When no disk matches, or a parameter is invalid, it sends the report without `targetDisk` and then `/provision-failed`, and never falls back to another disk (section 9.1 step 2). The controller checks the reported `targetDisk` before the host is `Deploying`, and fails the machine with `HardwareRequirementsNotMet`, or with `InspectorContractUnsupported` when an inspector older than `v5.4` missed a disk that matches (section 6). New fixtures `test/contract/golden_disk_requirements_boot_cmdline.txt` and `test/contract/golden_disk_match.json`. **Controller side**: the spec and fixtures (this change); `Beskar7Machine.spec.hardwareRequirements.targetDisk`, the render and the check follow in a later PR (#334). Inspector side: `CONTRACT_VERSION="v5.4"`, the parser and the selection. |
 
 ### 10.2 Clarifications (no version bump)
 
@@ -2162,3 +2280,7 @@ the v4.1 inspector treats that 404 as "unavailable, fall back to the timeout" (�
 - **v5.3 is additive although an older inspector cannot serve it.** The `oci://` scheme (§8.3) is
   opt-in and nothing else changes. An older inspector refuses a scheme it does not know before it
   writes, and the controller's gate (§4.3) keeps the machine from getting there.
+- **v5.4 is additive although an older inspector ignores the disk requirements.** It takes the
+  smallest eligible disk, as it always did. The controller checks that disk against the
+  requirements before the host is `Deploying`, and `/bootstrap` answers `404` until then
+  (section 4.3), so a wrong choice fails the machine and leaves the disk as it was (section 6).
