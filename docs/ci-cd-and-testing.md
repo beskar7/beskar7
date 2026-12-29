@@ -24,7 +24,6 @@ Runs on every push and pull request to `main` and `develop` branches.
 - **Generate and Validate Manifests**: regenerates the manifests and fails if they differ from the committed ones, builds the kustomize overlays and produces the release manifests
 - **E2E Setup Validation**: end-to-end deployment testing in kind cluster
 - **E2E clusterctl install**: installs the provider with `clusterctl` in a kind cluster
-- **Performance Benchmarks**: runs `go test -bench`; the repository has no `Benchmark*` functions today, so the artifact it uploads has no results
 - **CI Success**: the single check that depends on the jobs above
 
 #### 2. Release Workflow (`.github/workflows/release.yml`)
