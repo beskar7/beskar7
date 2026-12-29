@@ -34,6 +34,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   one the machine fails with `InspectorContractUnsupported` before anything is written. `http(s)` images work as
   before with any inspector. Every ClusterClass's `image.url` variable takes `oci://` too. See
   [Images from an OCI registry](docs/beskar7machine.md#images-from-an-oci-registry-oci).
+- **Contract `v5.4`: describe the target disk by size, type and model (#334).** Four optional kernel parameters tell the
+  inspector which disks it may take: a minimum and maximum size, a type and a model with `*` as wildcard. It takes the
+  smallest disk that matches, and writes nothing when none does. The controller does not render the parameters yet, so
+  nothing changes for a machine in this release. Additive: older inspectors keep working. See
+  [`docs/inspector-contract.md`](docs/inspector-contract.md), section 5.1.
 
 ### Changed
 
