@@ -329,14 +329,21 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	// serve nothing else.
 	http1only.Server(server)
 
+	// Fail at setup when the port is taken: a manager that runs without this
+	// server looks healthy while no host can report back.
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on the callback port: %w", err)
+	}
+
 	go func() {
 		ctrl.Log.WithName("callback-server").Info("Starting callback HTTPS server", "port", port)
 		// No file arguments: given any, net/http loads a static certificate
 		// into TLSConfig.Certificates, and crypto/tls serves that one instead
 		// of GetCertificate's to every client that sends no SNI — every
 		// inspector given an IP-literal beskar7.api, the recommended setup.
-		if err := server.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			ctrl.Log.WithName("callback-server").Error(err, "Failed to start callback HTTPS server")
+		if err := server.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			ctrl.Log.WithName("callback-server").Error(err, "Callback HTTPS server failed")
 		}
 	}()
 

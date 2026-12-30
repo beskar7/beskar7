@@ -57,6 +57,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **The manager stops when the callback port is in use.** It used to log an error and go on without the callback server:
+  it looked healthy, but no host could fetch its boot script or report back. This can happen to a callback-only manager,
+  which runs directly on the boot server; it now exits with `address already in use`.
 - **The default certificate fits on the inspector's kernel command line (#537, contract `v5.5`).** The callback CA takes
   most of the 2047 bytes the kernel keeps. With the default certificate, or any RSA 2048 CA, `/boot` answered `404` for
   many cloud images and long names. It now sends the CA in a form that is more than a quarter shorter, `beskar7.ca-der`,
