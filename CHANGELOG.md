@@ -53,6 +53,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `tls`, `timeout`, `unreachable`, `canceled` or `other`. **A query or alert that selects `error_type="connection"` on this
   metric no longer matches**; select `outcome="failed"` instead. `beskar7_controller_errors_total` keeps its values.
 
+### Fixed
+
+- **The manager stops when the callback port is in use.** It used to log an error and go on without the callback server:
+  it looked healthy, but no host could fetch its boot script or report back. This can happen to a callback-only manager,
+  which runs directly on the boot server; it now exits with `address already in use`.
+
 ### Security
 
 - **OpenTelemetry's trace exporter 1.45.0 has three advisories; it is now 1.48.0.** An OSV scan of the published

@@ -25,8 +25,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +38,8 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -306,6 +310,20 @@ func TestSetupManager(t *testing.T) {
 		expectStatus(t, httpsClient, http.MethodGet, route, "Bearer not-the-token", http.StatusUnauthorized)
 	})
 
+	t.Run("a callback port in use is an error", func(t *testing.T) {
+		callbackPort := freePort(t)
+		l, err := net.Listen("tcp", fmt.Sprintf(":%d", callbackPort))
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		cfg := baseConfig(callbackPort)
+		cfg.controllers = controllersNone
+		if err := setupManager(newManager(t, "0", cfg), cfg); !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatalf("setupManager: %v, want %v", err, syscall.EADDRINUSE)
+		}
+	})
+
 	// Without --enable-node-provider-id no ClusterCache exists, so no workload cluster is ever connected to.
 	t.Run("all registers the four controllers and the webhook, and no ClusterCache", func(t *testing.T) {
 		callbackPort := freePort(t)
@@ -549,18 +567,37 @@ func startEnvtest(t *testing.T, configure ...func(*envtest.Environment)) *rest.C
 	return restCfg
 }
 
-// freePort returns a TCP port that was free a moment ago.
+const (
+	firstTestPort = 20000
+	testPorts     = 10000
+)
+
+// portCounter starts at random, for test binaries that run at the same time.
+var portCounter = func() *atomic.Uint32 {
+	c := new(atomic.Uint32)
+	c.Store(mathrand.Uint32N(testPorts))
+	return c
+}()
+
+// freePort returns a TCP port that is free, and that it returns only once. The
+// ports are below the ones the kernel hands out for port 0, so that nothing asking
+// for any free port, such as the etcd of another package's envtest, takes it before
+// the caller does.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
+	for range 100 {
+		port := firstTestPort + int(portCounter.Add(1)%testPorts)
+		l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		if err != nil {
+			continue
+		}
+		if err := l.Close(); err != nil {
+			t.Fatalf("close listener: %v", err)
+		}
+		return port
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	if err := l.Close(); err != nil {
-		t.Fatalf("close listener: %v", err)
-	}
-	return port
+	t.Fatalf("no free port from %d to %d", firstTestPort, firstTestPort+testPorts-1)
+	return 0
 }
 
 // writeServingCert writes a CA and a leaf serving certificate for 127.0.0.1
