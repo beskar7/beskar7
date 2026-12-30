@@ -495,10 +495,9 @@ for good and the disk is not touched:
 
 An older inspector always takes the smallest eligible disk. If that disk fits, the machine is installed as usual.
 
-**Check the kernel command line.** The requirement takes up to 297 bytes of the 2047 the kernel keeps, and the callback
-CA takes most of the rest. With the default certificate of the release manifests it usually does not fit. `/boot` then
-answers `404` and the machine fails with `InspectionTimedOut`
-([#537](https://github.com/beskar7/beskar7/issues/537)). Use a smaller CA, see
+**Check your callback CA.** The requirement takes up to 297 bytes of the 2047 the kernel keeps of its command line, and
+the callback CA takes most of the rest. With an RSA 2048 CA, the default certificate included, `/boot` then usually sends
+the CA in a shorter form, which needs an inspector at contract `v5.5` or later. An RSA 4096 CA does not fit. See
 [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
 
 ## PCI device requirement

@@ -40,6 +40,8 @@ var (
 	ociTargetImageMinContract = contractVersion{major: 5, minor: 3}
 	// diskRequirementsMinContract is the first inspector contract that picks a disk by its requirements (section 5.1).
 	diskRequirementsMinContract = contractVersion{major: 5, minor: 4}
+	// caDERMinContract is the first inspector contract that reads beskar7.ca-der (section 5).
+	caDERMinContract = contractVersion{major: 5, minor: 5}
 )
 
 // recordableContractVersion is the report's contractVersion when it has the §6.1 form, else "", so status never

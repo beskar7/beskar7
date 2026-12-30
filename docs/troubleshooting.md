@@ -230,6 +230,9 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 - The kernel command line is too long, so `/boot` answers `404`: the manager logs
   `kernel command line too long`. See
   [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
+- *From v0.18.0*, the inspector is older than contract `v5.5` and got the callback CA in its shorter form. The manager
+  logs `sending the callback CA as beskar7.ca-der`, and the console shows
+  `missing or empty required kernel cmdline parameter(s): beskar7.ca`. Upgrade the inspector, or use a smaller CA.
 
 **Debug:**
 ```bash
