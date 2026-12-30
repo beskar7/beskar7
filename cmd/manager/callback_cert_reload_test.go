@@ -30,7 +30,10 @@ import (
 	"testing"
 	"time"
 
+	dto "github.com/prometheus/client_model/go"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 )
 
 // TestCallbackServerReloadsRenewedCertificate renews the callback server's
@@ -61,6 +64,7 @@ func TestCallbackServerReloadsRenewedCertificate(t *testing.T) {
 	addr := strings.TrimPrefix(base, "https://")
 
 	waitForServedLeaf(t, addr, first, 10*time.Second)
+	waitForExpiryMetric(t, first)
 	if got := bootCA(t, fx.route(base, "boot"), first); !bytes.Equal(got, first.files["ca.crt"]) {
 		t.Fatal("/boot does not hand out the CA of the certificate the server presents")
 	}
@@ -69,6 +73,7 @@ func TestCallbackServerReloadsRenewedCertificate(t *testing.T) {
 	// The certwatcher reacts to the swap's filesystem events within
 	// milliseconds and polls every 10s besides; 30s covers both.
 	waitForServedLeaf(t, addr, second, 30*time.Second)
+	waitForExpiryMetric(t, second)
 
 	// /boot re-serves a consumed nonce until it expires (§4.1), so the same URL
 	// renders again. Poll: the CA follows the certificate, and /boot is
@@ -82,6 +87,31 @@ func TestCallbackServerReloadsRenewedCertificate(t *testing.T) {
 			t.Fatal("after renewal /boot still hands out the previous CA; hosts booting now would reject the renewed certificate")
 		}
 		time.Sleep(1100 * time.Millisecond)
+	}
+}
+
+// waitForExpiryMetric waits for the expiry metric to be want's: the certwatcher
+// reports a renewal just after it starts to serve it.
+func waitForExpiryMetric(t *testing.T, want servingCert) {
+	t.Helper()
+	leaf, err := x509.ParseCertificate(want.leaf)
+	if err != nil {
+		t.Fatalf("parse leaf: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m := &dto.Metric{}
+		if err := internalmetrics.CallbackCertificateExpiry.WithLabelValues().Write(m); err != nil {
+			t.Fatal(err)
+		}
+		got := int64(m.GetGauge().GetValue())
+		if got == leaf.NotAfter.Unix() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expiry metric is %d, want %d", got, leaf.NotAfter.Unix())
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

@@ -340,6 +340,13 @@ func Init() {
 		// PhysicalHost disk cleaning metrics
 		PhysicalHostCleaningTotal,
 		PhysicalHostCleaningDuration,
+
+		// Callback server metrics
+		CallbackRequestDuration,
+		CallbackAuthFailuresTotal,
+		CallbackSignalRejectionsTotal,
+		BootRequestsTotal,
+		CallbackCertificateExpiry,
 	)
 	BuildInfo.WithLabelValues(version.Get()).Set(1)
 }

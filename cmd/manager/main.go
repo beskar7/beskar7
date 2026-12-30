@@ -420,6 +420,7 @@ func setupManager(mgr ctrl.Manager, cfg managerConfig) error {
 		BootstrapURLBase: cfg.bootstrapURLBase,
 		TrustedProxies:   cfg.trustedProxies,
 		HostPools:        cfg.hostPools(),
+		WatchNamespaces:  cfg.watchNamespaces,
 	}); err != nil {
 		return fmt.Errorf("unable to setup callback server: %w", err)
 	}

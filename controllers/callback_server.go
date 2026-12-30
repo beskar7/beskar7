@@ -30,6 +30,7 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -39,6 +40,7 @@ import (
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
 	"github.com/beskar7/beskar7/internal/http1only"
+	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 )
 
 // readCallbackCA reads the PEM CA bytes from certDir for the BootHandler's
@@ -97,6 +99,8 @@ type CallbackServerParams struct {
 	TrustedProxies []*net.IPNet
 	// HostPools is --enable-host-pools: without it no claim in another namespace is valid.
 	HostPools bool
+	// WatchNamespaces is what the manager's cache is scoped to; empty means all namespaces.
+	WatchNamespaces []string
 }
 
 // SetupCallbackServer wires the host-callback HTTPS server into the manager.
@@ -163,6 +167,7 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	if err != nil {
 		return fmt.Errorf("load callback server certificate: %w", err)
 	}
+	certWatcher.RegisterCallback(recordCallbackCertificate)
 	if err := mgr.Add(certWatcher); err != nil {
 		return fmt.Errorf("add callback certificate watcher to manager: %w", err)
 	}
@@ -246,9 +251,13 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	cleanFailedLog := ctrl.Log.WithName("clean-failed-handler")
 	cleanFailedHandler := &CleaningReportHandler{Client: mgr.GetClient(), Log: cleanFailedLog, Failed: true}
 
+	// Whatever reads a host for a caller that is not authenticated yet goes through this one.
+	hosts := watchedHostClient{Client: mgr.GetClient(), namespaces: params.WatchNamespaces}
+
+	internalmetrics.StartBootFailureCounters()
 	bootLog := ctrl.Log.WithName("boot-handler")
 	bootHandler := &BootHandler{
-		Client:    mgr.GetClient(),
+		Client:    hosts,
 		HostPools: params.HostPools,
 		Log:       bootLog,
 		Config: BootHandlerConfig{
@@ -261,7 +270,7 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	// The bearer token authorises requests for one PhysicalHost. Once its run is
 	// over, only /provisioned and /provision-failed still accept it (#369). We
 	// construct one verifier per route so the log handle reflects the route.
-	claims := claimReader{Reader: mgr.GetClient(), hostPools: params.HostPools}
+	claims := claimReader{Reader: hosts, hostPools: params.HostPools}
 	inspectionVerifier := newInspectionTokenVerifier(claims, inspectionLog)
 	bootstrapVerifier := newRunTokenVerifier(claims, bootstrapLog)
 	networkDataVerifier := newRunTokenVerifier(claims, networkDataLog)
@@ -289,12 +298,12 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 		auth.RequireBearer(provisionFailedLog, provisionFailedVerifier, provisionFailedHandler))
 	// Cleaning reports (v4.4) take only the cleaning run's token.
 	mux.Handle("POST /api/v1/cleaned/{namespace}/{hostName}",
-		auth.RequireBearer(cleanedLog, newCleaningTokenVerifier(mgr.GetClient(), cleanedLog), cleanedHandler))
+		auth.RequireBearer(cleanedLog, newCleaningTokenVerifier(hosts, cleanedLog), cleanedHandler))
 	mux.Handle("POST /api/v1/clean-failed/{namespace}/{hostName}",
-		auth.RequireBearer(cleanFailedLog, newCleaningTokenVerifier(mgr.GetClient(), cleanFailedLog), cleanFailedHandler))
+		auth.RequireBearer(cleanFailedLog, newCleaningTokenVerifier(hosts, cleanFailedLog), cleanFailedHandler))
 	// /boot is NOT bearer-gated. Rate limiting is applied inside BootHandler.ServeHTTP.
 	mux.Handle("GET /api/v1/boot/{namespace}/{hostName}/{nonce}", bootHandler)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(callbackHealthPath, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write([]byte("ok")); err != nil {
 			ctrl.Log.WithName("callback-server").Error(err, "Failed to write health check response")
@@ -303,7 +312,7 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", port),
-		Handler:           mux,
+		Handler:           instrumentCallbacks(mux),
 		ReadTimeout:       15 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -442,31 +451,39 @@ func newCredentialVerifier(c client.Reader, log logr.Logger, lookup credentialLo
 		ph := &infrav1.PhysicalHost{}
 		if err := c.Get(r.Context(), types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
 			// NotFound and Forbidden give the client the same 401; only the log tells them apart.
-			return fmt.Errorf("get PhysicalHost: %w", err)
+			reason := callbackAuthReadFailure(r.Context())
+			if apierrors.IsNotFound(err) {
+				reason = internalmetrics.CallbackAuthUnknownHost
+			}
+			return callbackAuthError{fmt.Errorf("get PhysicalHost: %w", err), reason}
 		}
 		creds, err := lookup(r.Context(), ph)
 		if err != nil {
-			return err
+			reason := internalmetrics.CallbackAuthNoCredentials
+			if consumerUnreadable(err) {
+				reason = callbackAuthReadFailure(r.Context())
+			}
+			return callbackAuthError{err, reason}
 		}
 		// The reasons below are quoted in docs/troubleshooting.md and docs/security/troubleshooting.md.
 		if creds.token == "" {
-			return fmt.Errorf("no bootstrap token issued for host %s/%s", namespace, hostName)
+			return callbackAuthError{fmt.Errorf("no bootstrap token issued for host %s/%s", namespace, hostName), internalmetrics.CallbackAuthNoCredentials}
 		}
 		if creds.tokenExpiresAt.IsZero() {
-			return fmt.Errorf("bootstrap token for host %s/%s has no valid expiry", namespace, hostName)
+			return callbackAuthError{fmt.Errorf("bootstrap token for host %s/%s has no valid expiry", namespace, hostName), internalmetrics.CallbackAuthExpired}
 		}
 		if !time.Now().Before(creds.tokenExpiresAt) {
-			return fmt.Errorf("bootstrap token expired for host %s/%s", namespace, hostName)
+			return callbackAuthError{fmt.Errorf("bootstrap token expired for host %s/%s", namespace, hostName), internalmetrics.CallbackAuthExpired}
 		}
 		if !auth.Verify(token, auth.Hash(creds.token)) {
-			return fmt.Errorf("bootstrap token mismatch for host %s/%s", namespace, hostName)
+			return callbackAuthError{fmt.Errorf("bootstrap token mismatch for host %s/%s", namespace, hostName), internalmetrics.CallbackAuthMismatch}
 		}
 		return nil
 	}
 	return loggedVerifier(log, verify)
 }
 
-// loggedVerifier logs each rejection with the host and remote address, never the token.
+// loggedVerifier logs each rejection with the host and remote address, never the token, and counts it.
 func loggedVerifier(log logr.Logger, verify auth.Verifier) auth.Verifier {
 	return func(token string, r *http.Request) error {
 		err := verify(token, r)
@@ -479,6 +496,12 @@ func loggedVerifier(log logr.Logger, verify auth.Verifier) auth.Verifier {
 				"host", r.PathValue("hostName"),
 				"remote", r.RemoteAddr,
 				"reason", err.Error())
+			reason := internalmetrics.CallbackAuthError
+			var refused callbackAuthError
+			if errors.As(err, &refused) {
+				reason = refused.reason
+			}
+			internalmetrics.RecordCallbackAuthFailure(callbackRoute(r), reason)
 		}
 		return err
 	}
