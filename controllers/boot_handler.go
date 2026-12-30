@@ -92,7 +92,7 @@ type BootHandlerConfig struct {
 	APIBase string
 
 	// CA returns the PEM-encoded CA certificate the inspector uses to verify the
-	// callback TLS certificate. Base64-encoded into beskar7.ca=. It is called
+	// callback TLS certificate, for beskar7.ca= or beskar7.ca-der=. It is called
 	// on every render: SetupCallbackServer reads the callback cert dir each time
 	// (ca.crt if present, else tls.crt), so the CA handed out follows the
 	// certificate the server reloads after a renewal (SEC-14) — with a
@@ -531,7 +531,7 @@ func (h *BootHandler) renderBootScript(
 		log.Error(err, "boot GET: cannot read the callback CA from the cert dir")
 		return "", fmt.Errorf("read callback CA: %w", err)
 	}
-	// base64-encode the CA PEM for inline delivery via beskar7.ca=.
+	// base64-encode the CA PEM for inline delivery via beskar7.ca=; fitKernelCmdline may replace it with beskar7.ca-der.
 	caB64 := base64.StdEncoding.EncodeToString(caBytes)
 
 	// Convert the optional ?mac= query param to the pxelinux BOOTIF form.
@@ -562,31 +562,69 @@ func (h *BootHandler) renderBootScript(
 		params.Layout = bootLayoutGeneric
 		params.Hostname = hostname
 	}
-	return fitKernelCmdline(log, console, func(console []string) string {
+	return fitKernelCmdline(log, caBytes, console, func(caDER string, console []string) string {
+		params.CADER = caDER
 		params.Console = console
 		return buildBootIPXEScript(params)
 	})
 }
 
 // fitKernelCmdline returns the script build renders, as long as the kernel keeps
-// its whole command line. The console= parameters only add output, so they are
-// left out when the line does not fit with them. Any other parameter changes what
-// the run does, so a line that is still too long fails the render.
-func fitKernelCmdline(log logr.Logger, console []string, build func(console []string) string) (string, error) {
-	script := build(console)
-	size := kernelCmdlineBytes(script)
-	if size > kernelCmdlineMaxBytes && len(console) > 0 {
-		log.Info("boot GET: kernel command line too long; leaving out the consoles of spec.inspector.console",
-			"cmdlineBytes", size, "maxBytes", kernelCmdlineMaxBytes)
-		script = build(nil)
-		size = kernelCmdlineBytes(script)
+// its whole command line. The CA goes out as beskar7.ca whenever that fits, since
+// every inspector reads it. Otherwise build gets the shorter beskar7.ca-der value,
+// which needs an inspector at contract v5.5. A line that is still too long fails
+// the render: any other parameter changes what the run does.
+func fitKernelCmdline(
+	log logr.Logger,
+	caPEM []byte,
+	console []string,
+	build func(caDER string, console []string) string,
+) (string, error) {
+	if script, fits := fitConsoles(log, "", console, build); fits {
+		return script, nil
 	}
-	if size > kernelCmdlineMaxBytes {
+
+	caDER, err := callbackCADER(caPEM)
+	if err != nil {
+		log.Error(err, "boot GET: kernel command line too long, and the callback CA has no shorter form",
+			"maxBytes", kernelCmdlineMaxBytes)
+		return "", fmt.Errorf("shorten the callback CA: %w", err)
+	}
+	script, fits := fitConsoles(log, caDER, console, build)
+	size := kernelCmdlineBytes(script)
+	if !fits {
 		log.Info("boot GET: kernel command line too long; use a smaller callback CA or shorter URLs and names",
 			"cmdlineBytes", size, "maxBytes", kernelCmdlineMaxBytes)
 		return "", fmt.Errorf("kernel command line of %d bytes exceeds the kernel's limit of %d", size, kernelCmdlineMaxBytes)
 	}
+	log.Info("boot GET: sending the callback CA as "+bootParamCADER+" so that the kernel command line fits; "+
+		"this needs an inspector at contract "+caDERMinContract.String()+" or later", "cmdlineBytes", size)
+
 	return script, nil
+}
+
+// fitConsoles renders with the console= parameters, or without them when only that
+// fits: they only add output. It reports whether the kernel keeps the whole line.
+func fitConsoles(
+	log logr.Logger,
+	caDER string,
+	console []string,
+	build func(caDER string, console []string) string,
+) (string, bool) {
+	script := build(caDER, console)
+	size := kernelCmdlineBytes(script)
+	if size <= kernelCmdlineMaxBytes {
+		return script, true
+	}
+
+	script = build(caDER, nil)
+	if kernelCmdlineBytes(script) > kernelCmdlineMaxBytes {
+		return script, false
+	}
+	log.Info("boot GET: kernel command line too long; leaving out the consoles of spec.inspector.console",
+		"cmdlineBytes", size, "maxBytes", kernelCmdlineMaxBytes)
+
+	return script, true
 }
 
 // kernelCmdlineBytes is the length of the command line the kernel gets from script.
@@ -630,6 +668,8 @@ type bootScriptParams struct {
 	TargetDigest       string
 	ProviderID         string
 	CABase64           string
+	// CADER is the beskar7.ca-der value; when set it is rendered instead of CABase64.
+	CADER string
 	// Layout is bootLayoutGeneric for a Generic machine and empty for Kairos.
 	Layout string
 	// Hostname is rendered only with Layout.
@@ -649,7 +689,7 @@ type bootScriptParams struct {
 // The parameter order on the kernel cmdline follows contract v5.2 §4.1/§5
 // exactly: beskar7.api, beskar7.namespace, beskar7.host, beskar7.token,
 // beskar7.target, beskar7.target-digest, beskar7.provider-id,
-// beskar7.handoff=power-off, beskar7.ca[,
+// beskar7.handoff=power-off, beskar7.ca or beskar7.ca-der[,
 // beskar7.layout=generic beskar7.hostname=<machine>][, beskar7.disk or beskar7.disk-*][,
 // beskar7.ip=<ip>][, BOOTIF=<bootif>].
 //
@@ -686,7 +726,7 @@ func buildBootIPXEScript(p bootScriptParams) string {
 	return fmt.Sprintf(
 		"#!ipxe\nkernel %s/"+kernelImageName+" beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s "+
 			"beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.handoff=%s "+
-			"beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
+			"%s%s%s\ninitrd %s/initrd.img\nboot\n",
 		p.InspectionImageURL,
 		p.APIBase,
 		p.Namespace,
@@ -696,7 +736,7 @@ func buildBootIPXEScript(p bootScriptParams) string {
 		p.TargetDigest,
 		p.ProviderID,
 		bootHandoffPowerOff,
-		p.CABase64,
+		bootCAParam(p.CABase64, p.CADER),
 		optional.String(),
 		kernelConsoleParams(p.Console),
 		p.InspectionImageURL,

@@ -274,7 +274,7 @@ The inspection workflow is the core innovation in Beskar7. It provides reliable 
    same client may fetch it again, within 2 minutes) and
    renders the inspector's kernel cmdline: beskar7.api, beskar7.namespace,
    beskar7.host, beskar7.token, beskar7.target, beskar7.target-digest,
-   beskar7.provider-id, beskar7.ca ([inspector contract §5](inspector-contract.md#5-kernel-cmdline-parameters))
+   beskar7.provider-id, beskar7.ca or beskar7.ca-der ([inspector contract §5](inspector-contract.md#5-kernel-cmdline-parameters))
    |
    v
 5. iPXE boots the inspector image (beskar7-inspector, a static Rust/musl
@@ -364,7 +364,7 @@ beskar7.provider-id=b7://default/server-01
 beskar7.ca=<base64-encoded-callback-CA>
 ```
 
-There is no `beskar7.bootstrap-url` parameter — the bootstrap endpoint's path is fixed (`{beskar7.api}/api/v1/bootstrap/{beskar7.namespace}/{beskar7.host}`); only the coordinates to build it are on the cmdline. The inspector POSTs the hardware report to `${beskar7.api}/api/v1/inspection/${beskar7.namespace}/${beskar7.host}` with `Authorization: Bearer ${beskar7.token}`. Once bootstrap data is ready, the **inspector itself** — not the target OS — fetches it from `${beskar7.api}/api/v1/bootstrap/${beskar7.namespace}/${beskar7.host}` with the same header, injects it into the target image's `COS_OEM` partition, and reboots the host via host firmware (no `kexec`). The controller also renders optional parameters when they apply: `beskar7.disk` (from the machine's `targetDisk`), `beskar7.ip` (from `staticIP`), `BOOTIF` (from the `mac` query the first-stage iPXE appends), one `console=` per entry of `PhysicalHost.spec.inspector.console`, and always `loglevel=5`. A cleaning boot carries `beskar7.mode=clean` and an onboarding boot `beskar7.mode=inspect`, each without the target-image parameters. See the full parameter list in [inspector contract §5](inspector-contract.md#5-kernel-cmdline-parameters).
+There is no `beskar7.bootstrap-url` parameter — the bootstrap endpoint's path is fixed (`{beskar7.api}/api/v1/bootstrap/{beskar7.namespace}/{beskar7.host}`); only the coordinates to build it are on the cmdline. The inspector POSTs the hardware report to `${beskar7.api}/api/v1/inspection/${beskar7.namespace}/${beskar7.host}` with `Authorization: Bearer ${beskar7.token}`. Once bootstrap data is ready, the **inspector itself** — not the target OS — fetches it from `${beskar7.api}/api/v1/bootstrap/${beskar7.namespace}/${beskar7.host}` with the same header, injects it into the target image's `COS_OEM` partition, and reboots the host via host firmware (no `kexec`). When the line is too long for the kernel, `beskar7.ca-der`, a shorter form, takes the place of `beskar7.ca`. The controller also renders optional parameters when they apply: `beskar7.disk` (from the machine's `targetDisk`), `beskar7.ip` (from `staticIP`), `BOOTIF` (from the `mac` query the first-stage iPXE appends), one `console=` per entry of `PhysicalHost.spec.inspector.console`, and always `loglevel=5`. A cleaning boot carries `beskar7.mode=clean` and an onboarding boot `beskar7.mode=inspect`, each without the target-image parameters. See the full parameter list in [inspector contract §5](inspector-contract.md#5-kernel-cmdline-parameters).
 
 ## API Types
 

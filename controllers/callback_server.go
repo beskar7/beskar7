@@ -44,7 +44,7 @@ import (
 )
 
 // readCallbackCA reads the PEM CA bytes from certDir for the BootHandler's
-// BootHandlerConfig.CA (beskar7.ca= in the iPXE cmdline).
+// BootHandlerConfig.CA (beskar7.ca= or beskar7.ca-der= in the iPXE cmdline).
 //
 // The inspector uses this CA to verify the callback's TLS certificate on the
 // subsequent inspection POST and bootstrap GET (§8). Preference order:

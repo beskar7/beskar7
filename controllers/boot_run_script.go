@@ -100,7 +100,8 @@ func (h *BootHandler) renderRunBootScript(ph *infrav1.PhysicalHost, creds bootst
 		CABase64:           base64.StdEncoding.EncodeToString(caBytes),
 		Bootif:             bootif,
 	}
-	return fitKernelCmdline(log.WithValues("mode", mode), console, func(console []string) string {
+	return fitKernelCmdline(log.WithValues("mode", mode), caBytes, console, func(caDER string, console []string) string {
+		params.CADER = caDER
 		params.Console = console
 		return buildRunIPXEScript(params)
 	})
@@ -115,8 +116,10 @@ type runScriptParams struct {
 	Token              string
 	Mode               string
 	CABase64           string
-	Bootif             string
-	Console            []string
+	// CADER is the beskar7.ca-der value; when set it is rendered instead of CABase64.
+	CADER   string
+	Bootif  string
+	Console []string
 }
 
 // buildRunIPXEScript renders api, namespace, host, token, mode, ca, the optional
@@ -128,14 +131,14 @@ func buildRunIPXEScript(p runScriptParams) string {
 	}
 	return fmt.Sprintf(
 		"#!ipxe\nkernel %s/"+kernelImageName+" beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s "+
-			"beskar7.mode=%s beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
+			"beskar7.mode=%s %s%s%s\ninitrd %s/initrd.img\nboot\n",
 		p.InspectionImageURL,
 		p.APIBase,
 		p.Namespace,
 		p.HostName,
 		p.Token,
 		p.Mode,
-		p.CABase64,
+		bootCAParam(p.CABase64, p.CADER),
 		bootifParam,
 		kernelConsoleParams(p.Console),
 		p.InspectionImageURL,

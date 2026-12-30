@@ -43,9 +43,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   With `matchAt: Claim` the machine claims only a host that has such a disk. If the inspector picks no disk, or one that
   does not fit, the machine fails before anything is written. You cannot set it together with the `targetDisk` pin. It
   needs an inspector at contract `v5.4`: an older one takes the smallest disk, and the machine fails unless that disk fits.
-  **Check the size of your callback CA first**: the requirement needs room on the kernel command line, and with the default
-  certificate of the release manifests it usually does not fit (#537). See
-  [Target disk requirement](docs/beskar7machine.md#target-disk-requirement).
+  See [Target disk requirement](docs/beskar7machine.md#target-disk-requirement).
 
 ### Changed
 
@@ -56,6 +54,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `beskar7_controller_physicalhost_redfish_connections_total` was always `connection` for a failure. It is now `auth`,
   `tls`, `timeout`, `unreachable`, `canceled` or `other`. **A query or alert that selects `error_type="connection"` on this
   metric no longer matches**; select `outcome="failed"` instead. `beskar7_controller_errors_total` keeps its values.
+
+### Fixed
+
+- **The default certificate fits on the inspector's kernel command line (#537, contract `v5.5`).** The callback CA takes
+  most of the 2047 bytes the kernel keeps. With the default certificate, or any RSA 2048 CA, `/boot` answered `404` for
+  many cloud images and long names. It now sends the CA in a form that is more than a quarter shorter, `beskar7.ca-der`,
+  when the line does not fit otherwise. **Upgrade the inspector to contract `v5.5` for that**: an older one stops with a
+  missing `beskar7.ca`. A boot that worked before is unchanged and works with any inspector. An RSA 4096 CA still does
+  not fit. See [Keep the callback CA small](docs/ipxe-setup.md#keep-the-callback-ca-small).
 
 ### Security
 

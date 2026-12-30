@@ -51,6 +51,11 @@ func cmdlineAfterEFIStub(t *testing.T, script string) (cmdline string, cut bool)
 // renderClaimBoot renders the boot of a machine with a pinned disk, whose image URL is padded by pad bytes.
 func renderClaimBoot(t *testing.T, pad int, console []string) (string, error) {
 	t.Helper()
+	return renderClaimBootWithCA(t, []byte(bootTestCABytes), pad, console)
+}
+
+func renderClaimBootWithCA(t *testing.T, ca []byte, pad int, console []string) (string, error) {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := infrav1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -70,7 +75,7 @@ func renderClaimBoot(t *testing.T, pad int, console []string) (string, error) {
 	}
 	handler := &BootHandler{
 		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(machine).Build(),
-		Config: bootTestConfig(),
+		Config: BootHandlerConfig{APIBase: bootTestAPIBase, CA: staticBootCA(ca)},
 	}
 	return handler.renderBootScript(t.Context(), logr.Discard(), host,
 		types.NamespacedName{Namespace: "ns", Name: "m"}, "token", "52:54:00:12:34:56")

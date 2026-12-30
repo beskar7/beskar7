@@ -160,11 +160,13 @@ renders them all. The script the controller returns looks like:
 
 ```ipxe
 #!ipxe
-kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.disk={disk} or beskar7.disk-*=...] [beskar7.ip={ip}] [BOOTIF={01-mac}] loglevel=5 [console={c} ...]
+kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} (beskar7.ca={base64CA} or beskar7.ca-der={derCA}) [beskar7.disk={disk} or beskar7.disk-*=...] [beskar7.ip={ip}] [BOOTIF={01-mac}] loglevel=5 [console={c} ...]
 initrd {InspectionImageURL}/initrd.img
 boot
 ```
 
+`beskar7.ca-der` replaces `beskar7.ca` when the line would be too long (see
+[Keep the callback CA small](#keep-the-callback-ca-small)),
 `beskar7.disk` renders when `Beskar7Machine.Spec.TargetDisk` is set, the
 `beskar7.disk-*` parameters when `Spec.HardwareRequirements.TargetDisk` is,
 `beskar7.ip` when `Spec.StaticIP` is set, `BOOTIF` when the request carries a
@@ -1155,32 +1157,42 @@ it, so rebuild iPXE after each renewal, or use an issuer with a long-lived CA.
 ### Keep the callback CA small
 
 `/boot` passes the callback CA to the inspector on the kernel command line, and the kernel keeps only 2047 bytes
-of it. When the line is longer, `/boot` leaves out the consoles of `spec.inspector.console`. If it still doesn't
-fit, `/boot` answers `404`, the host never starts the inspector, and the machine fails with `InspectionTimedOut`.
+of it. When the line is longer, `/boot` makes it shorter in two steps:
+
+1. It leaves out the consoles of `spec.inspector.console`.
+2. *From v0.18.0*, it sends the CA in a shorter form, as `beskar7.ca-der`, and keeps the consoles if they fit then. The
+   manager logs `sending the callback CA as beskar7.ca-der`. **This needs an inspector at contract `v5.5` or later**
+   (inspector `v0.10.0`). An older one stops with `missing or empty required kernel cmdline parameter(s): beskar7.ca` on the
+   console, and the machine fails with `InspectionTimedOut`.
+
+If the line still doesn't fit, `/boot` answers `404`, the host never starts the inspector, and the machine fails with
+`InspectionTimedOut`.
 
 The other parameters take about 400 to 600 bytes, depending on your URLs, names and disk pin. A
-[target disk requirement](beskar7machine.md#target-disk-requirement) (*from v0.18.0*) takes up to 297 more. Check what the CA takes:
+[target disk requirement](beskar7machine.md#target-disk-requirement) (*from v0.18.0*) takes up to 297 more. Check what
+the CA takes in its normal form; the shorter one takes about 70% of that:
 
 ```bash
 kubectl get secret <callback-cert-secret> -n capb7-system -o jsonpath='{.data.ca\.crt}' | wc -c
 ```
 
-| Callback CA (one certificate, short name) | Bytes |
-|---|---|
-| ECDSA P-256 | about 800 |
-| RSA 2048 | about 1500 |
-| RSA 4096 | about 2450, never fits |
-| Release manifests (clusterctl, kustomize), default certificate | about 1560, fits for Kairos images with short names and URLs, not for most cloud images |
-| Helm chart, default certificate from cert-manager | about 1490, fits for most cloud images too, but not with a long `by-id` disk pin |
-| Helm chart, `certManager.enabled: false` | about 1560, as with the release manifests |
+| Callback CA (one certificate, short name) | Bytes | Bytes in the shorter form | Fits |
+|---|---|---|---|
+| ECDSA P-256 | about 800 | about 550 | yes |
+| RSA 2048 | about 1500 | about 1100 | yes, unless your URLs and names are very long |
+| RSA 4096 | about 2450 | about 1800 | no |
+| Default certificate: release manifests (clusterctl, kustomize), or Helm with `certManager.enabled: false` | about 1560 | about 1100 | as RSA 2048 |
+| Default certificate: Helm chart with cert-manager | about 1490 | about 1050 | as RSA 2048 |
+
+Up to `v0.17.0` there is no shorter form, so the larger number counts: an RSA 2048 CA, the default certificate included,
+then only fits with short names and URLs.
 
 An install that was first made with `v0.16.1` or older may still have the old, larger default certificate, see
 [Upgrading](upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7).
 
-The default certificate from cert-manager serves the webhook and the callbacks and is its own CA, so it carries all its
-names ([#537](https://github.com/beskar7/beskar7/issues/537)). Issue the callback certificate from a CA of your own
-instead, with a short name and an ECDSA P-256 key. If iPXE fetches `/boot` itself over HTTPS, an ECDSA certificate needs
-iPXE 2.0 or later; with an older iPXE use an RSA 2048 CA.
+If your CA doesn't fit, or you can't upgrade the inspector yet, issue the callback certificate from another CA with a
+short name and an ECDSA P-256 key. If iPXE fetches `/boot` itself over HTTPS, an ECDSA certificate needs iPXE 2.0 or
+later; with an older iPXE use an RSA 2048 CA.
 
 ### Multi-NIC Hosts (BOOTIF)
 
