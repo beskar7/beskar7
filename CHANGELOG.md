@@ -37,11 +37,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Metrics for the callback server (#491).** Requests and latency by route and status code, refused bearer tokens by
   reason, signals with a wrong signature, `/boot` requests by outcome, and when the callback certificate expires. See
   [Metrics](docs/metrics.md#callback-server-metrics).
-- **Contract `v5.4`: describe the target disk by size, type and model (#334).** Four optional kernel parameters tell the
-  inspector which disks it may take: a minimum and maximum size, a type and a model with `*` as wildcard. It takes the
-  smallest disk that matches, and writes nothing when none does. The controller does not render the parameters yet, so
-  nothing changes for a machine in this release. Additive: older inspectors keep working. See
-  [`docs/inspector-contract.md`](docs/inspector-contract.md), section 5.1.
+- **Choose the target disk by size, type and model (#334, contract `v5.4`).** `hardwareRequirements.targetDisk` on a
+  `Beskar7Machine` takes `minSizeGB`, `maxSizeGB`, `type` and `model`, with `*` as wildcard in the model. The inspector
+  installs on the smallest eligible disk that meets them all, so one template fits hosts whose disks have different names.
+  With `matchAt: Claim` the machine claims only a host that has such a disk. If the inspector picks no disk, or one that
+  does not fit, the machine fails before anything is written. You cannot set it together with the `targetDisk` pin. It
+  needs an inspector at contract `v5.4`: an older one takes the smallest disk, and the machine fails unless that disk fits.
+  **Check the size of your callback CA first**: the requirement needs room on the kernel command line, and with the default
+  certificate of the release manifests it usually does not fit (#537). See
+  [Target disk requirement](docs/beskar7machine.md#target-disk-requirement).
 
 ### Changed
 

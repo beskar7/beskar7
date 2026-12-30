@@ -97,6 +97,36 @@ spec:
                     maxItems: 16
                     type: array
                     x-kubernetes-list-type: atomic
+                  targetDisk:
+                    properties:
+                      maxSizeGB:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      minSizeGB:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      model:
+                        maxLength: 64
+                        minLength: 1
+                        pattern: ^[ -~]+$
+                        type: string
+                      type:
+                        enum:
+                        - HDD
+                        - SSD
+                        - NVMe
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: set at least one of minSizeGB, maxSizeGB, type and
+                        model
+                      rule: has(self.minSizeGB) || has(self.maxSizeGB) || has(self.type)
+                        || has(self.model)
+                    - message: minSizeGB cannot be above maxSizeGB
+                      rule: '!has(self.minSizeGB) || !has(self.maxSizeGB) || self.minSizeGB
+                        <= self.maxSizeGB'
                 type: object
               hostSelector:
                 properties:
@@ -174,6 +204,9 @@ spec:
             - message: 'targetImageDigestURL cannot be used with an oci:// targetImageURL:
                 set targetImageDigest to the manifest digest'
               rule: '!self.targetImageURL.startsWith(''oci://'') || !has(self.targetImageDigestURL)'
+            - message: targetDisk and hardwareRequirements.targetDisk cannot be used
+                together
+              rule: '!has(self.targetDisk) || !has(self.hardwareRequirements) || !has(self.hardwareRequirements.targetDisk)'
           status:
             properties:
               addresses:

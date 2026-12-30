@@ -189,9 +189,11 @@ A report outlives the claim that produced it: releasing a host clears the run st
 
 When no host qualifies the machine waits, which is **not** terminal: `PhysicalHostAssociated=False` with reason `NoMatchingPhysicalHost` and a requeue every minute, sooner when a host becomes `Available`. The message names the hardware constraint and says how many `Available` hosts were skipped for having no report, and how many for a report that falls short. An empty inventory reports `NoMatchingPhysicalHost` too, with the same constraint named, so the reason does not change when the first host appears.
 
-The claim run's own fresh report is still validated after inspection, and a miss there stays terminal: hardware can change between runs. `minDiskGB` keeps its meaning (the sum over all inspected disks; see [Disk capacity requirement](#disk-capacity-requirement)). `matchAt: Claim` does nothing while no minimum and no `pciDevices` entry is set.
+The claim run's own fresh report is still validated after inspection, and a miss there stays terminal: hardware can change between runs. `minDiskGB` keeps its meaning (the sum over all inspected disks; see [Disk capacity requirement](#disk-capacity-requirement)). `matchAt: Claim` does nothing while no minimum, no `pciDevices` entry and no `targetDisk` requirement is set.
 
 A `pciDevices` entry filters the claim too, so a host whose stored report lists no PCI devices is skipped. That includes every report stored before the upgrade to a controller and an inspector that handle `pciDevices`: inspect those hosts again, for example with a new [onboarding request](physicalhost.md#onboarding). The wait message counts these hosts apart from those that fall short.
+
+A [`targetDisk` requirement](#target-disk-requirement) filters the claim too. A host qualifies when any disk in its stored report meets it, whatever `targetDisk` that report has, since the earlier run may not have had this requirement.
 
 ## Reconcile flow
 
@@ -218,7 +220,7 @@ The reconciler runs through these phases. Each phase corresponds to a state of t
 
     If the host is in `Error` instead because it cannot reach its BMC, or because its credentials Secret does not authorise the BMC's address, the machine waits rather than failing and picks up here once the host is back at `InUse` — see [A BMC outage is not a terminal failure](#a-bmc-outage-is-not-a-terminal-failure).
 6. **Wait for inspection.** While the host is `Inspecting`, monitor `Status.InspectionPhase`. If `Status.InspectionTimestamp` is older than the inspection timeout (default 10 minutes; override with the `--inspection-timeout` manager flag for slow-POST hardware), call `markTerminalFailure(InspectionTimedOut, ...)` and stop. Inspection timeout is terminal — the operator must investigate (likely an iPXE misconfiguration) and delete-and-recreate.
-7. **Validate hardware.** (One pure function, shared with the claim-time filter.) When `Status.InspectionPhase == Complete`, sum CPU cores across `report.cpus[]`, parse memory across `report.memory[]` (using the `parseMemoryCapacityGB` helper for `GB`/`GiB`/`MB`/`MiB`/`TB`/`TiB` suffixes), sum disk size across `report.disks[]`, and count the devices in `report.pciDevices[]` that match each `pciDevices` entry. If any minimum is violated, call `markTerminalFailure(HardwareRequirementsNotMet, ...)`. Hardware-validation failures are terminal — the BMC's hardware does not change at runtime.
+7. **Validate hardware.** (One pure function, shared with the claim-time filter.) When `Status.InspectionPhase == Complete`, sum CPU cores across `report.cpus[]`, parse memory across `report.memory[]` (using the `parseMemoryCapacityGB` helper for `GB`/`GiB`/`MB`/`MiB`/`TB`/`TiB` suffixes), sum disk size across `report.disks[]`, and count the devices in `report.pciDevices[]` that match each `pciDevices` entry. Then check the reported `targetDisk` against the `targetDisk` requirement, when there is one. If any of these is not met, call `markTerminalFailure(HardwareRequirementsNotMet, ...)`. Hardware-validation failures are terminal — the BMC's hardware does not change at runtime.
 8. **Start deployment.** When validation passes, signal the host (`inspection-request: inspect-complete`, signed like `inspect`), which moves the host to `Deploying` and records `Status.DeployingTimestamp`. `/bootstrap` answers `404` until then (contract §4.3), and the inspector keeps polling it. Once it answers `200`, the inspector writes the digest-pinned image to the target disk, injects the bootstrap data, and reports `POST /provisioned`, or `POST /provision-failed` on a failure.
 9. **Wait for deployment.** While the host is `Deploying`, the machine reports phase `Provisioning` and `InfrastructureReady=False` (`PhysicalHostNotReady`). If `Status.DeployingTimestamp` is older than the deployment timeout (default 20 minutes; override with the `--deployment-timeout` manager flag), call `markTerminalFailure(DeploymentTimedOut, ...)` and stop. A `/provision-failed` report puts the host in `Error` with the reported reason, and the machine fails with `DeploymentFailed`.
 10. **Mark ready.** When the host's reconciler applies the bound `/provisioned` report, the host moves to `Ready`. The Beskar7Machine then sets `Spec.ProviderID = b7://<ns>/<name>`, sets `InfrastructureReady=True` (`Provisioned`), `Status.Ready=true`, and `Status.Initialization.Provisioned=true` (the CAPI v1beta2 contract field that CAPI core lifts into `Machine.status.initialization.infrastructureProvisioned` and uses to advance the parent Machine past `Pending`). On that first pass it also clears the host's boot override, and it cuts the host's callback token to 5 minutes.
@@ -260,10 +262,10 @@ A terminal failure is `status.phase: Failed`, `status.ready: false`, and the `In
 | Reason | Trigger |
 |---|---|
 | `BootstrapDataUnavailable` | The Secret named by `Machine.Spec.Bootstrap.DataSecretName` does not exist. Checked only until the machine is provisioned. |
-| `InspectorContractUnsupported` | The inspection report declared no `contractVersion`, or one too old for the machine: below `v5` for `targetImageLayout: Generic`, below `v5.3` for an `oci://` `targetImageURL`. That inspector cannot deploy it, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
+| `InspectorContractUnsupported` | The inspection report declared no `contractVersion`, or one too old for the machine: below `v5` for `targetImageLayout: Generic`, below `v5.3` for an `oci://` `targetImageURL`, or below `v5.4` for a [`targetDisk` requirement](#target-disk-requirement) when it picked a disk that does not fit and another one does. That inspector cannot deploy it, so the host is not deployed and `/bootstrap` never answers for the run. Upgrade the inspector image (`inspectionImageURL`). |
 | `BootstrapFormatUnsupported` | A `targetImageLayout: Generic` machine's bootstrap data Secret has a `format` key naming something other than `cloud-config` (for example `ignition`), which the config drive cannot place. Checked only until the machine is provisioned. `Kairos` machines are not checked. |
 | `InvalidMachineHostname` | A `targetImageLayout: Generic` machine's owner `Machine` name is not a single DNS label (lowercase alphanumerics and `-`, at most 63 bytes, no dots), so it cannot be the host's `local-hostname`. Raised before any host is claimed. Rename the `Machine` (for example the `MachineDeployment`) and roll it. |
-| `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, disk, or PCI devices). |
+| `HardwareRequirementsNotMet` | Inspection report falls below `hardwareRequirements` (CPU, memory, disk, PCI devices, or target disk). |
 | `InvalidHostSelector` | `spec.hostSelector` cannot be parsed (for example an unknown `matchExpressions` operator). It can never match; fix the template and roll the machine. |
 | `InspectionTimedOut` | No inspection report received within the inspection timeout (default 10 min; `--inspection-timeout` flag). |
 | `InspectionFailed` | The claimed `PhysicalHost` has `Status.InspectionPhase = Failed`. No controller writes that value today, so a failed inspection ends as `InspectionTimedOut` instead. Check the host's `Status` and serial console. |
@@ -455,7 +457,49 @@ If neither the controller nor the node sets it, the node still comes up and is `
 disk in the inspection report. For example, two 100 GB disks satisfy
 `minDiskGB: 150`, even though neither disk can hold a 150 GB image. The inspector
 writes the image to one disk; this field does not check the capacity of that
-target disk. There is currently no separate target-disk size requirement.
+target disk. To ask for its size, use the [target disk requirement](#target-disk-requirement).
+
+## Target disk requirement
+
+*From v0.18.0.* `spec.hardwareRequirements.targetDisk` describes the disk the image is written to. The inspector takes
+the smallest eligible disk that meets every field you set. One `Beskar7MachineTemplate` can then serve hosts whose disks
+have different names, which a `targetDisk` pin cannot do.
+
+```yaml
+spec:
+  hardwareRequirements:
+    matchAt: Claim           # optional: claim only a host that has such a disk
+    targetDisk:
+      minSizeGB: 400
+      maxSizeGB: 2000
+      type: NVMe             # HDD, SSD or NVMe
+      model: "ACME SSD*"     # * is the only wildcard
+```
+
+- Set at least one field. Copy the values from `status.inspectionReport.disks[]` of a `PhysicalHost`: Beskar7 compares
+  against those, and the kernel cuts the model of some SATA and SAS disks to 16 characters.
+- `minSizeGB` and `maxSizeGB` are inclusive and in decimal GB, rounded down, so a "2 TB" disk is 2000.
+- `model` must match the whole model, case included. `*` stands for any run of characters.
+- `type` is unreliable for a RAID volume, so use the size or the model there.
+- If several disks of the same size match, the inspector takes the first by kernel name. That order can change between
+  boots.
+- `spec.targetDisk` names one exact disk. The API server refuses a machine that sets both.
+
+The controller checks the disk the inspector picked before anything is written. If it does not fit, the machine fails
+for good and the disk is not touched:
+
+| Reason | Meaning |
+|---|---|
+| `HardwareRequirementsNotMet` | No disk fits, or the inspector reported no target disk. In the second case its log on the host's console has the reason. |
+| `InspectorContractUnsupported` | A disk fits, but the inspector is older than contract `v5.4` and picked another one. Upgrade the inspector image. |
+
+An older inspector always takes the smallest eligible disk. If that disk fits, the machine is installed as usual.
+
+**Check the kernel command line.** The requirement takes up to 297 bytes of the 2047 the kernel keeps, and the callback
+CA takes most of the rest. With the default certificate of the release manifests it usually does not fit. `/boot` then
+answers `404` and the machine fails with `InspectionTimedOut`
+([#537](https://github.com/beskar7/beskar7/issues/537)). Use a smaller CA, see
+[Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
 
 ## PCI device requirement
 

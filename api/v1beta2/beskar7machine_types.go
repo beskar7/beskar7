@@ -143,7 +143,7 @@ const (
 	InvalidMachineHostnameReason string = "InvalidMachineHostname"
 	// HardwareRequirementsNotMetReason (Severity=Error, terminal) indicates that the
 	// inspection report shows the host does not meet the Beskar7Machine's
-	// HardwareRequirements (CPU/memory/disk/PCI devices). The BMC's hardware cannot change at
+	// HardwareRequirements (CPU/memory/disk/PCI devices/target disk). The BMC's hardware cannot change at
 	// runtime, so this is terminal — the operator must lower the requirements,
 	// allocate to a different host, or replace the hardware.
 	HardwareRequirementsNotMetReason string = "HardwareRequirementsNotMet"
@@ -207,6 +207,7 @@ const (
 // Beskar7Machine.Spec instead, so a template stays editable for ClusterClass.
 // +kubebuilder:validation:XValidation:rule="has(self.targetImageDigest) != has(self.targetImageDigestURL)",message="set exactly one of targetImageDigest and targetImageDigestURL"
 // +kubebuilder:validation:XValidation:rule="!self.targetImageURL.startsWith('oci://') || !has(self.targetImageDigestURL)",message="targetImageDigestURL cannot be used with an oci:// targetImageURL: set targetImageDigest to the manifest digest"
+// +kubebuilder:validation:XValidation:rule="!has(self.targetDisk) || !has(self.hardwareRequirements) || !has(self.hardwareRequirements.targetDisk)",message="targetDisk and hardwareRequirements.targetDisk cannot be used together"
 type Beskar7MachineSpec struct {
 	// ProviderID is the unique identifier as specified by the cloud provider.
 	// Format b7://<namespace>/<physicalhost-name>; set once the host is
@@ -304,7 +305,8 @@ type Beskar7MachineSpec struct {
 	// disk on a later boot. When set, the inspector uses exactly that device and
 	// aborts (never falling back) if it is missing or ineligible; when empty, the
 	// inspector auto-selects the smallest eligible disk (contract §5 beskar7.disk,
-	// §9.1 step 2). Non-secret.
+	// §9.1 step 2). To describe the disk instead of naming it, use
+	// hardwareRequirements.targetDisk; the two cannot be used together. Non-secret.
 	// +kubebuilder:validation:Pattern="^[A-Za-z0-9._:/+-]+$"
 	// +optional
 	TargetDisk string `json:"targetDisk,omitempty"`
@@ -389,6 +391,14 @@ func (s *Beskar7MachineSpec) EffectiveTargetImageLayout() TargetImageLayout {
 	return s.TargetImageLayout
 }
 
+// TargetDiskRequirements returns what the machine asks of its target disk, or nil.
+func (s *Beskar7MachineSpec) TargetDiskRequirements() *TargetDiskRequirements {
+	if s.HardwareRequirements == nil {
+		return nil
+	}
+	return s.HardwareRequirements.TargetDisk
+}
+
 // HardwareMatchPoint says when a machine's HardwareRequirements are checked.
 // +kubebuilder:validation:Enum=Inspection;Claim
 type HardwareMatchPoint string
@@ -441,6 +451,14 @@ type HardwareRequirements struct {
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=16
 	PCIDevices []PCIDeviceRequirement `json:"pciDevices,omitempty"`
+
+	// TargetDisk describes the disk the OS image is written to, by size, type and
+	// model. The inspector takes the smallest eligible disk that meets it, and the
+	// machine fails, with nothing written, when none does. It needs an inspector
+	// at contract v5.4 or later: an older one always takes the smallest eligible
+	// disk, and the machine fails unless that disk meets it too.
+	// +optional
+	TargetDisk *TargetDiskRequirements `json:"targetDisk,omitempty"`
 }
 
 // Beskar7MachineInitializationStatus carries CAPI v1beta2 contract fields

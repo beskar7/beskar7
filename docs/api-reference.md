@@ -327,9 +327,12 @@ kind: Beskar7Machine
 | `minMemoryGB` | int32 | Minimum installed memory in decimal GB summed across all DIMMs (`>= 1`). The capacity parser accepts `GB`/`GiB`/`MB`/`MiB`/`TB`/`TiB`. |
 | `minDiskGB` | int32 | Minimum disk space summed across all disks (`>= 1`). |
 | `pciDevices` | `[]PCIDeviceRequirement` | *From v0.17.0.* PCI devices the host must have, at most 16 entries, every one of which must be met. Needs an inspector at contract `v5.1` or later. See [PCI devices](beskar7machine.md#pci-device-requirement). |
+| `targetDisk` | `*TargetDiskRequirements` | *From v0.18.0.* The disk the image is written to, described by size, type and model. Cannot be used together with `spec.targetDisk`. Needs an inspector at contract `v5.4` or later. See [Target disk requirement](beskar7machine.md#target-disk-requirement). |
 | `matchAt` | string | `Inspection` (default) or `Claim`. `Inspection` checks the minimums only against the claim run's own inspection report. `Claim` additionally claims only a host that already holds an inspection report meeting them; a host without one, or with one that falls short, is skipped and the machine waits with `NoMatchingPhysicalHost` (not terminal). No effect while no requirement is set. See [Beskar7Machine → Matching hardware at claim](beskar7machine.md#matching-hardware-at-claim-hardwarerequirementsmatchat-claim). |
 
 `PCIDeviceRequirement`: `vendorID` and `deviceID` (4 lower-case hex digits), `classCode` (a prefix of 2, 4 or 6 lower-case hex digits) and `minCount` (int32, required, `>= 1`). At least one of the first three must be set, and a device counts when it matches every one that is.
+
+`TargetDiskRequirements`: `minSizeGB` and `maxSizeGB` (int32, `>= 1`, inclusive), `type` (`HDD`, `SSD` or `NVMe`) and `model` (1 to 64 printable ASCII characters, `*` is the only wildcard). At least one must be set, `minSizeGB` cannot be above `maxSizeGB`, and a disk must meet every field that is set.
 
 If the inspection report does not meet any of these, the controller marks the machine terminally failed: `status.phase = Failed`, `status.ready = false`, and the `InfrastructureReady` condition `False` with reason `HardwareRequirementsNotMet` (message carries the specific shortfall). This holds with `matchAt: Claim` too: the claim run's own fresh report is always validated. This is terminal — operator must lower requirements, allocate to different hardware, or delete-and-recreate.
 

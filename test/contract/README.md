@@ -128,9 +128,9 @@ The byte-exact `/boot` script for a machine that describes its target disk
 shows the encoding: the space is `%20` and the wildcard stays as it is. The
 inspector's cmdline parser must accept it.
 `TestGoldenDiskRequirementsBootCmdline_MatchesProvisioningRender`
-(`disk_requirements_test.go`) derives it from the provisioning fixture. The
-controller does not render these parameters yet, so the test against the real
-render comes with the controller side of #334.
+(`disk_requirements_test.go`) derives it from the provisioning fixture, and
+`TestBuildBootIPXEScript_GoldenDiskRequirementsCmdline`
+(`controllers/contract_disk_test.go`) pins the controller's render to it.
 
 ## `golden_disk_match.json` (contract v5.4, disk requirements)
 
@@ -141,8 +141,8 @@ the fields of a `disks[]` report entry, and the requirement those of
 and the inspector each have their own matcher, and both must give `match` for
 every case. `TestGoldenDiskMatch_IsWellFormed` (`disk_requirements_test.go`)
 checks that the cases follow the rules for valid values and that every field has
-a case that matches and one that does not. The controller's matcher comes with
-its side of #334, and runs the cases there.
+a case that matches and one that does not. `TestMatchesTargetDisk_GoldenCases`
+(`controllers/contract_disk_test.go`) runs them on the controller's matcher.
 
 ## `golden_config_drive_artifact.json` (contract v5, Generic layout)
 
