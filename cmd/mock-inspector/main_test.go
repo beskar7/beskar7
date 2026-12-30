@@ -186,6 +186,9 @@ func TestBuildPayload_Defaults(t *testing.T) {
 	if len(p.Disks) != 1 {
 		t.Fatalf("want 1 disk, got %d", len(p.Disks))
 	}
+	if p.TargetDisk != p.Disks[0].Name {
+		t.Errorf("TargetDisk = %q, want %q", p.TargetDisk, p.Disks[0].Name)
+	}
 	if p.Disks[0].Type != "SSD" {
 		t.Errorf("Disk[0].Type = %q, want SSD", p.Disks[0].Type)
 	}

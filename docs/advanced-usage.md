@@ -44,6 +44,7 @@ Validation rules:
 - `minMemoryGB` is summed across `report.memory[].capacity`, parsed by `parseMemoryCapacityGB`. The parser accepts `GB`, `GiB`, `MB`, `MiB`, `TB`, `TiB`. Bare integers are rejected. Fractional results are truncated to whole GB.
 - `minDiskGB` is summed across `report.disks[].sizeGB`.
 - `pciDevices` (*from v0.17.0*) counts the devices in `report.pciDevices` that match each entry's IDs and class. See [PCI device requirement](beskar7machine.md#pci-device-requirement).
+- `targetDisk` (*from v0.18.0*) picks and checks the one disk the image is written to, by size, type and model. See [Target disk requirement](beskar7machine.md#target-disk-requirement).
 
 If any minimum is violated, the controller calls `markTerminalFailure(HardwareRequirementsNotMet, msg)`, which sets `Status.Phase=Failed`, `Status.Ready=false`, and marks the `InfrastructureReady` condition `False` with reason `HardwareRequirementsNotMet` and the shortfall in the message, then stops requeueing. The BMC's hardware does not change at runtime — the failure is terminal. Recovery: lower the requirement, allocate to a different host, or replace the hardware (then delete-and-recreate the Beskar7Machine).
 

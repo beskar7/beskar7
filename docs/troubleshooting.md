@@ -230,6 +230,9 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 - The kernel command line is too long, so `/boot` answers `404`: the manager logs
   `kernel command line too long`. See
   [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
+- *From v0.18.0*, the inspector is older than contract `v5.5` and got the callback CA in its shorter form. The manager
+  logs `sending the callback CA as beskar7.ca-der`, and the console shows
+  `missing or empty required kernel cmdline parameter(s): beskar7.ca`. Upgrade the inspector, or use a smaller CA.
 
 **Debug:**
 ```bash
@@ -255,6 +258,8 @@ A failed `Beskar7Machine` is never re-driven. Delete its `Machine` and let the `
 **Symptom:** The `Beskar7Machine` is in `Failed` with `InfrastructureReady=False`, reason `HardwareRequirementsNotMet`, and a message like `insufficient CPU cores: found 4, required 8`. The message names `CPU cores`, `memory`, `disk space` or `PCI devices`, checked in that order. `minDiskGB` is compared with the total of all inspected disks.
 
 `report lists no PCI devices` means the report cannot answer a `pciDevices` requirement, not that the devices are missing. Check `status.inspectionReport.contractVersion` on the `PhysicalHost`: an inspector below `v5.1` sends no list. If `status.inspectionReport.pciDevicesError` is set, the inspector sent a list that breaks the contract. Otherwise the inspector found no devices or could not read them.
+
+`target disk does not meet targetDisk[...]` (*from v0.18.0*) is checked last, and the message names the disk the inspector picked. `the inspector reported no target disk` means that no eligible disk fits or that the inspector refused the parameters. Its log on the host's console says which. If the reason is `InspectorContractUnsupported` instead, a disk fits but the inspector is older than contract `v5.4`: upgrade it.
 
 **Check:**
 ```bash

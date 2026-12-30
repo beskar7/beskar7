@@ -354,6 +354,15 @@ func (r *Beskar7MachineReconciler) validateInspectionReport(ctx context.Context,
 		return r.failHardwareRequirements(ctx, logger, b7machine, physicalHost, shortfall.message())
 	}
 
+	if miss := checkTargetDisk(b7machine.Spec.TargetDiskRequirements(), report); miss != nil {
+		logger.Info("Target disk validation failed (terminal)", "reason", miss.message)
+		if miss.inspectorTooOld {
+			r.markTerminalFailure(b7machine, infrav1.InspectorContractUnsupportedReason, miss.message)
+			return ctrl.Result{}, nil
+		}
+		return r.failHardwareRequirements(ctx, logger, b7machine, physicalHost, miss.message)
+	}
+
 	logger.Info("Hardware validation passed")
 
 	// Terminal: the inspector cannot deploy this machine, and only a new inspector image fixes it.
@@ -581,7 +590,8 @@ func checkHardwareRequirements(reqs *infrav1.HardwareRequirements, report *infra
 func claimTimeHardwareMatching(b7machine *infrav1.Beskar7Machine) bool {
 	reqs := b7machine.Spec.HardwareRequirements
 	return reqs != nil && reqs.MatchAt == infrav1.HardwareMatchAtClaim &&
-		(reqs.MinCPUCores > 0 || reqs.MinMemoryGB > 0 || reqs.MinDiskGB > 0 || len(reqs.PCIDevices) > 0)
+		(reqs.MinCPUCores > 0 || reqs.MinMemoryGB > 0 || reqs.MinDiskGB > 0 || len(reqs.PCIDevices) > 0 ||
+			reqs.TargetDisk != nil)
 }
 
 type claimSkipReason int
@@ -607,13 +617,19 @@ func claimSkip(b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost) (c
 		return claimSkipNoReport, "no inspection report"
 	}
 	shortfall, _ := checkHardwareRequirements(b7machine.Spec.HardwareRequirements, report)
-	if shortfall == nil {
-		return claimSkipNone, ""
-	}
-	if shortfall.notReported != "" {
+	if shortfall != nil && shortfall.notReported != "" {
 		return claimSkipNoPCIDevices, shortfall.message()
 	}
-	return claimSkipHardware, shortfall.message()
+	if shortfall != nil {
+		return claimSkipHardware, shortfall.message()
+	}
+
+	// The stored targetDisk may come from a run without these requirements, so any disk that fits will do.
+	if reqs := b7machine.Spec.TargetDiskRequirements(); reqs != nil && !anyDiskMatches(reqs, report.Disks) {
+		return claimSkipHardware, "no reported disk meets " + describeTargetDisk(reqs)
+	}
+
+	return claimSkipNone, ""
 }
 
 // claimConstraintDescription names what a NoMatchingPhysicalHost wait is
@@ -638,6 +654,9 @@ func claimConstraintDescription(b7machine *infrav1.Beskar7Machine, placement lab
 		}
 		for _, req := range reqs.PCIDevices {
 			mins = append(mins, describePCIRequirement(req))
+		}
+		if reqs.TargetDisk != nil {
+			mins = append(mins, describeTargetDisk(reqs.TargetDisk))
 		}
 		parts = append(parts, "the hardware requirements (matchAt: Claim, "+strings.Join(mins, ", ")+")")
 	}

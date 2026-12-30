@@ -1,4 +1,4 @@
-# Inspector contract fixtures (contract: v5.4)
+# Inspector contract fixtures (contract: v5.5)
 
 This directory holds the **canonical golden fixtures** for the controller ↔
 inspector wire contract — the inbound inspection-report body and the outbound
@@ -128,9 +128,9 @@ The byte-exact `/boot` script for a machine that describes its target disk
 shows the encoding: the space is `%20` and the wildcard stays as it is. The
 inspector's cmdline parser must accept it.
 `TestGoldenDiskRequirementsBootCmdline_MatchesProvisioningRender`
-(`disk_requirements_test.go`) derives it from the provisioning fixture. The
-controller does not render these parameters yet, so the test against the real
-render comes with the controller side of #334.
+(`disk_requirements_test.go`) derives it from the provisioning fixture, and
+`TestBuildBootIPXEScript_GoldenDiskRequirementsCmdline`
+(`controllers/contract_disk_test.go`) pins the controller's render to it.
 
 ## `golden_disk_match.json` (contract v5.4, disk requirements)
 
@@ -141,8 +141,21 @@ the fields of a `disks[]` report entry, and the requirement those of
 and the inspector each have their own matcher, and both must give `match` for
 every case. `TestGoldenDiskMatch_IsWellFormed` (`disk_requirements_test.go`)
 checks that the cases follow the rules for valid values and that every field has
-a case that matches and one that does not. The controller's matcher comes with
-its side of #334, and runs the cases there.
+a case that matches and one that does not. `TestMatchesTargetDisk_GoldenCases`
+(`controllers/contract_disk_test.go`) runs them on the controller's matcher.
+
+## `golden_ca_der_boot_cmdline.txt` and `golden_callback_ca.pem` (contract v5.5, shorter CA)
+
+The byte-exact `/boot` script with the callback CA as `beskar7.ca-der` (section 5
+of the spec): the inputs of `golden_boot_cmdline.txt`, with the CA bundle
+`golden_callback_ca.pem` in place of the placeholder in `beskar7.ca`. The bundle
+has two certificates, so the script also shows the comma between them. They are
+made for these tests, and nobody has their keys. The inspector must read the same
+two certificates from the script as from the PEM file.
+`TestGoldenCADERBootCmdline_MatchesProvisioningRender`
+(`ca_der_boot_cmdline_test.go`) derives the script from the provisioning fixture
+and the bundle, and `TestBuildBootIPXEScript_GoldenCADERCmdline`
+(`controllers/boot_ca_test.go`) pins the controller's render to it.
 
 ## `golden_config_drive_artifact.json` (contract v5, Generic layout)
 
@@ -181,7 +194,7 @@ on `401`, and fails the deploy on `409`.
 ## `VERSION`
 
 A one-line plain-text marker: the contract version this checkout implements
-(currently `v5.4`). It is the root of truth for the version: beskar7 pins a
+(currently `v5.5`). It is the root of truth for the version: beskar7 pins a
 Go const to it (`contract.Version`, `version.go` in this directory), and
 `beskar7-inspector` pins its own Rust `CONTRACT_VERSION` to a vendored copy of
 the same bytes. `TestContractVersion` (`version_test.go`) is the intra-repo
