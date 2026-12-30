@@ -19,6 +19,7 @@ package controllers
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -205,7 +206,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ph := &infrav1.PhysicalHost{}
 	if err := h.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
 		log.V(1).Info("boot GET: PhysicalHost lookup failed", "err", err.Error())
-		h.opaqueFailure(w, bootReadOutcome(err, internalmetrics.BootOutcomeUnknownHost))
+		h.opaqueFailure(w, bootReadOutcome(ctx, err, internalmetrics.BootOutcomeUnknownHost))
 		return
 	}
 
@@ -217,7 +218,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	creds, consumerKey, err := bootCredentials(ctx, h.claims(), ph)
 	if err != nil {
 		log.V(1).Info("boot GET: no credentials bound to the host's claim or run", "err", err.Error())
-		h.opaqueFailure(w, bootReadOutcome(err, internalmetrics.BootOutcomeNoCredentials))
+		h.opaqueFailure(w, bootReadOutcome(ctx, err, internalmetrics.BootOutcomeNoCredentials))
 		return
 	}
 	if !verifyBootNonce(nonce, creds, time.Now()) {
@@ -280,7 +281,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if !apierrors.IsConflict(patchErr) {
 				log.V(1).Info("boot GET: consume patch failed", "err", patchErr.Error())
-				h.opaqueFailure(w, internalmetrics.BootOutcomeError)
+				h.opaqueFailure(w, bootErrorOutcome(ctx))
 				return
 			}
 			// Conflict: the object was mutated between our Get and our Patch.
@@ -288,7 +289,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fresh := &infrav1.PhysicalHost{}
 			if getErr := h.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: hostName}, fresh); getErr != nil {
 				log.V(1).Info("boot GET: re-get after conflict failed", "err", getErr.Error())
-				h.opaqueFailure(w, bootReadOutcome(getErr, internalmetrics.BootOutcomeUnknownHost))
+				h.opaqueFailure(w, bootReadOutcome(ctx, getErr, internalmetrics.BootOutcomeUnknownHost))
 				return
 			}
 			ph = fresh
@@ -302,7 +303,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				log.V(1).Info("boot GET: nonce no longer valid after conflict re-get")
 				outcome := bootNonceOutcome(creds)
 				if err != nil {
-					outcome = bootReadOutcome(err, internalmetrics.BootOutcomeNoCredentials)
+					outcome = bootReadOutcome(ctx, err, internalmetrics.BootOutcomeNoCredentials)
 				}
 				h.opaqueFailure(w, outcome)
 				return
@@ -353,7 +354,7 @@ func (h *BootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		log.V(1).Info("boot GET: render failed", "err", err.Error())
-		h.opaqueFailure(w, internalmetrics.BootOutcomeRenderFailed)
+		h.opaqueFailure(w, bootReadOutcome(ctx, err, internalmetrics.BootOutcomeRenderFailed))
 		return
 	}
 
@@ -389,12 +390,25 @@ func (h *BootHandler) opaqueFailure(w http.ResponseWriter, outcome internalmetri
 	http.Error(w, bootHandlerOpaqueFailureBody, bootHandlerOpaqueFailureStatus)
 }
 
+// errBootMachineUnread is returned (wrapped with the cause) when the Beskar7Machine
+// or its owner Machine could not be fetched to render a script.
+var errBootMachineUnread = errors.New("the machine could not be fetched")
+
 // bootReadOutcome is refused, unless err is a failed read rather than an answer.
-func bootReadOutcome(err error, refused internalmetrics.BootOutcome) internalmetrics.BootOutcome {
-	if consumerUnreadable(err) || (refused == internalmetrics.BootOutcomeUnknownHost && !apierrors.IsNotFound(err)) {
-		return internalmetrics.BootOutcomeError
+func bootReadOutcome(ctx context.Context, err error, refused internalmetrics.BootOutcome) internalmetrics.BootOutcome {
+	fetch := refused == internalmetrics.BootOutcomeUnknownHost || errors.Is(err, errBootMachineUnread)
+	if consumerUnreadable(err) || (fetch && !apierrors.IsNotFound(err)) {
+		return bootErrorOutcome(ctx)
 	}
 	return refused
+}
+
+// bootErrorOutcome is the outcome of a failed read or write.
+func bootErrorOutcome(ctx context.Context) internalmetrics.BootOutcome {
+	if clientHungUp(ctx) {
+		return internalmetrics.BootOutcomeCanceled
+	}
+	return internalmetrics.BootOutcomeError
 }
 
 // bootNonceOutcome is why verifyBootNonce refused a nonce against creds.
@@ -432,7 +446,7 @@ func (h *BootHandler) renderBootScript(
 	// rendered into its script.
 	b7m := &infrav1.Beskar7Machine{}
 	if err := h.Client.Get(ctx, consumerKey, b7m); err != nil {
-		return "", fmt.Errorf("get Beskar7Machine %s/%s: %w", consumerKey.Namespace, consumerKey.Name, err)
+		return "", fmt.Errorf("get Beskar7Machine %s/%s: %w: %w", consumerKey.Namespace, consumerKey.Name, errBootMachineUnread, err)
 	}
 
 	// InspectionImageURL is the base URL for vmlinuz + initrd.img (contract v2:
@@ -589,7 +603,7 @@ const bootHandoffPowerOff = "power-off"
 func (h *BootHandler) genericHostname(ctx context.Context, b7m *infrav1.Beskar7Machine) (string, error) {
 	machine, err := util.GetOwnerMachine(ctx, h.Client, b7m.ObjectMeta)
 	if err != nil {
-		return "", fmt.Errorf("get owner Machine of Beskar7Machine %s/%s: %w", b7m.Namespace, b7m.Name, err)
+		return "", fmt.Errorf("get owner Machine of Beskar7Machine %s/%s: %w: %w", b7m.Namespace, b7m.Name, errBootMachineUnread, err)
 	}
 	if machine == nil {
 		return "", fmt.Errorf("generic Beskar7Machine %s/%s has no owner Machine", b7m.Namespace, b7m.Name)

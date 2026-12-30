@@ -34,6 +34,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -174,7 +175,8 @@ var _ = Describe("Callback server metrics", func() {
 			all := []internalmetrics.CallbackAuthFailure{
 				internalmetrics.CallbackAuthMissingToken, internalmetrics.CallbackAuthUnknownHost,
 				internalmetrics.CallbackAuthNoCredentials, internalmetrics.CallbackAuthExpired,
-				internalmetrics.CallbackAuthMismatch, internalmetrics.CallbackAuthError,
+				internalmetrics.CallbackAuthMismatch, internalmetrics.CallbackAuthCanceled,
+				internalmetrics.CallbackAuthError,
 			}
 			before := map[internalmetrics.CallbackAuthFailure]float64{}
 			for _, r := range all {
@@ -217,28 +219,67 @@ var _ = Describe("Callback server metrics", func() {
 		})
 	}
 
-	DescribeTable("counts a token it cannot check as an error, not as a refusal", func(what client.Object) {
+	// hangUp is a client during whose read of what, or whose patch if what is nil, the caller goes away.
+	hangUp := func(what client.Object, cancel context.CancelFunc) client.Client {
+		base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		return interceptor.NewClient(base, interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if fmt.Sprintf("%T", obj) == fmt.Sprintf("%T", what) {
+					cancel()
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+			SubResourcePatch: func(ctx context.Context, c client.Client, subResource string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+				if what == nil {
+					cancel()
+				}
+				return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
+			},
+		})
+	}
+
+	// refuseToken sends the host's token to a verifier that reads through c and expects one refusal, counted under want.
+	refuseToken := func(reqCtx context.Context, c client.Client, want internalmetrics.CallbackAuthFailure) {
+		GinkgoHelper()
 		log := ctrl.Log.WithName("callback-metrics")
-		c := unreadable(what)
 		mux := http.NewServeMux()
 		mux.Handle("GET /api/v1/bootstrap/{namespace}/{hostName}",
 			auth.RequireBearer(log, newBearerTokenVerifier(claimReader{Reader: c}, log), &BootstrapHandler{Client: c, Log: log}))
-		counter := internalmetrics.CallbackAuthFailuresTotal.WithLabelValues("bootstrap", string(internalmetrics.CallbackAuthError))
+		counter := internalmetrics.CallbackAuthFailuresTotal.WithLabelValues("bootstrap", string(want))
 		before := metricValue(counter)
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap/"+ns.Name+"/"+host.Name, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap/"+ns.Name+"/"+host.Name, nil).WithContext(reqCtx)
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		instrumentCallbacks(mux).ServeHTTP(w, req)
 		Expect(w.Code).To(Equal(http.StatusUnauthorized))
-		Expect(metricValue(counter) - before).To(Equal(1.0))
+		Expect(metricValue(counter)-before).To(Equal(1.0), string(want))
+	}
+
+	DescribeTable("counts a token it cannot check as an error, not as a refusal", func(what client.Object) {
+		refuseToken(ctx, unreadable(what), internalmetrics.CallbackAuthError)
 	},
 		Entry("the host", &infrav1.PhysicalHost{}),
 		Entry("its credentials", &corev1.Secret{}),
 	)
 
+	DescribeTable("counts a client that hangs up during the check as canceled, not as an error", func(what client.Object) {
+		reqCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		refuseToken(reqCtx, hangUp(what, cancel), internalmetrics.CallbackAuthCanceled)
+	},
+		Entry("the host", &infrav1.PhysicalHost{}),
+		Entry("its credentials", &corev1.Secret{}),
+	)
+
+	It("counts a host outside the watched namespaces as unknown", func() {
+		elsewhere := watchedHostClient{Client: unreadable(&infrav1.PhysicalHost{}), namespaces: []string{"elsewhere"}}
+		refuseToken(ctx, elsewhere, internalmetrics.CallbackAuthUnknownHost)
+	})
+
 	Describe("/boot", func() {
-		// boot asks c for the script once and expects exactly one outcome to be counted.
-		boot := func(h *BootHandler, hostName, bootNonce string, code int, want internalmetrics.BootOutcome) {
+		// bootWithin asks h for the script once and expects exactly one outcome to be counted.
+		bootWithin := func(reqCtx context.Context, h *BootHandler, hostName, bootNonce string, code int, want internalmetrics.BootOutcome) {
 			GinkgoHelper()
 			mux := http.NewServeMux()
 			mux.Handle("GET /api/v1/boot/{namespace}/{hostName}/{nonce}", h)
@@ -255,10 +296,14 @@ var _ = Describe("Callback server metrics", func() {
 			before, allBefore := metricValue(outcome), total()
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
-				"/api/v1/boot/"+ns.Name+"/"+hostName+"/"+url.PathEscape(bootNonce), nil))
+				"/api/v1/boot/"+ns.Name+"/"+hostName+"/"+url.PathEscape(bootNonce), nil).WithContext(reqCtx))
 			Expect(w.Code).To(Equal(code))
 			Expect(metricValue(outcome)-before).To(Equal(1.0), string(want))
 			Expect(total() - allBefore).To(Equal(1.0))
+		}
+		boot := func(h *BootHandler, hostName, bootNonce string, code int, want internalmetrics.BootOutcome) {
+			GinkgoHelper()
+			bootWithin(ctx, h, hostName, bootNonce, code, want)
 		}
 		handler := func(c client.Client) *BootHandler {
 			return &BootHandler{Client: c, Log: ctrl.Log.WithName("boot-metrics"), Config: bootTestConfig()}
@@ -294,6 +339,44 @@ var _ = Describe("Callback server metrics", func() {
 			h := handler(k8sClient)
 			h.Config.CA = func() ([]byte, error) { return nil, errors.New("no CA") }
 			boot(h, host.Name, nonce, bootHandlerOpaqueFailureStatus, internalmetrics.BootOutcomeRenderFailed)
+		})
+
+		It("counts a machine it cannot read as an error, not as a script it cannot render", func() {
+			h := handler(unreadable(&infrav1.Beskar7Machine{}))
+			boot(h, host.Name, nonce, bootHandlerOpaqueFailureStatus, internalmetrics.BootOutcomeError)
+		})
+
+		It("counts an owner Machine it cannot read as an error too", func() {
+			ns = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "callback-metrics-generic-"}}
+			Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+			generic, b7m, _, genericNonce := bootTestFixtureWithLayout(ns.Name, infrav1.TargetImageLayoutGeneric)
+			h := handler(unreadable(&clusterv1.Machine{}))
+			boot(h, generic.Name, genericNonce, bootHandlerOpaqueFailureStatus, internalmetrics.BootOutcomeRenderFailed)
+
+			base := b7m.DeepCopy()
+			b7m.OwnerReferences = []metav1.OwnerReference{{
+				APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine", Name: "owner", UID: "owner-uid",
+			}}
+			Expect(k8sClient.Patch(ctx, b7m, client.MergeFrom(base))).To(Succeed())
+			boot(h, generic.Name, genericNonce, bootHandlerOpaqueFailureStatus, internalmetrics.BootOutcomeError)
+		})
+
+		DescribeTable("counts a client that hangs up as canceled, not as an error", func(what client.Object) {
+			reqCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			bootWithin(reqCtx, handler(hangUp(what, cancel)), host.Name, nonce, bootHandlerOpaqueFailureStatus, internalmetrics.BootOutcomeCanceled)
+		},
+			Entry("while the host is read", &infrav1.PhysicalHost{}),
+			Entry("while its credentials are read", &corev1.Secret{}),
+			Entry("while the nonce is consumed", nil),
+			Entry("while the machine is read", &infrav1.Beskar7Machine{}),
+		)
+
+		It("counts a host outside the watched namespaces as unknown", func() {
+			elsewhere := watchedHostClient{Client: unreadable(&infrav1.PhysicalHost{}), namespaces: []string{"elsewhere"}}
+			boot(handler(elsewhere), host.Name, nonce, bootHandlerOpaqueFailureStatus, internalmetrics.BootOutcomeUnknownHost)
+			here := watchedHostClient{Client: k8sClient, namespaces: []string{"elsewhere", ns.Name}}
+			boot(handler(here), host.Name, nonce, http.StatusOK, internalmetrics.BootOutcomeServed)
 		})
 
 		It("counts a client over its rate limit", func() {

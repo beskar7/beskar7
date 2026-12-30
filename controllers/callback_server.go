@@ -99,6 +99,8 @@ type CallbackServerParams struct {
 	TrustedProxies []*net.IPNet
 	// HostPools is --enable-host-pools: without it no claim in another namespace is valid.
 	HostPools bool
+	// WatchNamespaces is what the manager's cache is scoped to; empty means all namespaces.
+	WatchNamespaces []string
 }
 
 // SetupCallbackServer wires the host-callback HTTPS server into the manager.
@@ -249,9 +251,13 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	cleanFailedLog := ctrl.Log.WithName("clean-failed-handler")
 	cleanFailedHandler := &CleaningReportHandler{Client: mgr.GetClient(), Log: cleanFailedLog, Failed: true}
 
+	// Whatever reads a host for a caller that is not authenticated yet goes through this one.
+	hosts := watchedHostClient{Client: mgr.GetClient(), namespaces: params.WatchNamespaces}
+
+	internalmetrics.StartBootFailureCounters()
 	bootLog := ctrl.Log.WithName("boot-handler")
 	bootHandler := &BootHandler{
-		Client:    mgr.GetClient(),
+		Client:    hosts,
 		HostPools: params.HostPools,
 		Log:       bootLog,
 		Config: BootHandlerConfig{
@@ -264,7 +270,7 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 	// The bearer token authorises requests for one PhysicalHost. Once its run is
 	// over, only /provisioned and /provision-failed still accept it (#369). We
 	// construct one verifier per route so the log handle reflects the route.
-	claims := claimReader{Reader: mgr.GetClient(), hostPools: params.HostPools}
+	claims := claimReader{Reader: hosts, hostPools: params.HostPools}
 	inspectionVerifier := newInspectionTokenVerifier(claims, inspectionLog)
 	bootstrapVerifier := newRunTokenVerifier(claims, bootstrapLog)
 	networkDataVerifier := newRunTokenVerifier(claims, networkDataLog)
@@ -292,9 +298,9 @@ func SetupCallbackServer(mgr ctrl.Manager, params CallbackServerParams) error {
 		auth.RequireBearer(provisionFailedLog, provisionFailedVerifier, provisionFailedHandler))
 	// Cleaning reports (v4.4) take only the cleaning run's token.
 	mux.Handle("POST /api/v1/cleaned/{namespace}/{hostName}",
-		auth.RequireBearer(cleanedLog, newCleaningTokenVerifier(mgr.GetClient(), cleanedLog), cleanedHandler))
+		auth.RequireBearer(cleanedLog, newCleaningTokenVerifier(hosts, cleanedLog), cleanedHandler))
 	mux.Handle("POST /api/v1/clean-failed/{namespace}/{hostName}",
-		auth.RequireBearer(cleanFailedLog, newCleaningTokenVerifier(mgr.GetClient(), cleanFailedLog), cleanFailedHandler))
+		auth.RequireBearer(cleanFailedLog, newCleaningTokenVerifier(hosts, cleanFailedLog), cleanFailedHandler))
 	// /boot is NOT bearer-gated. Rate limiting is applied inside BootHandler.ServeHTTP.
 	mux.Handle("GET /api/v1/boot/{namespace}/{hostName}/{nonce}", bootHandler)
 	mux.HandleFunc(callbackHealthPath, func(w http.ResponseWriter, r *http.Request) {
@@ -445,7 +451,7 @@ func newCredentialVerifier(c client.Reader, log logr.Logger, lookup credentialLo
 		ph := &infrav1.PhysicalHost{}
 		if err := c.Get(r.Context(), types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
 			// NotFound and Forbidden give the client the same 401; only the log tells them apart.
-			reason := internalmetrics.CallbackAuthError
+			reason := callbackAuthReadFailure(r.Context())
 			if apierrors.IsNotFound(err) {
 				reason = internalmetrics.CallbackAuthUnknownHost
 			}
@@ -455,7 +461,7 @@ func newCredentialVerifier(c client.Reader, log logr.Logger, lookup credentialLo
 		if err != nil {
 			reason := internalmetrics.CallbackAuthNoCredentials
 			if consumerUnreadable(err) {
-				reason = internalmetrics.CallbackAuthError
+				reason = callbackAuthReadFailure(r.Context())
 			}
 			return callbackAuthError{err, reason}
 		}

@@ -276,6 +276,8 @@ An attempt is capped at 10 seconds and ends a few milliseconds past it, so a `ti
 
 Hosts fetch their boot script and report back through the callback server (`:8082`). Every replica serves it, and so does a callback-only manager, so sum these over the pods.
 
+A callback-only manager set up as in [iPXE setup](ipxe-setup.md#management-cluster-off-the-provisioning-network-a-callback-only-instance) cannot be scraped: its metrics are off (`--metrics-bind-address=0`), and its ServiceAccount may not create the TokenReviews that authenticate a scrape. Hosts then talk to that manager, but these metrics come from the in-cluster one. Its certificate is not covered either: check the expiry of the `tls.crt` you copied to `--inspection-cert-dir` yourself.
+
 The server answers anyone who can reach its port, so no label is taken from a request: there is no `namespace` or host on the request metrics. The manager's log names the host.
 
 #### `beskar7_controller_callback_request_duration_seconds`
@@ -290,10 +292,11 @@ The server answers anyone who can reach its port, so no label is taken from a re
 
 **Reasons** (the response never says which; see [Troubleshooting](troubleshooting.md#10-inspection-or-bootstrap-callback-returns-401-unauthorized)):
 - `missing_token` - The request carried no bearer token
-- `unknown_host` - There is no such PhysicalHost
+- `unknown_host` - There is no such PhysicalHost, or its namespace is not watched
 - `no_credentials` - The host has no token this route accepts for its current claim or run
 - `expired` - The host's token has expired, or has no valid expiry
 - `mismatch` - The token is not the host's
+- `canceled` - The client hung up before its token was checked
 - `error` - The host or its credentials could not be read from the API server
 
 #### `beskar7_controller_callback_signal_rejections_total`
@@ -310,19 +313,20 @@ The server answers anyone who can reach its port, so no label is taken from a re
 - `served` - The first fetch with a boot nonce
 - `served_again` - The same client fetched the script again shortly after, as firmware that retries does
 - `rate_limited` - The client asked too often (`429`)
-- `unknown_host` - There is no such PhysicalHost
+- `unknown_host` - There is no such PhysicalHost, or its namespace is not watched
 - `no_credentials` - The host has no credentials for its current claim or run
 - `nonce_expired` - The host's boot nonce has expired
 - `nonce_mismatch` - The nonce is not the host's current one, for example from an earlier boot URL
 - `nonce_consumed` - The nonce was already used, by another client or too long ago
 - `provisioned` - The image is written; the host is left to boot from its disk. Normal for firmware that boots from the network first
 - `render_failed` - The script could not be rendered from the machine's spec or the manager's CA file
+- `canceled` - The client hung up before it got an answer
 - `error` - An object could not be read or written
 
 #### `beskar7_controller_callback_certificate_expiry_timestamp_seconds`
 **Type:** Gauge  
 **Labels:** none  
-**Description:** Unix time at which the certificate the callback server presents expires. It follows a renewal without a restart. Hosts verify this certificate, so once it expires none can report back. It does not cover the CA in `ca.crt`.
+**Description:** Unix time at which the certificate the callback server presents expires. It follows a renewal without a restart. Hosts verify this certificate, so once it expires none can report back. It does not cover the CA in `ca.crt`, or the certificate of a callback-only manager that is not scraped.
 
 ## Setting Up Monitoring
 
@@ -434,7 +438,8 @@ Create dashboards to visualize:
   annotations:
     summary: "Beskar7 controller not performing reconciliations"
 
-# The callback server's certificate is about to expire (cert-manager renews it 30 days ahead by default)
+# The callback server's certificate is about to expire (cert-manager renews it 30 days ahead by default).
+# Not the copy on a callback-only manager, which is not scraped.
 - alert: Beskar7CallbackCertificateExpiring
   expr: min(beskar7_controller_callback_certificate_expiry_timestamp_seconds) - time() < 14 * 86400
   for: 1h
@@ -505,7 +510,7 @@ Create dashboards to visualize:
 > `Beskar7MachineFailed`, `Beskar7BMCCredentialsRejected` and `Beskar7SlowBMC` need metrics that come with v0.18.0.
 >
 > `Beskar7MachineFailed` has a second half because `increase()` does not see the first sample of a new series, and the
-> first failure for a reason starts one.
+> first failure for a reason starts one. `Beskar7BootScriptFailing` needs none: the manager starts its two series at 0.
 
 > A counter series starts at its first attempt, and `increase()` does not see that first sample. A machine that
 > keeps failing retries every 30 seconds to 5 minutes, so `Beskar7TargetImageDigestNotResolving` fires at the

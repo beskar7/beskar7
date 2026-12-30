@@ -17,15 +17,22 @@ limitations under the License.
 package controllers
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
+	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	"github.com/beskar7/beskar7/internal/auth"
 	internalmetrics "github.com/beskar7/beskar7/internal/metrics"
 )
@@ -103,6 +110,38 @@ type callbackAuthError struct {
 }
 
 func (e callbackAuthError) Unwrap() error { return e.error }
+
+// clientHungUp reports whether ctx, a request's, ended because the client went away.
+// A read or write that failed then says nothing about the API server.
+func clientHungUp(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+// callbackAuthReadFailure is the reason for a failed read of the host or its credentials.
+func callbackAuthReadFailure(ctx context.Context) internalmetrics.CallbackAuthFailure {
+	if clientHungUp(ctx) {
+		return internalmetrics.CallbackAuthCanceled
+	}
+	return internalmetrics.CallbackAuthError
+}
+
+// watchedHostClient answers NotFound for a PhysicalHost outside the namespaces the
+// manager watches. The cache has an error of its own for those, so anyone who can
+// reach the callback port could make a request look like a failed read.
+type watchedHostClient struct {
+	client.Client
+	// namespaces is what the cache is scoped to; empty means all.
+	namespaces []string
+}
+
+// Get implements client.Reader.
+func (c watchedHostClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*infrav1.PhysicalHost); ok && len(c.namespaces) > 0 && !slices.Contains(c.namespaces, key.Namespace) {
+		return fmt.Errorf("namespace %q is not watched: %w", key.Namespace,
+			apierrors.NewNotFound(infrav1.GroupVersion.WithResource("physicalhosts").GroupResource(), key.Name))
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
 
 // recordCallbackSignalRejection counts a signal under the name of its annotation key, a constant.
 func recordCallbackSignalRejection(namespace, key string) {

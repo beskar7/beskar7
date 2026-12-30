@@ -95,6 +95,8 @@ const (
 	CallbackAuthExpired CallbackAuthFailure = "expired"
 	// CallbackAuthMismatch: the token is not the host's.
 	CallbackAuthMismatch CallbackAuthFailure = "mismatch"
+	// CallbackAuthCanceled: the client hung up before the token was checked.
+	CallbackAuthCanceled CallbackAuthFailure = "canceled"
 	// CallbackAuthError: the host or its credentials could not be read.
 	CallbackAuthError CallbackAuthFailure = "error"
 )
@@ -123,9 +125,20 @@ const (
 	BootOutcomeProvisioned BootOutcome = "provisioned"
 	// BootOutcomeRenderFailed: the script could not be rendered from the machine and the configuration.
 	BootOutcomeRenderFailed BootOutcome = "render_failed"
+	// BootOutcomeCanceled: the client hung up before it got an answer.
+	BootOutcomeCanceled BootOutcome = "canceled"
 	// BootOutcomeError: an object could not be read or written.
 	BootOutcomeError BootOutcome = "error"
 )
+
+// StartBootFailureCounters creates the series of the outcomes that are a fault of
+// the manager, at 0: increase() does not see the first sample of a series, so an
+// alert would miss the first failure after a start.
+func StartBootFailureCounters() {
+	for _, outcome := range []BootOutcome{BootOutcomeRenderFailed, BootOutcomeError} {
+		BootRequestsTotal.WithLabelValues(string(outcome))
+	}
+}
 
 // RecordCallbackRequest records a request the callback server answered. route must
 // be the name of a registered route, never the path of the request.

@@ -199,6 +199,7 @@ func runCallbackOnlyManager(t *testing.T, restCfg *rest.Config, certDir string, 
 		inspectionTimeout:       controllers.DefaultInspectionTimeout,
 		deploymentTimeout:       controllers.DefaultDeploymentTimeout,
 		maxConcurrentReconciles: controllers.DefaultMaxConcurrentReconciles,
+		watchNamespaces:         watchNamespaces,
 	}
 	opts := ctrl.Options{
 		Scheme:                 scheme,
