@@ -5,3 +5,8 @@
 # id = "GO-2026-0000"
 # effectiveUntil = 2027-01-31
 # reason = "Why it can't be fixed yet, and why it's safe until then."
+
+[[IgnoredVulns]]
+id = "GHSA-fjhj-hvgg-j937"
+effectiveUntil = 2027-01-31
+reason = "OSV gives otlptrace no fixed version, but the advisory says 1.2.0 is the last affected one, and otlptracegrpc is at the fixed 1.48.0. The manager never creates a trace exporter."
