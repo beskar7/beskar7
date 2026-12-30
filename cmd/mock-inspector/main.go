@@ -69,6 +69,8 @@ type inspectionReportRequest struct {
 	NICs         []nicData  `json:"nics,omitempty"`
 	BootMode     string     `json:"bootModeDetected,omitempty"`
 	FirmwareVer  string     `json:"firmwareVersion,omitempty"`
+	// TargetDisk is the name of one of Disks (contract v4.5).
+	TargetDisk string `json:"targetDisk,omitempty"`
 	// PCIDevices is always sent, [] included (contract v5.1).
 	PCIDevices []pciDeviceData `json:"pciDevices"`
 }
@@ -112,6 +114,9 @@ type pciDeviceData struct {
 	ClassCode string `json:"classCode"`
 	NUMANode  int    `json:"numaNode"`
 }
+
+// mockDiskName is the only disk of the mock host, and so its target disk.
+const mockDiskName = "sda"
 
 // PCI functions of the mock host, a QEMU q35 machine with virtio devices.
 const (
@@ -624,6 +629,7 @@ func buildPayload(hostName string) inspectionReportRequest {
 		SerialNumber: "MOCK-" + strings.ToUpper(hostName),
 		BootMode:     "UEFI",
 		FirmwareVer:  "1.0.0",
+		TargetDisk:   mockDiskName,
 		CPUs: []cpuData{
 			{
 				ID:        "cpu0",
@@ -644,7 +650,7 @@ func buildPayload(hostName string) inspectionReportRequest {
 		},
 		Disks: []diskData{
 			{
-				Name:         "sda",
+				Name:         mockDiskName,
 				Model:        "VirtualDisk",
 				SizeGB:       100,
 				Type:         "SSD",

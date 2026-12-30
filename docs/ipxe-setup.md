@@ -160,12 +160,13 @@ renders them all. The script the controller returns looks like:
 
 ```ipxe
 #!ipxe
-kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.disk={disk}] [beskar7.ip={ip}] [BOOTIF={01-mac}] loglevel=5 [console={c} ...]
+kernel {InspectionImageURL}/vmlinuz beskar7.api={api} beskar7.namespace={ns} beskar7.host={host} beskar7.token={token} beskar7.target={target} beskar7.target-digest={digest} beskar7.provider-id={providerID} beskar7.ca={base64CA} [beskar7.disk={disk} or beskar7.disk-*=...] [beskar7.ip={ip}] [BOOTIF={01-mac}] loglevel=5 [console={c} ...]
 initrd {InspectionImageURL}/initrd.img
 boot
 ```
 
-`beskar7.disk` renders when `Beskar7Machine.Spec.TargetDisk` is set,
+`beskar7.disk` renders when `Beskar7Machine.Spec.TargetDisk` is set, the
+`beskar7.disk-*` parameters when `Spec.HardwareRequirements.TargetDisk` is,
 `beskar7.ip` when `Spec.StaticIP` is set, `BOOTIF` when the request carries a
 valid `?mac=`, and `loglevel=5` always. Each `console=` comes from an entry of
 `PhysicalHost.Spec.Inspector.Console`; set it to see the boot on a serial
@@ -1082,7 +1083,8 @@ response does not say why; the manager's logs do (most at `V(1)`). Check, in ord
    `https://` URLs with a host and no whitespace.
 4. The digest is set and well formed. With `targetImageDigestURL` the controller
    must have resolved it, so wait for the machine to report the digest.
-5. `spec.staticIP`, `spec.targetDisk` and `PhysicalHost.Spec.Inspector.Console`
+5. `spec.staticIP`, `spec.targetDisk`,
+   `spec.hardwareRequirements.targetDisk` and `PhysicalHost.Spec.Inspector.Console`
    hold valid values; an invalid one fails the render instead of being dropped.
 6. The inspector's kernel command line fits in 2047 bytes. The log says `kernel
    command line too long` with its size, at the default verbosity. See
@@ -1156,7 +1158,8 @@ it, so rebuild iPXE after each renewal, or use an issuer with a long-lived CA.
 of it. When the line is longer, `/boot` leaves out the consoles of `spec.inspector.console`. If it still doesn't
 fit, `/boot` answers `404`, the host never starts the inspector, and the machine fails with `InspectionTimedOut`.
 
-The other parameters take about 400 to 600 bytes, depending on your URLs, names and disk pin. Check what the CA takes:
+The other parameters take about 400 to 600 bytes, depending on your URLs, names and disk pin. A
+[target disk requirement](beskar7machine.md#target-disk-requirement) (*from v0.18.0*) takes up to 297 more. Check what the CA takes:
 
 ```bash
 kubectl get secret <callback-cert-secret> -n capb7-system -o jsonpath='{.data.ca\.crt}' | wc -c

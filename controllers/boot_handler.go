@@ -491,6 +491,9 @@ func (h *BootHandler) renderBootScript(
 			return "", err
 		}
 	}
+	if err := validateBootDiskRequirements(&b7m.Spec); err != nil {
+		return "", err
+	}
 	// Validate StaticIP before rendering (SEC-7 / C-1a) and fail closed on an
 	// invalid value — for parity with the sibling rendered CRD fields (TargetDisk,
 	// TargetImageURL, …) and because StaticIP exists for DHCP-less networks, where
@@ -547,6 +550,7 @@ func (h *BootHandler) renderBootScript(
 		ProviderID:         hostProviderID,
 		CABase64:           caB64,
 		TargetDisk:         b7m.Spec.TargetDisk,
+		DiskRequirements:   b7m.Spec.TargetDiskRequirements(),
 		Bootif:             bootif,
 		StaticIP:           staticIP,
 	}
@@ -631,9 +635,11 @@ type bootScriptParams struct {
 	// Hostname is rendered only with Layout.
 	Hostname   string
 	TargetDisk string
-	Bootif     string
-	StaticIP   string
-	Console    []string
+	// DiskRequirements describes the target disk, and is never set together with TargetDisk.
+	DiskRequirements *infrav1.TargetDiskRequirements
+	Bootif           string
+	StaticIP         string
+	Console          []string
 }
 
 // buildBootIPXEScript is a pure function that renders the §4.1 iPXE boot
@@ -644,7 +650,7 @@ type bootScriptParams struct {
 // exactly: beskar7.api, beskar7.namespace, beskar7.host, beskar7.token,
 // beskar7.target, beskar7.target-digest, beskar7.provider-id,
 // beskar7.handoff=power-off, beskar7.ca[,
-// beskar7.layout=generic beskar7.hostname=<machine>][, beskar7.disk][,
+// beskar7.layout=generic beskar7.hostname=<machine>][, beskar7.disk or beskar7.disk-*][,
 // beskar7.ip=<ip>][, BOOTIF=<bootif>].
 //
 // beskar7.provider-id is always rendered, immediately after
@@ -670,6 +676,7 @@ func buildBootIPXEScript(p bootScriptParams) string {
 	if p.TargetDisk != "" {
 		optional.WriteString(" beskar7.disk=" + p.TargetDisk)
 	}
+	optional.WriteString(bootDiskParams(p.DiskRequirements))
 	if p.StaticIP != "" {
 		optional.WriteString(" beskar7.ip=" + p.StaticIP)
 	}

@@ -310,7 +310,7 @@ The inspection workflow is the core innovation in Beskar7. It provides reliable 
    |
    v
 9. Beskar7Machine controller validates hardware
-   Checks minCPUCores, minMemoryGB, minDiskGB, pciDevices
+   Checks minCPUCores, minMemoryGB, minDiskGB, pciDevices, targetDisk
    If validation fails: mark machine as failed (terminal)
    If validation passes: signal inspect-complete; PhysicalHost -> Deploying
    |
