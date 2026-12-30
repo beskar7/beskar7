@@ -4,7 +4,7 @@
 #   docker inspect <tag> --format '{{index .RepoDigests 0}}'
 # then update both the digest and the human-readable tag comment below.
 # golang:1.27.5 (refreshed 2026-12-12) — go1.27.5
-FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb as builder
+FROM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a as builder
 WORKDIR /workspace
 # Copy the Go Modules manifests
 COPY go.mod go.mod
@@ -27,10 +27,15 @@ COPY LICENSE LICENSE
 # More info: https://doc.crds.dev/reference/go/go-env
 ARG TARGETOS
 ARG TARGETARCH
+# What the build_info metric reports. The build context has no .git to read them from.
+ARG VERSION
+ARG COMMIT
 # Build the package, not a single file — multi-file packages
 # (cmd/manager/{main,flags}.go) require ./cmd/manager so all sources
 # in the package are picked up.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -a -o manager ./cmd/manager
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -a \
+    -ldflags "-X github.com/beskar7/beskar7/internal/version.version=${VERSION} -X github.com/beskar7/beskar7/internal/version.commit=${COMMIT}" \
+    -o manager ./cmd/manager
 # Licence and notice texts of everything linked into the binary, for /licenses in the image.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     hack/third-party-licenses.sh licenses/third_party ./cmd/manager && cp LICENSE licenses/LICENSE

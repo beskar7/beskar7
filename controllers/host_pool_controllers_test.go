@@ -491,6 +491,7 @@ var _ = Describe("Bootstrap GET for a host claimed through a PhysicalHostPool", 
 		host.Status = infrav1.PhysicalHostStatus{}
 		claimedByMachine(host, b7machine)
 		Expect(k8sClient.Create(ctx, host)).To(Succeed())
+		startDeploying(client.ObjectKeyFromObject(host))
 
 		var err error
 		token, _, err = auth.MintToken()

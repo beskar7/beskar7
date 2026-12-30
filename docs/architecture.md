@@ -229,7 +229,6 @@ type Client interface {
     SetPowerState(ctx context.Context, state schemas.PowerState) error
     SetBootSourcePXE(ctx context.Context) error
     Reset(ctx context.Context) error
-    GetNetworkAddresses(ctx context.Context) ([]NetworkAddress, error)
     ForcePowerOff(ctx context.Context) error
     ClearBootSourceOverride(ctx context.Context) error
 }
@@ -243,7 +242,6 @@ type Client interface {
 - Force an immediate power-off (`ForcePowerOff`) where nothing running needs a clean shutdown
 - Set one-time PXE boot flag, and clear a boot source override
 - Reset system: a forced restart of a host that is already on, so it takes the PXE override
-- Discover network interfaces and IP addresses
 
 **What it does NOT do:**
 - Virtual media operations (removed in v0.4.0)
@@ -579,7 +577,7 @@ The same per-host bearer token authenticates the inspection POST and the bootstr
 - 32 bytes from `crypto/rand`, encoded as base64-raw-url (43 chars).
 - Plaintext stored in a per-host Secret named `<host>-bootstrap-token` (data key `plaintext-token`) with its expiry and the name of the claiming `Beskar7Machine`; GC'd on host delete via owner-ref. That Secret is the only credential the manager checks, only while the host's `ConsumerRef` names that machine, and only if its controller owner reference names the host by UID.
 - SHA-256 hash mirrored on `PhysicalHost.Status.Bootstrap.TokenHash` (64 hex chars) for operators; not an authentication input.
-- Lifetime: 60 minutes (`auth.TokenLifetime` in `internal/auth/token.go`), plus however much `--inspection-timeout` exceeds its 10-minute default. Cut to 5 minutes (`auth.TokenReadyGrace`) once the claiming `Beskar7Machine` sees the host `Ready` or has failed terminally, enough for the inspector's `/provisioned` or `/provision-failed` retries. The failure cut waits while the host is in an `Error` about its BMC, since a `/provisioned` report can still land there. Never handed out again with less than the boot nonce lifetime (10 minutes, `auth.BootNonceLifetime`) plus the inspection timeout left. A consumed boot nonce is served again only to the client that fetched it, for 2 minutes (`auth.BootNonceRetryWindow`).
+- Lifetime: 60 minutes (`auth.TokenLifetime` in `internal/auth/token.go`), plus however much `--inspection-timeout` exceeds its 10-minute default. Cut to 5 minutes (`auth.TokenReadyGrace`) once the claiming `Beskar7Machine` sees the host `Ready` or has failed terminally, enough for the inspector's `/provisioned` or `/provision-failed` retries, and accepted by those two routes only. The failure cut waits while the host is in an `Error` about its BMC, since a `/provisioned` report can still land there. Never handed out again with less than the boot nonce lifetime (10 minutes, `auth.BootNonceLifetime`) plus the inspection timeout left. A consumed boot nonce is served again only to the client that fetched it, for 2 minutes (`auth.BootNonceRetryWindow`).
 - Constant-time SHA-256 compare (`crypto/subtle`) on every request.
 - The plaintext travels on the iPXE kernel cmdline as `beskar7.token=<plaintext>`. See [iPXE Setup](ipxe-setup.md).
 

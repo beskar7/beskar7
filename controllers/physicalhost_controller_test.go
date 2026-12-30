@@ -533,8 +533,11 @@ var _ = Describe("PhysicalHost Controller", func() {
 			}, Timeout, Interval).Should(Succeed())
 		})
 
-		It("Should reject InsecureSkipVerify=true combined with CABundleSecretRef terminally", func() {
+		DescribeTable("Should reject InsecureSkipVerify=true combined with CABundleSecretRef terminally", func(transport string) {
 			By("Creating a host with the conflicting TLS configuration")
+			credentials := client.MergeFrom(credentialSecret.DeepCopy())
+			credentialSecret.Annotations[BMCInsecureTransportAnnotation] = transport
+			Expect(k8sClient.Patch(ctx, credentialSecret, credentials)).To(Succeed())
 			insecure := true
 			conflictPh := physicalHost.DeepCopy()
 			conflictPh.Name = "tls-conflict-host"
@@ -578,7 +581,10 @@ var _ = Describe("PhysicalHost Controller", func() {
 				g.Expect(got.Status.State).To(Equal(infrav1.StateError))
 				g.Expect(got.Status.ErrorMessage).To(ContainSubstring("mutually exclusive"))
 			}, Timeout, Interval).Should(Succeed())
-		})
+		},
+			Entry("when the credentials Secret allows an unverified BMC", "true"),
+			Entry("when it does not", "false"),
+		)
 
 		It("Should fetch and pass the CA bundle to the factory when CABundleSecretRef is set", func() {
 			By("Creating a CA bundle Secret")

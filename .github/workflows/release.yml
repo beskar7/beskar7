@@ -13,7 +13,8 @@ env:
   DOCKER_BUILD_RECORD_UPLOAD: "false"
 
 jobs:
-  # Job 0: Decide whether this tag may publish, and which floating tags it may move.
+  # Job 0: Decide whether this tag may publish, and which floating tags it may move,
+  # and find the release its notes compare against.
   # hack/release-gate.sh checks the tag syntax, that the commit is on main or its
   # release-X.Y branch and passed CI there, and that no newer stable release exists.
   gate:
@@ -24,11 +25,13 @@ jobs:
       checks: read
       actions: read
     outputs:
+      version: ${{ steps.gate.outputs.version }}
       prerelease: ${{ steps.gate.outputs.prerelease }}
       publish_latest: ${{ steps.gate.outputs.publish_latest }}
       publish_major_alias: ${{ steps.gate.outputs.publish_major_alias }}
       publish_minor_alias: ${{ steps.gate.outputs.publish_minor_alias }}
       make_latest: ${{ steps.gate.outputs.make_latest }}
+      previous_tag: ${{ steps.gate.outputs.previous_tag }}
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,6 +97,10 @@ jobs:
         load: true
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
+        # Only the manager reads them; the mock images ignore them.
+        build-args: |
+          VERSION=${{ needs.gate.outputs.version }}
+          COMMIT=${{ github.sha }}
         provenance: false
         sbom: false
 
@@ -529,18 +536,6 @@ jobs:
         echo "" >> release-notes.md
         echo "All three container images are signed with keyless cosign. The manager image also carries a signed SPDX SBOM attestation, and the same SBOM is attached to this release as \`sbom.spdx.json\`. \`checksums.txt\` lists the SHA-256 sums of the manifests, metadata and templates, and is signed with keyless cosign (\`checksums.txt.cosign.bundle\`). [docs/installation.md](https://github.com/beskar7/beskar7/blob/${{ github.ref_name }}/docs/installation.md#verify-release-artifacts-supply-chain) has the verification commands." >> release-notes.md
         
-    # The generated notes compare against the latest stable release, so an rc
-    # and its final release both list every PR since the previous stable one.
-    - name: Find the previous stable release
-      id: prev
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        TAG=$(gh release view -R "${{ github.repository }}" --json tagName -q .tagName || true)
-        if [ "$TAG" = "${{ github.ref_name }}" ]; then TAG=""; fi
-        echo "Previous stable release: ${TAG:-none, GitHub picks the base}"
-        echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
     - name: Create Release
       uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
       with:
@@ -548,7 +543,9 @@ jobs:
         body_path: release-notes.md
         # Appends "What's Changed" with each PR's author, so the release lists its contributors.
         generate_release_notes: true
-        previous_tag: ${{ steps.prev.outputs.tag }}
+        # The newest stable release older than this one, so an rc and its final release both list
+        # every PR since then. Empty for a first release: GitHub picks the base.
+        previous_tag: ${{ needs.gate.outputs.previous_tag }}
         # GitHub's immutable releases accept assets only before a release is published. The
         # action creates a stable release as a draft and publishes it after the upload, but it
         # would create a prerelease already published, so a prerelease stays a draft here and

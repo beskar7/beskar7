@@ -421,6 +421,15 @@ func TestResolveBMCAccess(t *testing.T) {
 			wantReason: infrav1.InsecureCABundleConflictReason,
 		},
 		{
+			name: "insecureSkipVerify with a CA bundle, not opted in",
+			connection: infrav1.RedfishConnection{
+				Address: "https://10.0.0.5", CredentialsSecretRef: "creds",
+				InsecureSkipVerify: ptr.To(true), CABundleSecretRef: "bmc-ca",
+			},
+			objects:    []client.Object{credentials(listed("10.0.0.5"), nil), caBundle},
+			wantReason: infrav1.InsecureCABundleConflictReason,
+		},
+		{
 			name:       "no password key",
 			connection: infrav1.RedfishConnection{Address: "https://10.0.0.5", CredentialsSecretRef: "creds"},
 			objects:    []client.Object{credentials(listed("10.0.0.5"), map[string][]byte{"username": []byte(username)})},

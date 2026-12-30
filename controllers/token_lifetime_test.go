@@ -144,7 +144,7 @@ var _ = Describe("Bearer token lifetime and the bootstrap-token Secret's owner (
 			Expect(verify(token, req)).NotTo(Succeed())
 		})
 
-		DescribeTable("never lengthens a token's life, nor gives one a life it does not have",
+		DescribeTable("leaves a token alone that never verifies or is another machine's",
 			func(data map[string][]byte) {
 				putCredentialSecret(hostKey, data)
 				before := getSecret()
@@ -154,9 +154,6 @@ var _ = Describe("Bearer token lifetime and the bootstrap-token Secret's owner (
 				Expect(after.ResourceVersion).To(Equal(before.ResourceVersion))
 				Expect(after.Data).To(Equal(before.Data))
 			},
-			Entry("a token that expires sooner than the grace", func() map[string][]byte {
-				return boundCredentialData("lifetime-machine", "short-token", 2*time.Minute, "", 0)
-			}()),
 			Entry("a token whose expiry is missing, which never verifies", func() map[string][]byte {
 				data := boundCredentialData("lifetime-machine", "no-expiry-token", time.Hour, "", 0)
 				delete(data, bootstrapTokenExpiresAtSecretKey)
@@ -570,9 +567,6 @@ var _ = Describe("A failed run's callback token is cut like a Ready one (D-036)"
 				Expect(after.ResourceVersion).To(Equal(before.ResourceVersion))
 				Expect(after.Data).To(Equal(before.Data))
 			},
-			Entry("a token that expires before the grace is not extended to it", func(m *infrav1.Beskar7Machine) map[string][]byte {
-				return boundTo(m.Name, string(m.UID), "short-token", 2*time.Minute)
-			}),
 			Entry("a token whose expiry is missing, which never verifies, is not given one", func(m *infrav1.Beskar7Machine) map[string][]byte {
 				data := boundTo(m.Name, string(m.UID), "no-expiry-token", time.Hour)
 				delete(data, bootstrapTokenExpiresAtSecretKey)

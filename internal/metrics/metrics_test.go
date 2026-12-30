@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	"github.com/beskar7/beskar7/internal/version"
 )
 
 func TestInit(t *testing.T) {
@@ -65,6 +66,29 @@ func TestInit(t *testing.T) {
 		if !registered[name] {
 			t.Errorf("%s is not registered by Init()", name)
 		}
+	}
+
+	wantVersion, wantCommit := version.Get()
+	var found bool
+	for _, f := range families {
+		if f.GetName() != "beskar7_controller_build_info" {
+			continue
+		}
+		found = true
+		if n := len(f.GetMetric()); n != 1 {
+			t.Fatalf("build_info has %d series, want 1", n)
+		}
+		m := f.GetMetric()[0]
+		labels := map[string]string{}
+		for _, l := range m.GetLabel() {
+			labels[l.GetName()] = l.GetValue()
+		}
+		if labels["version"] != wantVersion || labels["commit"] != wantCommit || m.GetGauge().GetValue() != 1 {
+			t.Errorf("build_info = %v %v, want version %q, commit %q and value 1", labels, m.GetGauge().GetValue(), wantVersion, wantCommit)
+		}
+	}
+	if !found {
+		t.Error("Init() does not export build_info")
 	}
 }
 

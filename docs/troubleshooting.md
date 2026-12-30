@@ -227,6 +227,9 @@ kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'
 - The inspector has no driver for the host's NIC: the console shows
   `run failed: no network interface found`. See
   [When a driver is missing](hardware-compatibility.md#when-a-driver-is-missing).
+- The kernel command line is too long, so `/boot` answers `404`: the manager logs
+  `kernel command line too long`. See
+  [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
 
 **Debug:**
 ```bash
@@ -353,6 +356,7 @@ kubectl logs -n capb7-system deployment/capb7-controller-manager -f | grep "reje
 |---|---|---|
 | `no bootstrap token issued for host ...` | The Beskar7Machine reconciler has not minted a token yet. | Wait, or check `kubectl describe beskar7machine <name>` for the current phase. |
 | `bootstrap token expired for host ...` | More than 60 minutes elapsed since the token was minted (`auth.TokenLifetime`), or more than 5 minutes since the host became `Ready` (`auth.TokenReadyGrace`), or more than 5 minutes since its `Beskar7Machine` failed terminally (the same grace): nothing should call back after that. | Delete the per-host Secret `<host>-bootstrap-token`; the controller mints a fresh one and re-renders the cmdline on next reconcile. The booted host must re-PXE to pick up the new plaintext. A machine that has failed (`kubectl get beskar7machine <name> -o jsonpath='{.status.phase}'` prints `Failed`) is never re-driven, so deleting the Secret does not revive it: read its `InfrastructureReady` reason for why the run ended, then delete the machine or let its `MachineHealthCheck` replace it; the next claim of the host mints fresh credentials. |
+| `the run of host ... is over` | The host is `Ready`, or its `Beskar7Machine` has failed terminally, and an inspector still asked for `/bootstrap` or `/network-data` or sent its inspection report. The token is only kept for retries of `/provisioned` and `/provision-failed`. | Nothing for a `Ready` host. For a failed machine, read its `InfrastructureReady` condition and delete the `Machine` so it is replaced. If it failed with `InspectionTimedOut` on a slow server, raise `--inspection-timeout`. |
 | `bootstrap token mismatch for host ...` | Plaintext on the wire does not hash to the token in the `<host>-bootstrap-token` Secret. | Stale iPXE cmdline. Compare the token in the kernel cmdline against `kubectl get secret <host>-bootstrap-token -o jsonpath='{.data.plaintext-token}' \| base64 -d`; re-PXE if they diverge. The Secret is the only credential checked; `status.bootstrap.tokenHash` only mirrors it. |
 | `bootstrap-token Secret is not owned by its PhysicalHost: ...` | A Secret under the host's `<host>-bootstrap-token` name was not created by the controller for this host object: someone created it by hand, or a deleted host of the same name left it. The machine shows `InfrastructureReady=False (BootstrapCredentialsConflict)`. | Delete that Secret; the next reconcile creates the host's own and mints fresh credentials. |
 | `bootstrap-token Secret ... is not bound to the host's current consumer` | The token was minted for a different `Beskar7Machine` than the one the host is claimed by now, or by a release before tokens were bound to a machine (`v0.8.x` and earlier) to a machine: a host that was already `Ready` at the upgrade, or one that was `Inspecting` or `Deploying` when you upgraded straight from `v0.8.x` to `v0.10.0` (`v0.9.x` carried such a run over; `v0.10.0` does not, see [Upgrading](upgrading.md#1-start-from-v09x-not-straight-from-v08x)). | A new claim mints fresh credentials; re-PXE the host to pick them up. A `Ready` host needs nothing: no callback follows `Ready`. A run caught mid-flight ends in `InspectionTimedOut` or `DeploymentTimedOut`; let its `MachineHealthCheck` replace the machine, or delete it. See [Security troubleshooting](security/troubleshooting.md). |
@@ -636,6 +640,10 @@ For k0s there is no working kubelet-flag route — the Kairos k0s provider drops
 
 ### If no Node appears because the host never left the inspector
 
+This happens with inspector `v0.8.0` and older. With `v0.9.0` or later (contract `v5.2`) the controller recovers by
+itself: the host stays `Deploying` with `InstalledOSBooted=False`, `WaitingForPowerOff`, is forced off 5 minutes after
+the report, and is then powered on into the installed OS.
+
 **Symptom:** the `Beskar7Machine` is `Provisioned` and its `PhysicalHost` is `Ready`, but no Node ever
 registers, and the host's console (serial or BMC KVM) still shows the inspector. After
 `beskar7: bootstrap: data received` it ends with
@@ -643,7 +651,7 @@ registers, and the host's console (serial or BMC KVM) still shows the inspector.
 and there is no `beskar7: callback: provisioned callback accepted` line. Inspector `v0.6.0` and
 older print the same messages with a `beskar7-inspector:` prefix.
 
-**Cause:** the inspector reboots into the deployed OS only once the controller has acknowledged
+**Cause:** such an inspector reboots into the deployed OS only once the controller has acknowledged
 `POST /api/v1/provisioned` ([contract §9.1 step 6](inspector-contract.md#91-required-steps)), and it
 retries that call for about 2.5 minutes. Here the call reached the controller — that is why the host is
 `Ready` — but no response got back within those retries, because of a network partition or a callback

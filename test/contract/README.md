@@ -1,4 +1,4 @@
-# Inspector contract fixtures (contract: v5.3)
+# Inspector contract fixtures (contract: v5.4)
 
 This directory holds the **canonical golden fixtures** for the controller ↔
 inspector wire contract — the inbound inspection-report body and the outbound
@@ -120,6 +120,30 @@ the controller's render to it byte for byte, and
 (`oci_boot_cmdline_test.go`) asserts it differs from the provisioning fixture
 only by the target URL.
 
+## `golden_disk_requirements_boot_cmdline.txt` (contract v5.4, disk requirements)
+
+The byte-exact `/boot` script for a machine that describes its target disk
+(section 5.1 of the spec): the inputs of `golden_boot_cmdline.txt` with all four
+`beskar7.disk-*` parameters in place of `beskar7.disk`. The model `ACME SSD*`
+shows the encoding: the space is `%20` and the wildcard stays as it is. The
+inspector's cmdline parser must accept it.
+`TestGoldenDiskRequirementsBootCmdline_MatchesProvisioningRender`
+(`disk_requirements_test.go`) derives it from the provisioning fixture. The
+controller does not render these parameters yet, so the test against the real
+render comes with the controller side of #334.
+
+## `golden_disk_match.json` (contract v5.4, disk requirements)
+
+A list of cases, each with a `requirement`, a `disk` and `match`, which says
+whether the disk meets the requirement by the rules of section 5.1. The disk has
+the fields of a `disks[]` report entry, and the requirement those of
+`hardwareRequirements.targetDisk`, with the model already decoded. The controller
+and the inspector each have their own matcher, and both must give `match` for
+every case. `TestGoldenDiskMatch_IsWellFormed` (`disk_requirements_test.go`)
+checks that the cases follow the rules for valid values and that every field has
+a case that matches and one that does not. The controller's matcher comes with
+its side of #334, and runs the cases there.
+
 ## `golden_config_drive_artifact.json` (contract v5, Generic layout)
 
 A language-neutral descriptor of the `CIDATA` config drive the inspector adds
@@ -157,7 +181,7 @@ on `401`, and fails the deploy on `409`.
 ## `VERSION`
 
 A one-line plain-text marker: the contract version this checkout implements
-(currently `v5.3`). It is the root of truth for the version: beskar7 pins a
+(currently `v5.4`). It is the root of truth for the version: beskar7 pins a
 Go const to it (`contract.Version`, `version.go` in this directory), and
 `beskar7-inspector` pins its own Rust `CONTRACT_VERSION` to a vendored copy of
 the same bytes. `TestContractVersion` (`version_test.go`) is the intra-repo

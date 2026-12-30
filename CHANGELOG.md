@@ -17,10 +17,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Metrics for why and where provisioning fails (#491).** `beskar7_controller_beskar7machine_terminal_failures_total`
   counts failed machines by `reason`, and `beskar7_controller_beskar7machine_provisioning_stage_duration_seconds` splits
   the provisioning time into `pending`, `inspection` and `deployment`, so waiting for a host can be told from a slow
-  install. See [Metrics](docs/metrics.md#beskar7machine-metrics).
+  install. The first also counts machines that fail long after they were Ready, so alert on it to catch those. See
+  [Metrics](docs/metrics.md#beskar7machine-metrics).
 - **Metrics for how BMCs answer (#491).** `beskar7_controller_redfish_request_duration_seconds` times every Redfish
   operation, by `operation` and by `outcome`: `success`, `auth`, `tls`, `timeout`, `unreachable`, `canceled` or `other`.
   See [Metrics](docs/metrics.md#physicalhost-metrics).
+- **A metric for the running build (#491).** `beskar7_controller_build_info` is always 1 and has the manager's `version`
+  and `commit` as labels, so a fleet or a rollout can be checked from Prometheus. See
+  [Metrics](docs/metrics.md#build-information).
 - **Target images from an OCI registry (#372, contract `v5.3`).** `Beskar7Machine.spec.targetImageURL` takes
   `oci://<registry>/<repository>[:<tag>]` for a raw disk image in the
   [OCI disk image format](docs/oci-disk-image.md), in both layouts. KubeSwift's `swiftctl image publish` writes it in
@@ -33,6 +37,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Metrics for the callback server (#491).** Requests and latency by route and status code, refused bearer tokens by
   reason, signals with a wrong signature, `/boot` requests by outcome, and when the callback certificate expires. See
   [Metrics](docs/metrics.md#callback-server-metrics).
+- **Contract `v5.4`: describe the target disk by size, type and model (#334).** Four optional kernel parameters tell the
+  inspector which disks it may take: a minimum and maximum size, a type and a model with `*` as wildcard. It takes the
+  smallest disk that matches, and writes nothing when none does. The controller does not render the parameters yet, so
+  nothing changes for a machine in this release. Additive: older inspectors keep working. See
+  [`docs/inspector-contract.md`](docs/inspector-contract.md), section 5.1.
 
 ### Changed
 
@@ -44,14 +53,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `tls`, `timeout`, `unreachable`, `canceled` or `other`. **A query or alert that selects `error_type="connection"` on this
   metric no longer matches**; select `outcome="failed"` instead. `beskar7_controller_errors_total` keeps its values.
 
-### Fixed
-
-- **The provisioning time metric counts only provisioning runs (#491).** A machine moved with `clusterctl move` was
-  recorded in `beskar7_controller_beskar7machine_provisioning_duration_seconds` as provisioned a second time, and one that
-  failed long after it was Ready as a failed run as long as its whole life. For such failures, alert on
-  `beskar7_controller_beskar7machine_terminal_failures_total`.
-
-## [v0.17.0] - 2026-12-23
+## [v0.17.0] - 2026-12-27
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
 too. Hosts can onboard on their own at registration, machines can require PCI devices such as GPUs, and
@@ -69,6 +71,9 @@ working for what they already did.
 >    controller is still being provisioned.
 > 3. **Onboarding cap.** At most 5 onboarding runs are in progress at once, requested ones included. Set
 >    `onboarding.maxConcurrent: 0` to keep the old behaviour.
+> 4. **A new default certificate.** Upgrade while no host is being provisioned, cleaned or onboarded. After a
+>    `clusterctl upgrade`, add your external address to the `Certificate` again, or delete the old certificate's Secret
+>    if you never added one. If iPXE was built with the old certificate, build it again.
 
 ### Added
 
@@ -138,6 +143,10 @@ working for what they already did.
   and the bearer token is cut there instead of at `Ready`. `/boot` refuses a host once its report is applied. Older
   inspectors ignore the parameter and reboot as before. See [`docs/inspector-contract.md`](docs/inspector-contract.md)
   §4.4 and §9.1.
+- **`targetDisk` takes a `/dev/disk/by-id` or `/dev/disk/by-path` link (#350).** It needs inspector `v0.9.0`, which works
+  out the links' names itself; with an older one the run still fails. Unlike a kernel name such as `/dev/sda`, a link
+  doesn't move to another disk between boots. See
+  [the names that work](https://github.com/beskar7/beskar7-inspector/blob/main/docs/how-it-works.md#pinning-the-target-disk).
 - **Signed checksums.** `checksums.txt`, which covers the manifests, `metadata.yaml` and the templates of a release, now
   comes with a keyless cosign bundle, `checksums.txt.cosign.bundle`. See
   [Verify release artifacts](docs/installation.md#verify-release-artifacts-supply-chain).
@@ -159,13 +168,28 @@ working for what they already did.
   or HTTP 502, 503 or 504 on the PXE boot or power-on, the cleaning run is retried like any BMC outage, with
   `RedfishConnectionReady=False` (`BMCUnreachable`), instead of with a delay that grew to 30 minutes. A long
   `--cleaning-timeout` now ends the run on time. Any other BMC error keeps the growing delay.
+- **The default certificate has no common name (#537).** The certificate cert-manager issues for the webhook and the
+  callback server is also the callback CA on the inspector's kernel command line, where it took too much space for many
+  installs to boot a host. It is now about 175 bytes smaller and has the same DNS names and IP addresses. A Helm upgrade
+  makes cert-manager issue it again; `clusterctl upgrade` needs one extra step, see
+  [Upgrading](docs/upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7).
 
 ### Fixed
 
+- **A `Machine` no longer gets wrong addresses from the BMC (#414).** `status.addresses` of a `PhysicalHost` came from the
+  BMC, and was copied to the `Beskar7Machine` and from there to the `Machine`. A BMC rarely knows the IP of the installed
+  OS, so these were usually placeholders such as `0.0.0.0` and link-local addresses. Beskar7 no longer reads them. Both
+  fields stay in the API, empty, and the next reconcile clears what an earlier release stored. A `Machine` that already
+  has such addresses keeps them. See
+  [`docs/upgrading.md`](docs/upgrading.md#v0161-to-v0170-contract-v52-first-boot-started-by-beskar7).
 - **Pre-boot hold cleared after a BMC outage (#474).** If a BMC outage cleared `InspectorBooted` while an onboarding
   or cleaning run was held by a pre-boot hook and the hook owner removed its annotation during the outage, the run's
   `HardwareInventoried` / `HostCleaned` condition and `status.inspection.message` stayed on `WaitingForBootHook` once
   the BMC returned. `bootHoldWait` now checks the run condition too and ends the hold once the BMC answers again.
+- **`insecureSkipVerify` with a CA bundle is always reported as `InsecureCABundleConflict` (#437).** Without the
+  `bmc-insecure-transport` annotation on the credentials Secret, such a host reported `CredentialsNotAuthorized` and
+  asked for the annotation, which then only revealed the real conflict. A machine that has claimed such a host and not
+  started its inspection now fails instead of waiting, as it already did with the annotation set.
 - **Failed Beskar7Cluster reconciles are counted as errors.** When the pause check, failure domain discovery, the node
   provider ID annotation or the final status patch failed, `beskar7_controller_reconciliation_total` counted the pass
   as `outcome="success"` and `beskar7_controller_errors_total` got an empty `error_type`. They now count as `error`
@@ -175,6 +199,28 @@ working for what they already did.
   `CleaningTimedOut` on its second refused boot. A pool member released with `spec.cleaning.mode: Disabled` after
   such a run, then set back to `Metadata`, had the same problem. Every new cleaning run, on release or on request,
   now saves its new boot clock first and boots one pass later.
+- **The `PhysicalHostPool` controller honors `--max-concurrent-reconciles` (#438).** It always ran one worker, whatever
+  the flag said. It now uses the same worker count as the other controllers.
+- **The provisioning time metric counts only provisioning runs (#523).** A machine moved with `clusterctl move` was
+  recorded in `beskar7_controller_beskar7machine_provisioning_duration_seconds` as provisioned a second time, and one that
+  failed long after it was Ready as a failed run as long as its whole life. If you alert on `outcome="failed"` to catch
+  such late failures, use the `Failed` phase of `beskar7_controller_beskar7machine_states_total` instead.
+- **A host that fails `hardwareRequirements` keeps its disk (#511).** The inspector could fetch the bootstrap data and
+  write the disk before the machine had checked the inspection report, so a rejected host was still erased and could end
+  up with the machine's bootstrap data. `/bootstrap` now answers `404` until the host is `Deploying`. The inspector
+  already retries on that `404`, so keep the one you run. A new deployment now waits while the manager is down, even if
+  a callback-only instance (`--controllers=none`) is up. Upgrade that instance too.
+- **A failed machine's inspector can no longer install the host (#369).** For 5 minutes after a `Beskar7Machine` failed
+  or its host became `Ready`, the host's token opened every callback route, although it is only kept for retries of
+  `/provisioned` and `/provision-failed`. An inspector that came back after `InspectionTimedOut` could post its report,
+  fetch the bootstrap data and join a node to the cluster while Cluster API was replacing the machine. The inspection
+  report, `/bootstrap` and `/network-data` now answer `401` once the run is over. Any inspector works as before.
+- **A disk pin can no longer get lost on a long kernel command line (#536).** The inspector's kernel keeps only 2047 bytes of
+  command line and drops the rest without failing, while `/boot` served up to 4096. With a large callback CA or long
+  URLs, `beskar7.disk` could be dropped, and the inspector then wrote the image to the smallest disk instead of
+  `spec.targetDisk`. `/boot` now leaves out the consoles of `spec.inspector.console` when the line is too long, and
+  answers `404` if it still doesn't fit. See
+  [Keep the callback CA small](docs/ipxe-setup.md#keep-the-callback-ca-small).
 
 ## [v0.16.1] - 2026-12-22
 

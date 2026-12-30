@@ -217,10 +217,10 @@ spec:
 #   Read the trust trade-off first: examples/target-image-digest-url.yaml.
 #
 # Optional fields:
-#   targetDisk: pin the install disk by kernel name (e.g. /dev/nvme0n1).
-#               A /dev/disk/by-id path does not work: the inspector has no udev
-#               (#350). Omit to let the inspector auto-select the smallest
-#               eligible disk.
+#   targetDisk: pin the install disk by kernel name (e.g. /dev/nvme0n1) or,
+#               with inspector v0.9.0 or later, by a /dev/disk/by-id or
+#               /dev/disk/by-path link. Omit to let the inspector auto-select
+#               the smallest eligible disk.
 #   staticIP:   static-network override for DHCP-less provisioning networks.
 #               Format: <ip>::[<gw>]:<mask>[:<dns>]  (see docs/inspector-contract.md §5)
 #   hardwareRequirements: gate provisioning on minimum CPU/memory/disk.

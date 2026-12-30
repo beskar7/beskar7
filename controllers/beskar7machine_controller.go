@@ -300,6 +300,12 @@ func (r *Beskar7MachineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return r.reconcileDelete(ctx, log, b7machine)
 	}
 
+	// Releases before v0.17.0 copied the PhysicalHost's addresses here. Cleared
+	// on every pass, ahead of the terminal-failure return, so a failed machine
+	// loses them too. The helper has already snapshotted the machine, so the
+	// deferred patch carries the change.
+	b7machine.Status.Addresses = nil
+
 	// A terminal failure must actually be terminal. markTerminalFailure marks
 	// the machine Failed and never clears it ("needs operator intervention"),
 	// but nothing stopped a later reconcile from running the normal state

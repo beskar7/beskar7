@@ -54,7 +54,7 @@ func newOnboardingCallbackServer() *httptest.Server {
 	mux.Handle("POST /api/v1/inspection/{namespace}/{hostName}",
 		auth.RequireBearer(log, newInspectionTokenVerifier(claims, log), &InspectionHandler{Client: k8sClient, Log: log}))
 	mux.Handle("GET /api/v1/bootstrap/{namespace}/{hostName}",
-		auth.RequireBearer(log, newBearerTokenVerifier(claims, log), &BootstrapHandler{Client: k8sClient, Log: log}))
+		auth.RequireBearer(log, newRunTokenVerifier(claims, log), &BootstrapHandler{Client: k8sClient, Log: log}))
 	mux.Handle("GET /api/v1/boot/{namespace}/{hostName}/{nonce}",
 		&BootHandler{Client: k8sClient, Log: log, Config: bootTestConfig()})
 	return httptest.NewServer(mux)

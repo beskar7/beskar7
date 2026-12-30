@@ -132,7 +132,7 @@ Apply the CRDs before the controller, as in [Before you start](#before-you-start
 in `status.inspectionReport`, `pciDevices` and `pciDevicesError`.
 
 The contract moves to `v5.2`. It only adds to `v5`, so the inspector you run today keeps working: it reboots the host
-into the installed OS itself, as before. Two features need inspector `v0.9.0` (`contract-v5.2`):
+into the installed OS itself, as before. Three features need inspector `v0.9.0` (`contract-v5.2`):
 
 - `hardwareRequirements.pciDevices`. With an older inspector the requirement fails with "report lists no PCI devices".
   With `matchAt: Claim` the machine waits instead (`NoMatchingPhysicalHost`), because no report stored before the upgrade
@@ -141,15 +141,48 @@ into the installed OS itself, as before. Two features need inspector `v0.9.0` (`
 - The first boot started by Beskar7. The inspector powers the host off after it writes the disk, and the controller
   powers it on again once no [pre-boot hook](physicalhost.md#holding-a-boot) is left. The host stays `Deploying` until
   then, and the `InstalledOSBooted` condition says what it waits for. The BMC must be reachable at that point.
+- A `/dev/disk/by-id` or `/dev/disk/by-path` link as `targetDisk`. An older inspector fails the run on it, so upgrade the
+  inspector before you change a pin. The inspector's docs list
+  [the names that work](https://github.com/beskar7/beskar7-inspector/blob/main/docs/how-it-works.md#pinning-the-target-disk).
 
 **Upgrade the controller first, then the inspector.** If a `v0.16.x` controller booted a host into inspector `v0.9.0`,
 let that host reach `Ready` before you upgrade the controller. Otherwise the new controller waits for a power-off that
 never comes, and after 5 minutes it forces off a host that is already running its OS, then powers it on again.
 
+A host that fails `hardwareRequirements` now keeps its disk. `/bootstrap` answers `404` until the machine has accepted
+the host's inspection report. Before, the inspector could write the disk while the check was still running.
+
 Check these before you upgrade:
 
+- **Callback-only instances (`--controllers=none`).** Upgrade them too: an older one still serves the bootstrap data
+  before the hardware check.
+- **A long kernel command line.** The inspector's kernel keeps 2047 bytes of command line and used to drop the rest
+  silently, a disk pin for example. `/boot` now answers `404` instead, the manager logs `kernel command line too long`,
+  and the machine fails with `InspectionTimedOut`. Every install also takes 26 bytes more than with `v0.16.1`. The
+  callback CA takes most of the space. **An install that only just fits today can get a `404` on every boot after the
+  upgrade.** The new default certificate makes up for the 26 bytes. If you use another one, check it before you upgrade:
+  see [Keep the callback CA small](ipxe-setup.md#keep-the-callback-ca-small).
+- **A new default certificate.** The certificate cert-manager issues for the webhook and the callback server has no
+  common name any more, which makes the callback CA about 175 bytes smaller. As at every renewal, hosts that are being
+  provisioned, cleaned or onboarded at that moment fail, so upgrade while there are none. Then:
+  - `clusterctl upgrade` creates the `Certificate` `capb7-serving-cert` again without the changes you made to it. **If you
+    added your external address by hand, add it again right after the upgrade**: until then hosts refuse the callback
+    server. If you never added one, cert-manager keeps the old certificate until its next renewal, so have it issue the
+    new one now: `kubectl delete secret capb7-webhook-server-cert -n capb7-system`.
+  - `kubectl apply` also resets `spec.dnsNames`, so add your external names again. It keeps IP addresses you added.
+  - Helm needs no extra step.
+  - If you built iPXE with the default certificate (`TRUST=`), build it again with the new one.
+  - If a callback-only instance uses a copy of the default certificate, copy the new files over.
+
+  Certificates from your own CA and the chart's `certManager.enabled: false` don't change.
+- **Manager downtime.** A new deployment now waits while the manager is down, even if a callback-only instance still
+  answers. The inspector waits for 30 minutes by default. After that it gives up, and the machine later fails with
+  `DeploymentTimedOut`.
 - **Onboarding cap.** At most 5 onboarding runs are in progress at once, `spec.inspection.request` runs included. Set
   the chart value `onboarding.maxConcurrent: 0` (flag `--max-concurrent-host-inspections=0`) to keep the old behaviour.
+- **`insecureSkipVerify: true` together with `caBundleSecretRef`.** Remove one of the two from the `PhysicalHost`. If the
+  credentials Secret doesn't carry `bmc-insecure-transport: "true"`, a machine that claimed such a host used to wait for
+  that annotation (`WaitingForBMC`). If its inspection hasn't started, it now fails with `PhysicalHostError`.
 - **Cleaning and onboarding timeouts.** A BMC that keeps refusing the boot now ends the run once `--cleaning-timeout`
   or `--onboarding-timeout` has passed.
 - **`clusterctl generate cluster` without `--flavor`** now renders a kubeadm cluster on a cloud image. See
@@ -159,6 +192,18 @@ Check these before you upgrade:
 - **State gauges.** A namespace whose last host, machine or cluster is deleted no longer has series for that kind, where
   it had zeros. An alert that compares one of these gauges to `0` stops matching there: use `absent()`, or
   `sum(...) or vector(0)`. See [Metrics](metrics.md#how-the-state-gauges-are-computed).
+- **`status.addresses` is empty.** The controllers no longer read addresses from the BMC, because a BMC rarely knows the
+  IP of the installed OS and usually reported placeholders such as `0.0.0.0`. `PhysicalHost.status.addresses` and
+  `Beskar7Machine.status.addresses` stay in the API, empty, and the first reconcile after the upgrade clears what an
+  earlier release stored. New `Machine`s get no addresses; the node's are on its `Node`. Cluster API doesn't clear a
+  `Machine`'s addresses when the `Beskar7Machine` has none, so an existing `Machine` keeps the old ones. To remove them,
+  use `kubectl edit machine <name> --subresource=status`.
+- **Kairos clusters with several control-plane nodes need cluster-api-provider-kairos `v0.3.0` or later.** An older
+  version lets another control-plane node join only if the `Machine` has an address, which it could get only from a BMC
+  that reported the real one. `v0.3.0` uses the `Node`'s address instead. Upgrade it first. On a k0s cluster, then also
+  remove the old addresses from the existing control-plane `Machine`s, as above, after the Beskar7 upgrade and before you
+  add or replace a control-plane node. The provider uses the `Node`'s address only when the `Machine` has no IP, and a
+  placeholder such as `0.0.0.0` counts as one, so the new node could not join.
 
 Coming from `v0.16.0` or earlier, go straight to `v0.17.0` and follow the sections below too.
 
@@ -262,7 +307,7 @@ the provisioning run, because the inspector has no udev and those links don't ex
 ([#350](https://github.com/beskar7/beskar7/issues/350)). Change any pin on a `Beskar7Machine` or
 `Beskar7MachineTemplate` to a kernel name (`/dev/nvme0n1`, `sda`), or leave `targetDisk` empty so the inspector
 picks the smallest eligible disk. A kernel name can point at a different disk on a host with several disks of one
-kind.
+kind. Inspector `v0.9.0` and later accept these links.
 
 ### Inspector: `v0.5.2` or `v0.6.0`
 

@@ -72,7 +72,8 @@ const (
 	// inspector's own retries of POST /provisioned or POST /provision-failed,
 	// which it makes over about two and a half minutes when a response is lost,
 	// and a 401 among them is fatal to the host. Five minutes covers those
-	// retries and little else.
+	// retries and little else. The callback server accepts the token on those two
+	// routes only during that time (#369).
 	TokenReadyGrace = 5 * time.Minute
 
 	// CleaningTokenLifetime bounds a cleaning boot's bearer token and must stay above the cleaning timeout.

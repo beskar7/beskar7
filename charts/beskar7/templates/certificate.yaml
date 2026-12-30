@@ -13,7 +13,7 @@ spec:
   subject:
     organizations:
     - beskar7
-  commonName: {{ .Values.webhook.service.name }}.{{ include "beskar7.namespace" . }}.svc
+  {{- /* No commonName: this certificate is also the callback CA on the inspector's kernel command line, where space is short. */}}
   dnsNames:
   # In-cluster SAN for the webhook server (apiserver verifies against this).
   - {{ .Values.webhook.service.name }}.{{ include "beskar7.namespace" . }}.svc

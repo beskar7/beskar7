@@ -1,6 +1,10 @@
 # Beskar7Machine
 
 > **Audience:** Operators
+>
+> This page describes `main`, which can be ahead of the latest release. Items marked *from v0.18.0* are
+> not in v0.17.x, and items marked *from v0.17.0* are not in v0.16.x. For the release you run, read the docs at its
+> tag, for example [v0.17.0](https://github.com/beskar7/beskar7/tree/v0.17.0/docs).
 
 `Beskar7Machine` is the Beskar7 CRD that implements the CAPI infrastructure-machine contract. The reconciler that owns it is `controllers/beskar7machine_controller.go`. One Beskar7Machine maps to one Kubernetes node.
 
@@ -33,7 +37,7 @@ spec:
   # providerID is set by the controller once the host is fully provisioned — do not set manually
 ```
 
-`inspectionImageURL` must match `^https?://[^\s]+$`; `targetImageURL` takes the same or an `oci://` reference, see [below](#images-from-an-oci-registry-oci). **Exactly one** of `targetImageDigest` and `targetImageDigestURL` must be set (a CRD rule, so it holds in a `Beskar7MachineTemplate` too): `targetImageDigest` must match `^sha256:[a-f0-9]{64}$`, and `targetImageDigestURL` must match `^https://[^\s]+$` and is at most 2048 characters, see [below](#naming-the-digest-by-url-targetimagedigesturl). The inspector refuses to mount, inject user-data, or reboot on a digest mismatch (`docs/inspector-contract.md` §8.1). There is no `osFamily`, `imageURL`, `bootMode`, `provisioningMode`, `configURL` (removed v0.3 fields), or `configurationURL` (a dead, never-wired v0.4 field removed before GA).
+`inspectionImageURL` must match `^https?://[^\s]+$`; `targetImageURL` takes the same or, *from v0.18.0*, an `oci://` reference, see [below](#images-from-an-oci-registry-oci). **Exactly one** of `targetImageDigest` and `targetImageDigestURL` must be set (a CRD rule, so it holds in a `Beskar7MachineTemplate` too): `targetImageDigest` must match `^sha256:[a-f0-9]{64}$`, and `targetImageDigestURL` must match `^https://[^\s]+$` and is at most 2048 characters, see [below](#naming-the-digest-by-url-targetimagedigesturl). The inspector refuses to mount, inject user-data, or reboot on a digest mismatch (`docs/inspector-contract.md` §8.1). There is no `osFamily`, `imageURL`, `bootMode`, `provisioningMode`, `configURL` (removed v0.3 fields), or `configurationURL` (a dead, never-wired v0.4 field removed before GA).
 
 ## Cloud images: `targetImageLayout: Generic`
 
@@ -81,7 +85,7 @@ See [`examples/generic-cloud-image.yaml`](../examples/generic-cloud-image.yaml) 
 
 ## Images from an OCI registry: `oci://`
 
-`targetImageURL` can name a raw disk image stored in an OCI registry instead of a file on a web server:
+*From v0.18.0.* `targetImageURL` can name a raw disk image stored in an OCI registry instead of a file on a web server:
 
 ```yaml
 spec:
@@ -170,7 +174,7 @@ To claim hosts that live in another namespace, set `spec.poolRef` to a `Physical
 
 `spec.hardwareRequirements.matchAt` says when the minimums are checked:
 
-- **`Inspection`** (the default, also when the field is unset) — today's behaviour. The minimums are checked against the report of the claim's own inspection run, and a miss is terminal (`HardwareRequirementsNotMet`).
+- **`Inspection`** (the default, also when the field is unset) — today's behaviour. The minimums are checked against the report of the claim's own inspection run, and a miss is terminal (`HardwareRequirementsNotMet`). The disk is not touched: the inspector gets the bootstrap data, and starts writing, only after the check passes. In `v0.16.1` and earlier the inspector did not wait for the check, so a miss could still erase the disk.
 - **`Claim`** — the minimums are also a claim filter. A host is a candidate only if it **already holds an inspection report** that meets them. A host with no report, or with a report that falls short, is skipped. The filter applies on top of `hostSelector` and the Machine's failure domain; a machine never claims outside its failure domain, however well a host elsewhere fits.
 
 ```yaml
@@ -215,9 +219,9 @@ The reconciler runs through these phases. Each phase corresponds to a state of t
     If the host is in `Error` instead because it cannot reach its BMC, or because its credentials Secret does not authorise the BMC's address, the machine waits rather than failing and picks up here once the host is back at `InUse` — see [A BMC outage is not a terminal failure](#a-bmc-outage-is-not-a-terminal-failure).
 6. **Wait for inspection.** While the host is `Inspecting`, monitor `Status.InspectionPhase`. If `Status.InspectionTimestamp` is older than the inspection timeout (default 10 minutes; override with the `--inspection-timeout` manager flag for slow-POST hardware), call `markTerminalFailure(InspectionTimedOut, ...)` and stop. Inspection timeout is terminal — the operator must investigate (likely an iPXE misconfiguration) and delete-and-recreate.
 7. **Validate hardware.** (One pure function, shared with the claim-time filter.) When `Status.InspectionPhase == Complete`, sum CPU cores across `report.cpus[]`, parse memory across `report.memory[]` (using the `parseMemoryCapacityGB` helper for `GB`/`GiB`/`MB`/`MiB`/`TB`/`TiB` suffixes), sum disk size across `report.disks[]`, and count the devices in `report.pciDevices[]` that match each `pciDevices` entry. If any minimum is violated, call `markTerminalFailure(HardwareRequirementsNotMet, ...)`. Hardware-validation failures are terminal — the BMC's hardware does not change at runtime.
-8. **Start deployment.** When validation passes, signal the host (`inspection-request: inspect-complete`, signed like `inspect`), which moves the host to `Deploying` and records `Status.DeployingTimestamp`. The inspector does not wait for that (contract §9.2): once `/bootstrap` answers it writes the digest-pinned image to the target disk, injects the bootstrap data, and reports `POST /provisioned`, or `POST /provision-failed` on a failure.
+8. **Start deployment.** When validation passes, signal the host (`inspection-request: inspect-complete`, signed like `inspect`), which moves the host to `Deploying` and records `Status.DeployingTimestamp`. `/bootstrap` answers `404` until then (contract §4.3), and the inspector keeps polling it. Once it answers `200`, the inspector writes the digest-pinned image to the target disk, injects the bootstrap data, and reports `POST /provisioned`, or `POST /provision-failed` on a failure.
 9. **Wait for deployment.** While the host is `Deploying`, the machine reports phase `Provisioning` and `InfrastructureReady=False` (`PhysicalHostNotReady`). If `Status.DeployingTimestamp` is older than the deployment timeout (default 20 minutes; override with the `--deployment-timeout` manager flag), call `markTerminalFailure(DeploymentTimedOut, ...)` and stop. A `/provision-failed` report puts the host in `Error` with the reported reason, and the machine fails with `DeploymentFailed`.
-10. **Mark ready.** When the host's reconciler applies the bound `/provisioned` report, the host moves to `Ready`. The Beskar7Machine then sets `Spec.ProviderID = b7://<ns>/<name>`, copies addresses from the host, sets `InfrastructureReady=True` (`Provisioned`), `Status.Ready=true`, and `Status.Initialization.Provisioned=true` (the CAPI v1beta2 contract field that CAPI core lifts into `Machine.status.initialization.infrastructureProvisioned` and uses to advance the parent Machine past `Pending`). On that first pass it also clears the host's boot override, and it cuts the host's callback token to 5 minutes.
+10. **Mark ready.** When the host's reconciler applies the bound `/provisioned` report, the host moves to `Ready`. The Beskar7Machine then sets `Spec.ProviderID = b7://<ns>/<name>`, sets `InfrastructureReady=True` (`Provisioned`), `Status.Ready=true`, and `Status.Initialization.Provisioned=true` (the CAPI v1beta2 contract field that CAPI core lifts into `Machine.status.initialization.infrastructureProvisioned` and uses to advance the parent Machine past `Pending`). On that first pass it also clears the host's boot override, and it cuts the host's callback token to 5 minutes.
 11. **Link the Node (#297, opt-in).** Only when the manager runs with `--enable-node-provider-id` and the `Beskar7Cluster` sets `spec.setNodeProviderID: true`: until the owner `Machine` has `status.nodeRef`, the controller reads the workload cluster Node named after the `Machine` and, if its `spec.providerID` is empty, sets it to the machine's `ProviderID`. It never changes a non-empty value. See [ProviderID & Node association](#providerid--node-association).
 
 ## Conditions
@@ -271,7 +275,7 @@ To recover, delete the Beskar7Machine (and its owner `Machine`); the host return
 
 ### A failed machine's callback token is cut
 
-A failed machine keeps its host claimed until it is deleted, and the per-host bearer token in `<host>-bootstrap-token` would keep authenticating the inspector's callbacks for the rest of its mint lifetime, up to an hour. So the first reconcile after the failure is recorded brings the token's expiry forward to 5 minutes later (`auth.TokenReadyGrace`), the same grace the token gets when the host reaches `Ready`. The grace covers the inspector's retries of a `POST /provision-failed` whose `202` was lost; a callback after it gets the opaque `401`. Nothing else in the Secret changes, the expiry is never extended, and the Secret is written once: a machine that stays failed is not written again. A failure recorded before an upgrade is cut on the first reconcile of the new manager.
+A failed machine keeps its host claimed until it is deleted, and the per-host bearer token in `<host>-bootstrap-token` would keep authenticating the inspector's callbacks for the rest of its mint lifetime, up to an hour. So the first reconcile after the failure is recorded brings the token's expiry forward to 5 minutes later (`auth.TokenReadyGrace`), the same grace the token gets when the host reaches `Ready`. The grace covers the inspector's retries of a `POST /provision-failed` whose `202` was lost; a callback after it gets the opaque `401`. During the grace the token opens only `/provisioned` and `/provision-failed`: the inspection report, `/bootstrap` and `/network-data` answer `401` at once, so an inspector that comes back late cannot install a machine that has already failed. The Secret records that in `run-ended-token-hash`. Nothing else in it changes, the expiry is never extended, and the Secret is written once: a machine that stays failed is not written again. A failure recorded before an upgrade is cut on the first reconcile of the new manager.
 
 The cut is not made while the host is in an `Error` about its BMC rather than one the run reported (the inspector's `/provision-failed`, or the inspection timeout): the inspector does not need the BMC, and a `/provisioned` report is still honoured on such a host and authenticates with the token. It is made once the host leaves that `Error`. A Secret that is bound to another machine, or to an earlier machine of the same name, or that the host does not own, is left alone. If the write fails the reconcile returns the error and retries; the machine stays failed.
 

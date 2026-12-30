@@ -90,7 +90,7 @@ func (h *BootHandler) renderRunBootScript(ph *infrav1.PhysicalHost, creds bootst
 		return "", fmt.Errorf("read callback CA: %w", err)
 	}
 	bootif, _ := formatBootif(macParam)
-	script := buildRunIPXEScript(runScriptParams{
+	params := runScriptParams{
 		InspectionImageURL: imageURL,
 		APIBase:            h.Config.APIBase,
 		Namespace:          ph.Namespace,
@@ -99,15 +99,11 @@ func (h *BootHandler) renderRunBootScript(ph *infrav1.PhysicalHost, creds bootst
 		Mode:               mode,
 		CABase64:           base64.StdEncoding.EncodeToString(caBytes),
 		Bootif:             bootif,
-		Console:            console,
-	})
-	if len(script) > bootScriptMaxBytes {
-		log.Info("boot GET: rendered run script exceeds maximum allowed size; operator must shorten CA or URL fields",
-			"mode", mode, "scriptBytes", len(script), "maxBytes", bootScriptMaxBytes)
-		return "", fmt.Errorf("rendered boot script (%d bytes) exceeds bootScriptMaxBytes (%d)",
-			len(script), bootScriptMaxBytes)
 	}
-	return script, nil
+	return fitKernelCmdline(log.WithValues("mode", mode), console, func(console []string) string {
+		params.Console = console
+		return buildRunIPXEScript(params)
+	})
 }
 
 // runScriptParams are the inputs of buildRunIPXEScript.
@@ -131,7 +127,7 @@ func buildRunIPXEScript(p runScriptParams) string {
 		bootifParam = " BOOTIF=" + p.Bootif
 	}
 	return fmt.Sprintf(
-		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s "+
+		"#!ipxe\nkernel %s/"+kernelImageName+" beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s "+
 			"beskar7.mode=%s beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
 		p.InspectionImageURL,
 		p.APIBase,

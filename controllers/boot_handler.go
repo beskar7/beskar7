@@ -69,13 +69,16 @@ const (
 	// IP assignments frequently.
 	bootIPRateLimiterTTL = 5 * time.Minute
 
-	// bootScriptMaxBytes is the upper bound on the rendered iPXE boot script.
-	// The Linux kernel cmdline cap is ~2–4 KiB depending on arch; 4096 bytes is
-	// the safe ceiling. A script that exceeds this is operator misconfig (e.g. an
-	// over-large beskar7.ca chain) and would silently truncate the cmdline on real
-	// hardware. We surface it as an operator-visible Info log and an opaque failure
-	// rather than delivering a broken script. (SEC-10)
-	bootScriptMaxBytes = 4096
+	// kernelCmdlineMaxBytes is the longest command line the inspector's kernel
+	// keeps: COMMAND_LINE_SIZE is 2048 on x86_64 and arm64, with the final NUL.
+	// Past it the kernel's EFI stub drops whole parameters from the end. One of
+	// them is beskar7.disk, and an inspector without a pin writes to the smallest
+	// disk, so a line that does not fit is never served. (SEC-10)
+	kernelCmdlineMaxBytes = 2047
+
+	// kernelImageName is the last element of the kernel URL. iPXE puts it in
+	// front of the parameters when it starts the kernel, so it counts too.
+	kernelImageName = "vmlinuz"
 )
 
 // BootHandlerConfig carries the operator-supplied configuration needed to
@@ -532,7 +535,6 @@ func (h *BootHandler) renderBootScript(
 		TargetDisk:         b7m.Spec.TargetDisk,
 		Bootif:             bootif,
 		StaticIP:           staticIP,
-		Console:            console,
 	}
 	if b7m.Spec.EffectiveTargetImageLayout() == infrav1.TargetImageLayoutGeneric {
 		hostname, err := h.genericHostname(ctx, b7m)
@@ -542,21 +544,39 @@ func (h *BootHandler) renderBootScript(
 		params.Layout = bootLayoutGeneric
 		params.Hostname = hostname
 	}
-	script := buildBootIPXEScript(params)
+	return fitKernelCmdline(log, console, func(console []string) string {
+		params.Console = console
+		return buildBootIPXEScript(params)
+	})
+}
 
-	// Cap the rendered script length (SEC-10). The Linux kernel cmdline cap is
-	// ~2–4 KiB; a script that exceeds bootScriptMaxBytes would silently truncate
-	// on real hardware. This is operator misconfig (e.g. an over-large CA chain);
-	// log at Info so it is operator-visible, then return an opaque failure.
-	if len(script) > bootScriptMaxBytes {
-		log.Info("boot GET: rendered script exceeds maximum allowed size; operator must shorten CA or URL fields",
-			"scriptBytes", len(script), "maxBytes", bootScriptMaxBytes)
-		return "", fmt.Errorf("rendered boot script (%d bytes) exceeds bootScriptMaxBytes (%d)", len(script), bootScriptMaxBytes)
+// fitKernelCmdline returns the script build renders, as long as the kernel keeps
+// its whole command line. The console= parameters only add output, so they are
+// left out when the line does not fit with them. Any other parameter changes what
+// the run does, so a line that is still too long fails the render.
+func fitKernelCmdline(log logr.Logger, console []string, build func(console []string) string) (string, error) {
+	script := build(console)
+	size := kernelCmdlineBytes(script)
+	if size > kernelCmdlineMaxBytes && len(console) > 0 {
+		log.Info("boot GET: kernel command line too long; leaving out the consoles of spec.inspector.console",
+			"cmdlineBytes", size, "maxBytes", kernelCmdlineMaxBytes)
+		script = build(nil)
+		size = kernelCmdlineBytes(script)
 	}
-
-	_ = log // outcome is logged by the caller; no script or secret content logged here.
-
+	if size > kernelCmdlineMaxBytes {
+		log.Info("boot GET: kernel command line too long; use a smaller callback CA or shorter URLs and names",
+			"cmdlineBytes", size, "maxBytes", kernelCmdlineMaxBytes)
+		return "", fmt.Errorf("kernel command line of %d bytes exceeds the kernel's limit of %d", size, kernelCmdlineMaxBytes)
+	}
 	return script, nil
+}
+
+// kernelCmdlineBytes is the length of the command line the kernel gets from script.
+func kernelCmdlineBytes(script string) int {
+	_, rest, _ := strings.Cut(script, "\nkernel ")
+	line, _, _ := strings.Cut(rest, "\n")
+	_, params, _ := strings.Cut(line, " ")
+	return len(kernelImageName) + len(" ") + len(params)
 }
 
 // bootLayoutGeneric is the beskar7.layout value of a Generic machine (contract v5 §5).
@@ -643,7 +663,7 @@ func buildBootIPXEScript(p bootScriptParams) string {
 		optional.WriteString(" BOOTIF=" + p.Bootif)
 	}
 	return fmt.Sprintf(
-		"#!ipxe\nkernel %s/vmlinuz beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s "+
+		"#!ipxe\nkernel %s/"+kernelImageName+" beskar7.api=%s beskar7.namespace=%s beskar7.host=%s beskar7.token=%s "+
 			"beskar7.target=%s beskar7.target-digest=%s beskar7.provider-id=%s beskar7.handoff=%s "+
 			"beskar7.ca=%s%s%s\ninitrd %s/initrd.img\nboot\n",
 		p.InspectionImageURL,

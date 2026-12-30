@@ -154,6 +154,11 @@ func (q inspectorRequirement) metBy(report *infrav1.InspectionReport) bool {
 	return reportContractAtLeast(report, q.min)
 }
 
+// inspectionAccepted reports whether the machine has accepted this run's report, which alone makes a host Deploying.
+func inspectionAccepted(host *infrav1.PhysicalHost) bool {
+	return host.Status.State == infrav1.StateDeploying
+}
+
 // inspectorContractAllowsBootstrap reports whether /bootstrap may be served to the host for spec: when spec needs
 // a newer inspector, only once this run's report declared one (§4.3).
 func inspectorContractAllowsBootstrap(spec *infrav1.Beskar7MachineSpec, host *infrav1.PhysicalHost) bool {

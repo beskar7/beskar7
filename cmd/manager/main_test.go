@@ -33,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -89,6 +90,26 @@ func (m *recordingManager) controllerCount() int {
 		}
 	}
 	return n
+}
+
+// workersByController is the worker count of each registered controller. The
+// concrete controller is internal to controller-runtime, so its exported fields
+// are read by reflection.
+func (m *recordingManager) workersByController(t *testing.T) map[string]int {
+	t.Helper()
+	workers := map[string]int{}
+	for _, r := range m.runnables {
+		if _, ok := r.(controller.Controller); !ok {
+			continue
+		}
+		v := reflect.Indirect(reflect.ValueOf(r))
+		name, count := v.FieldByName("Name"), v.FieldByName("MaxConcurrentReconciles")
+		if !name.IsValid() || !count.IsValid() {
+			t.Fatalf("%T has no Name or MaxConcurrentReconciles field any more", r)
+		}
+		workers[name.String()] = int(count.Int())
+	}
+	return workers
 }
 
 // exportsStateMetrics is whether the state gauges' collector was registered.
@@ -337,6 +358,30 @@ func TestSetupManager(t *testing.T) {
 		}
 		if n := mgr.controllerCount(); n != 5 {
 			t.Fatalf("all mode registered %d controllers, want 5 (the four and PhysicalHostPool)", n)
+		}
+		startManager(t, mgr)
+	})
+
+	t.Run("every controller gets --max-concurrent-reconciles", func(t *testing.T) {
+		cfg := baseConfig(freePort(t))
+		cfg.controllers = controllersAll
+		cfg.enableNodeProviderID = true
+		cfg.enableHostPools = true
+		cfg.maxConcurrentReconciles = 3
+		mgr := newManager(t, "0", cfg)
+
+		if err := setupManager(mgr, cfg); err != nil {
+			t.Fatalf("setupManager: %v", err)
+		}
+		workers := mgr.workersByController(t)
+		if len(workers) != 6 {
+			t.Errorf("got the workers of %d controllers, want 6 (the four, the ClusterCache and PhysicalHostPool): %v",
+				len(workers), workers)
+		}
+		for name, n := range workers {
+			if n != cfg.maxConcurrentReconciles {
+				t.Errorf("controller %s runs %d workers, want %d", name, n, cfg.maxConcurrentReconciles)
+			}
 		}
 		startManager(t, mgr)
 	})

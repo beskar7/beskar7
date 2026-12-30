@@ -134,7 +134,7 @@ fails the write with a digest mismatch, which is the intended protection.
 
 ### Publish to an OCI registry
 
-Instead of a web server, the image can live in an OCI registry that allows anonymous pulls, in the
+*From v0.18.0.* Instead of a web server, the image can live in an OCI registry that allows anonymous pulls, in the
 [OCI disk image format](oci-disk-image.md). Two tools can publish it.
 
 `swiftctl` from [KubeSwift](https://github.com/kubeswift-io/kubeswift) stores the disk in chunks and leaves out the
@@ -166,7 +166,7 @@ spec:
   targetImageDigest: "sha256:<the printed digest>"
 ```
 
-This needs an inspector at contract `v5.3` or later. See
+This needs Beskar7 v0.18.0 or later and an inspector at contract `v5.3` or later. See
 [Images from an OCI registry](beskar7machine.md#images-from-an-oci-registry-oci).
 
 ## k0s: the start gate

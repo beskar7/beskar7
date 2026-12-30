@@ -24,14 +24,13 @@ Runs on every push and pull request to `main` and `develop` branches.
 - **Generate and Validate Manifests**: regenerates the manifests and fails if they differ from the committed ones, builds the kustomize overlays and produces the release manifests
 - **E2E Setup Validation**: end-to-end deployment testing in kind cluster
 - **E2E clusterctl install**: installs the provider with `clusterctl` in a kind cluster
-- **Performance Benchmarks**: runs `go test -bench`; the repository has no `Benchmark*` functions today, so the artifact it uploads has no results
 - **CI Success**: the single check that depends on the jobs above
 
 #### 2. Release Workflow (`.github/workflows/release.yml`)
 Triggered on Git tags starting with `v*`.
 
 **Jobs:**
-- **Release Gate**: `hack/release-gate.sh` decides whether the tag may publish. It accepts only `vX.Y.Z` and `vX.Y.Z-rc.N` (or `-alpha.N`, `-beta.N`), pushed in this repository, on a commit that is on `main` or on the tag's own `release-X.Y` branch and has a successful `CI Success` check from the CI workflow's push run there. It refuses a tag whose GitHub release is already published, so a re-run cannot replace it. It moves `latest`, the major tag and the minor tag only when no newer stable release exists in each, so a prerelease or a maintenance release never moves them backwards; `hack/release-gate-test.sh` covers these cases
+- **Release Gate**: `hack/release-gate.sh` decides whether the tag may publish. It accepts only `vX.Y.Z` and `vX.Y.Z-rc.N` (or `-alpha.N`, `-beta.N`), pushed in this repository, on a commit that is on `main` or on the tag's own `release-X.Y` branch and has a successful `CI Success` check from the CI workflow's push run there. It refuses a tag whose GitHub release is already published, so a re-run cannot replace it. It moves `latest`, the major tag and the minor tag only when no newer stable release exists in each, so a prerelease or a maintenance release never moves them backwards. It also picks the starting point for "What's Changed" in the release notes: the newest published stable release with a lower version. `v0.9.1` is compared with `v0.9.0` even if `v0.10.0` is already out. `hack/release-gate-test.sh` covers these cases
 - **Build and Scan**: builds the three images for `linux/amd64` and scans each one; no registry or signing access
 - **Publish Images**: runs only when every scan passed, then pushes the scanned images, signs them and attests the manager SBOM
 - **Publish Helm Chart**: `helm-publish.yml`, called by `release.yml` after the images are published (a manual run with `workflow_dispatch` publishes only on a release tag, with that tag as the version)
