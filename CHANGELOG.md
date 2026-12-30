@@ -53,6 +53,16 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   `tls`, `timeout`, `unreachable`, `canceled` or `other`. **A query or alert that selects `error_type="connection"` on this
   metric no longer matches**; select `outcome="failed"` instead. `beskar7_controller_errors_total` keeps its values.
 
+### Security
+
+- **OpenTelemetry's trace exporter 1.45.0 has three advisories; it is now 1.48.0.** An OSV scan of the published
+  `v0.17.0` image lists them too: [GHSA-49pp-h3pg-v763](https://osv.dev/GHSA-49pp-h3pg-v763),
+  [GHSA-fjhj-hvgg-j937](https://osv.dev/GHSA-fjhj-hvgg-j937) and
+  [GHSA-g3pw-h497-xqr9](https://osv.dev/GHSA-g3pw-h497-xqr9). **The manager is not affected**: the exporter only comes in
+  through a Kubernetes library, the manager never starts one, and the code the advisories are about is not in the binary.
+  A scanner still lists `GHSA-fjhj-hvgg-j937` for the `otlptrace` module, because OSV has no fixed version for it; the
+  advisory itself says 1.2.0 is the last affected one.
+
 ## [v0.17.0] - 2026-12-27
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
