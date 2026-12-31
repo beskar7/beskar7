@@ -60,9 +60,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **A provisioned machine no longer claims a second host (#572).** When someone deleted the `PhysicalHost` of a
   provisioned `Beskar7Machine`, the machine claimed any other `Available` host and held it without using it. It now waits
   for its own host, with `PhysicalHostAssociated=False`, `WaitingForPhysicalHost` and the host's name in the message, as
-  machines that use a host pool already do. A `PhysicalHost` created again under the same name counts only if its claim
-  names the machine. **To give up on the host, delete the machine.** Do the same for a machine that already holds
-  a second host: it keeps that host until then.
+  machines that use a host pool already do. **When you create the `PhysicalHost` again, include its `consumerRef`**:
+  without it, the host is free, and another machine can claim it while the old node still runs. To give up on the host,
+  delete the machine and power off the server yourself. Also delete a machine that already holds a second host: it keeps
+  that host until then.
 - **The manager stops when the callback port is in use.** It used to log an error and go on without the callback server:
   it looked healthy, but no host could fetch its boot script or report back. This can happen to a callback-only manager,
   which runs directly on the boot server; it now exits with `address already in use`.
