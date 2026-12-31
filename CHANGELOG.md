@@ -12,6 +12,16 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   it looked healthy, but no host could fetch its boot script or report back. This can happen to a callback-only manager,
   which runs directly on the boot server; it now exits with `address already in use`.
 
+### Security
+
+- **OpenTelemetry's trace exporter 1.45.0 has three advisories; it is now 1.48.0.** An OSV scan of the published
+  `v0.17.0` image lists them too: [GHSA-49pp-h3pg-v763](https://osv.dev/GHSA-49pp-h3pg-v763),
+  [GHSA-fjhj-hvgg-j937](https://osv.dev/GHSA-fjhj-hvgg-j937) and
+  [GHSA-g3pw-h497-xqr9](https://osv.dev/GHSA-g3pw-h497-xqr9). **The manager is not affected**: the exporter only comes in
+  through a Kubernetes library, the manager never starts one, and the code the advisories are about is not in the binary.
+  A scanner still lists `GHSA-fjhj-hvgg-j937` for the `otlptrace` module, because OSV has no fixed version for it; the
+  advisory itself says 1.2.0 is the last affected one.
+
 ## [v0.17.0] - 2026-12-27
 
 Implements contract `v5.2`: Beskar7 starts the first boot of the installed OS, so a pre-boot hook can hold that boot
