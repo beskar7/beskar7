@@ -797,8 +797,8 @@ func TestPoolMachineWithProviderIDNeverClaimsASecondHost(t *testing.T) {
 	r := newPoolTestReconciler(c)
 
 	got, _, err := r.findAndClaimOrGetAssociatedHost(ctx, r.Log, machine, nil)
-	if !errors.Is(err, errPoolHostMissing) || got != nil {
-		t.Fatalf("host=%v err=%v; want errPoolHostMissing and no host", got, err)
+	if !errors.Is(err, errProviderIDHostMissing) || got != nil {
+		t.Fatalf("host=%v err=%v; want errProviderIDHostMissing and no host", got, err)
 	}
 	if consumer := mustGetHost(t, c, "spare").Spec.ConsumerRef; consumer != nil {
 		t.Fatalf("spare claimed by %v", consumer)
@@ -816,7 +816,7 @@ func TestProviderIDAloneDoesNotAdoptAnotherMachinesHost(t *testing.T) {
 	r := newPoolTestReconciler(c)
 
 	got, _, err := r.findAndClaimOrGetAssociatedHost(ctx, r.Log, machine, nil)
-	if !errors.Is(err, errPoolHostMissing) || got != nil {
+	if !errors.Is(err, errProviderIDHostMissing) || got != nil {
 		t.Fatalf("host=%v err=%v; a providerID must not adopt a host whose claim names another machine", got, err)
 	}
 }
