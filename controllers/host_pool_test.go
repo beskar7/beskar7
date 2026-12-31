@@ -766,6 +766,47 @@ func TestHardwareMismatchReleasesPoolHost(t *testing.T) {
 	}
 }
 
+func TestHardwareMismatchReleasesPoolHostThatChangedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	machine := testPoolMachine(poolTestMachine, poolTestTenantNamespace, poolTestPool)
+	machine.Spec.HardwareRequirements = &infrav1.HardwareRequirements{MinCPUCores: 64}
+	host := claimedByMachine(testPoolHost(poolTestHost, poolTestHostNamespace, poolTestPool), machine)
+	host.Status.State = infrav1.StateInspecting
+	host.Status.InspectionReport = &infrav1.InspectionReport{CPUs: []infrav1.CPUInfo{{Cores: 8}}}
+	other := testPoolMachine("other", poolTestTenantNamespace, poolTestPool)
+
+	for name, tt := range map[string]struct {
+		change       func(*infrav1.PhysicalHost)
+		wantConsumer string
+	}{
+		"the host's own reconciler wrote it":         {func(h *infrav1.PhysicalHost) { h.Annotations = map[string]string{"a": "b"} }, ""},
+		"another machine claimed it in the meantime": {func(h *infrav1.PhysicalHost) { claimedByMachine(h, other) }, "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			machine := machine.DeepCopy()
+			c := newPoolTestClient(t, append(poolTestNamespaces(), testPool(poolTestPool, ""), host.DeepCopy(), machine)...)
+			seen, changed := mustGetHost(t, c, poolTestHost), mustGetHost(t, c, poolTestHost)
+			tt.change(changed)
+			if err := c.Update(ctx, changed); err != nil {
+				t.Fatal(err)
+			}
+
+			r := newPoolTestReconciler(c)
+			if _, err := r.validateInspectionReport(ctx, r.Log, machine, seen); err != nil {
+				t.Fatal(err)
+			}
+
+			consumer := ""
+			if ref := mustGetHost(t, c, poolTestHost).Spec.ConsumerRef; ref != nil {
+				consumer = ref.Name
+			}
+			if consumer != tt.wantConsumer {
+				t.Fatalf("host claimed by %q, want %q", consumer, tt.wantConsumer)
+			}
+		})
+	}
+}
+
 func TestMovedPoolMachineFindsItsHostByProviderID(t *testing.T) {
 	ctx := context.Background()
 	source := testPoolMachine(poolTestMachine, poolTestTenantNamespace, poolTestPool)

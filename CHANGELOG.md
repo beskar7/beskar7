@@ -57,6 +57,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **A pool host that does not fit is really released (#577).** A machine that fails with `HardwareRequirementsNotMet` on a host
+  from a `PhysicalHostPool` gives the host back at once. That often failed when the host's status was written at the same
+  moment, and the host stayed claimed until the machine was deleted. It is now tried again.
 - **The manager stops when the callback port is in use.** It used to log an error and go on without the callback server:
   it looked healthy, but no host could fetch its boot script or report back. This can happen to a callback-only manager,
   which runs directly on the boot server; it now exits with `address already in use`.

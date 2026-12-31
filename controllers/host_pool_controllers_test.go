@@ -315,6 +315,33 @@ var _ = Describe("PhysicalHostPool claims under a running manager", func() {
 		Expect(got.Spec.ConsumerRef.UID).To(BeEquivalentTo(poolSpecForged))
 	})
 
+	It("releases a host that misses the machine's hardwareRequirements, although the host changes meanwhile", func() {
+		held := wipedPoolHost("pool-host-mismatch", "")
+		machineKey := poolMachine("pool-m-mismatch", "")
+		claimedHost(machineKey, held)
+		machine := getMachine(machineKey)
+		base := machine.DeepCopy()
+		machine.Spec.HardwareRequirements = &infrav1.HardwareRequirements{MinCPUCores: 64}
+		Expect(k8sClient.Patch(ctx, machine, client.MergeFrom(base))).To(Succeed())
+		Eventually(func(g Gomega) {
+			cached := &infrav1.Beskar7Machine{}
+			g.Expect(mgrClient.Get(ctx, machineKey, cached)).To(Succeed())
+			g.Expect(cached.Spec.HardwareRequirements).NotTo(BeNil())
+		}, poolSpecTimeout, poolSpecInterval).Should(Succeed())
+
+		handler := &InspectionHandler{Client: k8sClient, HostPools: true, Log: ctrl.Log.WithName("pool-spec-inspection")}
+		Expect(handler.processInspectionReport(ctx, handler.Log, held.Namespace, held.Name, ensureCallbackCredentials(held),
+			InspectionReportRequest{CPUs: []CPUData{{ID: "cpu0", Cores: 8}}})).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(conditions.GetReason(getMachine(machineKey), infrav1.InfrastructureReadyCondition)).
+				To(Equal(infrav1.HardwareRequirementsNotMetReason))
+			h := getPhysicalHost(held)
+			g.Expect(h.Spec.ConsumerRef).To(BeNil(), "a mismatch must not hold shared capacity until the machine is deleted")
+			g.Expect(h.Spec.ConsumerPool).To(BeEmpty())
+		}, poolSpecTimeout, poolSpecInterval).Should(Succeed())
+	})
+
 	It("revokes and restores a claim through the Namespace and pool watches", func() {
 		hostKey := wipedPoolHost("pool-host", "")
 		machineKey := poolMachine("pool-m1", "")
