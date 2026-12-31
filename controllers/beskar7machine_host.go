@@ -355,7 +355,13 @@ func (r *Beskar7MachineReconciler) confirmReleasedHostOff(ctx context.Context, l
 		setReleasePowerOffRequestedAt(b7machine, now)
 	}
 	waited := now.Sub(requestedAt)
-	if waited >= releaseShutdownGrace+releaseForceOffWindow {
+	// retry is the answer when the BMC does not do what it is asked. The BMC is
+	// asked once more after the time is up: a manager that was down, or a paused
+	// cluster, can use up all of it.
+	retry := func() time.Duration {
+		if waited < releaseShutdownGrace+releaseForceOffWindow {
+			return releasePowerPollInterval
+		}
 		logger.Info("Could not confirm the released host is off in time; releasing it anyway", "host", host.Name, "waited", waited.Round(time.Second))
 		return 0
 	}
@@ -367,16 +373,16 @@ func (r *Beskar7MachineReconciler) confirmReleasedHostOff(ctx context.Context, l
 			logger.Info("Cannot reach the released host's BMC, and nothing will change that by waiting; releasing it without confirming it is off", "host", host.Name, "err", err)
 			return 0
 		}
-		logger.Info("Could not get Redfish client while waiting for the released host to power off; will retry", "host", host.Name, "err", err)
-		return releasePowerPollInterval
+		logger.Info("Could not get Redfish client while waiting for the released host to power off", "host", host.Name, "err", err)
+		return retry()
 	}
 	defer rfClient.Close(ctx)
 
 	state, err := rfClient.GetPowerState(ctx)
 	switch {
 	case err != nil:
-		logger.Info("Could not read the released host's power state; will retry", "host", host.Name, "err", err)
-		return releasePowerPollInterval
+		logger.Info("Could not read the released host's power state", "host", host.Name, "err", err)
+		return retry()
 	case state == schemas.OffPowerState:
 		logger.Info("Released host is off", "host", host.Name, "waited", waited.Round(time.Second))
 		return 0
@@ -387,12 +393,25 @@ func (r *Beskar7MachineReconciler) confirmReleasedHostOff(ctx context.Context, l
 
 	logger.Info("Released host did not act on the graceful shutdown; forcing it off", "host", host.Name, "state", string(state), "waited", waited.Round(time.Second))
 	if err := rfClient.ForcePowerOff(ctx); err != nil {
-		logger.Info("Failed to force the released host off; will retry", "host", host.Name, "err", err)
+		logger.Info("Failed to force the released host off", "host", host.Name, "err", err)
 		internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOff, host.Namespace, internalmetrics.ProvisioningOutcomeFailed)
-		return releasePowerPollInterval
+		return retry()
 	}
 	internalmetrics.RecordPhysicalHostPowerOperation(internalmetrics.PowerOperationOff, host.Namespace, internalmetrics.ProvisioningOutcomeSuccess)
 	return 0
+}
+
+// releaseWaitsForFirstBoot reports whether the release has to wait because the
+// PhysicalHost reconciler may be powering the host on into its installed OS: a
+// power-off sent now can reach the BMC before that power-on. The wait ends
+// releaseShutdownGrace + releaseForceOffWindow after the machine's deletion, so
+// a dead BMC, which holds the first boot up, does not hold the finalizer.
+//
+// host may come from a stale cache. The patch that releases it then conflicts,
+// since the power-on is only sent after its mark on the host is saved.
+func releaseWaitsForFirstBoot(b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost, now time.Time) bool {
+	return installedOSPowerOnPending(host) &&
+		now.Sub(b7machine.DeletionTimestamp.Time) < releaseShutdownGrace+releaseForceOffWindow
 }
 
 // releasePowerOffRequestedAt returns the time ReleasePowerOffRequestedAnnotation
@@ -547,7 +566,8 @@ func (r *Beskar7MachineReconciler) noClaimableHostNote(
 // While a graceful shutdown is unconfirmed the pass returns a RequeueAfter with
 // the claim and the finalizer in place, so the host cannot be claimed, and
 // powered on for the next machine, while a force-off for the last one is still
-// to come.
+// to come. The same holds while the first boot of the installed OS may still
+// power the host on (releaseWaitsForFirstBoot).
 func (r *Beskar7MachineReconciler) reconcileDelete(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine) (ctrl.Result, error) {
 	logger.Info("Reconciling deletion")
 	r.forgetTargetImageDigest(client.ObjectKeyFromObject(b7machine))
@@ -576,6 +596,9 @@ func (r *Beskar7MachineReconciler) reconcileDelete(ctx context.Context, logger l
 			forceRelease := b7machine.Annotations[ForceReleaseAnnotation] == "true"
 			if forceRelease {
 				logger.Info("ForceReleaseAnnotation set; skipping Redfish power-off and boot-override clear")
+			} else if releaseWaitsForFirstBoot(b7machine, host, time.Now()) {
+				logger.Info("The host is being powered on into its installed OS; releasing it after that", "host", host.Name)
+				return ctrl.Result{RequeueAfter: releasePowerPollInterval}, nil
 			} else if wait := r.releaseHostPower(ctx, logger, b7machine, host); wait > 0 {
 				return ctrl.Result{RequeueAfter: wait}, nil
 			}
