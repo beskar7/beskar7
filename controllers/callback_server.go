@@ -458,19 +458,18 @@ func newCredentialVerifier(c client.Reader, log logr.Logger, lookup credentialLo
 		ph := &infrav1.PhysicalHost{}
 		if err := c.Get(r.Context(), types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
 			// NotFound and Forbidden give the client the same 401; only the log tells them apart.
-			reason := callbackAuthReadFailure(r.Context())
+			err = fmt.Errorf("get PhysicalHost: %w", err)
 			if apierrors.IsNotFound(err) {
-				reason = internalmetrics.CallbackAuthUnknownHost
+				return callbackAuthError{err, internalmetrics.CallbackAuthUnknownHost}
 			}
-			return callbackAuthError{fmt.Errorf("get PhysicalHost: %w", err), reason}
+			return callbackReadError(r.Context(), err)
 		}
 		creds, err := lookup(r.Context(), ph)
 		if err != nil {
-			reason := internalmetrics.CallbackAuthNoCredentials
 			if consumerUnreadable(err) {
-				reason = callbackAuthReadFailure(r.Context())
+				return callbackReadError(r.Context(), err)
 			}
-			return callbackAuthError{err, reason}
+			return callbackAuthError{err, internalmetrics.CallbackAuthNoCredentials}
 		}
 		// The reasons below are quoted in docs/troubleshooting.md and docs/security/troubleshooting.md.
 		if creds.token == "" {
@@ -498,11 +497,15 @@ func loggedVerifier(log logr.Logger, verify auth.Verifier) auth.Verifier {
 			// Host and remote only. The reason strings above carry no token
 			// material by construction; the presented token and the
 			// Authorization header are never logged.
-			log.Info("auth: rejected bearer token",
+			hostLog := log.WithValues(
 				"namespace", r.PathValue("namespace"),
 				"host", r.PathValue("hostName"),
-				"remote", r.RemoteAddr,
-				"reason", err.Error())
+				"remote", r.RemoteAddr)
+			if errors.Is(err, auth.ErrUnavailable) {
+				hostLog.Error(err, "auth: could not check bearer token")
+			} else {
+				hostLog.Info("auth: rejected bearer token", "reason", err.Error())
+			}
 			reason := internalmetrics.CallbackAuthError
 			var refused callbackAuthError
 			if errors.As(err, &refused) {

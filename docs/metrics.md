@@ -288,7 +288,7 @@ The server answers anyone who can reach its port, so no label is taken from a re
 #### `beskar7_controller_callback_auth_failures_total`
 **Type:** Counter  
 **Labels:** `route`, `reason`  
-**Description:** Requests answered with `401` because of their bearer token.
+**Description:** Requests the bearer token check refused. The answer is `401`, except for reason `error`.
 
 **Reasons** (the response never says which; see [Troubleshooting](troubleshooting.md#10-inspection-or-bootstrap-callback-returns-401-unauthorized)):
 - `missing_token` - The request carried no bearer token
@@ -297,7 +297,7 @@ The server answers anyone who can reach its port, so no label is taken from a re
 - `expired` - The host's token has expired, or has no valid expiry
 - `mismatch` - The token is not the host's
 - `canceled` - The client hung up before its token was checked
-- `error` - The host or its credentials could not be read from the API server
+- `error` - The host or its credentials could not be read from the API server. The answer is `503`, but `401` when RBAC forbids the read
 
 #### `beskar7_controller_callback_signal_rejections_total`
 **Type:** Counter  

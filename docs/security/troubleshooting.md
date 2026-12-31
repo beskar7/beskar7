@@ -96,13 +96,15 @@ The callback endpoint returns an opaque `401` for every authentication failure. 
 kubectl logs -n capb7-system deployment/capb7-controller-manager -f | grep "rejected bearer token"
 ```
 
+A `503` means the manager could not read what it checks the token against. It logs `auth: could not check bearer token` instead, and the inspector retries. A read that RBAC forbids still gets the `401`.
+
 Possible causes:
 
 | `reason` | Cause | Fix |
 |---|---|---|
 | `get PhysicalHost: ... not found` | URL path references a host that does not exist. | Check the iPXE-rendered cmdline matches the actual `<namespace>/<host>`. |
 | `host ... has no valid Beskar7Machine consumer` | The host is not claimed (or its `ConsumerRef` names another namespace). A claim's callbacks for an unclaimed host are always rejected; the inspection route also accepts an onboarding run's token, and the cleaning routes a cleaning run's. | Expected after the Beskar7Machine was deleted. Otherwise check the host's `spec.consumerRef`. |
-| `get bootstrap-token Secret ...` | The per-host Secret `<host>-bootstrap-token` is missing or unreadable. | The Beskar7Machine reconciler has not yet run `triggerInspection` for this host, or the Secret was deleted. Check Beskar7Machine status. |
+| `get bootstrap-token Secret ...` | The per-host Secret `<host>-bootstrap-token` is missing, or RBAC forbids the manager to read it. | The Beskar7Machine reconciler has not yet run `triggerInspection` for this host, or the Secret was deleted. Check Beskar7Machine status. |
 | `bootstrap-token Secret ... is not bound to the host's current consumer` | The token was minted for a different `Beskar7Machine` than the one the host's `ConsumerRef` names now — a re-claim that has not minted yet, a `ConsumerRef` edited by hand, or a Secret written by `v0.8.x` or earlier that no `v0.9.x` manager bound to a machine: a host that was already `Ready` at the upgrade, or one that was `Inspecting` or `Deploying` when you upgraded straight from `v0.8.x` to `v0.10.0`. | A new claim mints fresh credentials in its `triggerInspection`; the host must re-PXE to pick them up. Pre-upgrade tokens on `Ready` hosts are not needed: no callback follows `Ready`. A run caught mid-flight is not carried over from `v0.10.0` on: it ends in `InspectionTimedOut` or `DeploymentTimedOut`, and a new claim restarts it. |
 | `no bootstrap token issued for host ...` | The Secret holds no `plaintext-token`. | As for a missing Secret. |
 | `bootstrap token for host ... has no valid expiry` | The Secret's `token-expires-at` is missing or unparseable, so the token fails closed. | Do not hand-edit the Secret; let the reconciler mint (re-claim the host, or delete the Secret while the host is `InUse`). |

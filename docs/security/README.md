@@ -95,7 +95,7 @@ All seven are gated by the `auth.RequireBearer` middleware. The first five check
 2. Loads the targeted `PhysicalHost` and its per-host Secret `<host>-bootstrap-token`. `PhysicalHost.Status.Bootstrap` is a read-only mirror of that Secret and is never consulted, so the right to patch PhysicalHosts does not let anyone mint a credential.
 3. Rejects the request if the host is not claimed, if its `ConsumerRef` names a different `Beskar7Machine` than the one the Secret's credentials were minted for (`consumer` key), if no token has been issued, if the token's expiry in the Secret is missing, unparseable or past, or if `sha256(presented)` does not equal `sha256(Secret token)` (constant-time compare via `crypto/subtle`).
 
-All authentication failures collapse to an opaque `401 Unauthorized` body. The verifier's specific reason is logged at Info, with the host, the remote address and the reason and never the presented token, and is never echoed to the client.
+All authentication failures collapse to an opaque `401 Unauthorized` body. The verifier's specific reason is logged at Info, with the host, the remote address and the reason and never the presented token, and is never echoed to the client. When the manager cannot read the host, its claim or the Secret, it answers `503` and does not process the request.
 
 Token shape:
 

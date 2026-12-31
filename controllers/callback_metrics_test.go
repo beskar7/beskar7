@@ -239,8 +239,8 @@ var _ = Describe("Callback server metrics", func() {
 		})
 	}
 
-	// refuseToken sends the host's token to a verifier that reads through c and expects one refusal, counted under want.
-	refuseToken := func(reqCtx context.Context, c client.Client, want internalmetrics.CallbackAuthFailure) {
+	// refuseToken sends the host's token to a verifier that reads through c and expects code, counted once under want.
+	refuseToken := func(reqCtx context.Context, c client.Client, code int, want internalmetrics.CallbackAuthFailure) {
 		GinkgoHelper()
 		log := ctrl.Log.WithName("callback-metrics")
 		mux := http.NewServeMux()
@@ -252,12 +252,12 @@ var _ = Describe("Callback server metrics", func() {
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		instrumentCallbacks(mux).ServeHTTP(w, req)
-		Expect(w.Code).To(Equal(http.StatusUnauthorized))
+		Expect(w.Code).To(Equal(code))
 		Expect(metricValue(counter)-before).To(Equal(1.0), string(want))
 	}
 
 	DescribeTable("counts a token it cannot check as an error, not as a refusal", func(what client.Object) {
-		refuseToken(ctx, unreadable(what), internalmetrics.CallbackAuthError)
+		refuseToken(ctx, unreadable(what), http.StatusServiceUnavailable, internalmetrics.CallbackAuthError)
 	},
 		Entry("the host", &infrav1.PhysicalHost{}),
 		Entry("its credentials", &corev1.Secret{}),
@@ -266,7 +266,7 @@ var _ = Describe("Callback server metrics", func() {
 	DescribeTable("counts a client that hangs up during the check as canceled, not as an error", func(what client.Object) {
 		reqCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		refuseToken(reqCtx, hangUp(what, cancel), internalmetrics.CallbackAuthCanceled)
+		refuseToken(reqCtx, hangUp(what, cancel), http.StatusUnauthorized, internalmetrics.CallbackAuthCanceled)
 	},
 		Entry("the host", &infrav1.PhysicalHost{}),
 		Entry("its credentials", &corev1.Secret{}),
@@ -274,7 +274,7 @@ var _ = Describe("Callback server metrics", func() {
 
 	It("counts a host outside the watched namespaces as unknown", func() {
 		elsewhere := watchedHostClient{Client: unreadable(&infrav1.PhysicalHost{}), namespaces: []string{"elsewhere"}}
-		refuseToken(ctx, elsewhere, internalmetrics.CallbackAuthUnknownHost)
+		refuseToken(ctx, elsewhere, http.StatusUnauthorized, internalmetrics.CallbackAuthUnknownHost)
 	})
 
 	Describe("/boot", func() {
