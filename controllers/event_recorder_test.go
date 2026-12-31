@@ -21,10 +21,14 @@ import (
 	"sync"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // recordedEvent is one event a captureRecorder saw.
 type recordedEvent struct {
+	// Regarding and Related are the objects the event is about, as <type>/<name>.
+	Regarding string
+	Related   string
 	EventType string
 	Reason    string
 	Action    string
@@ -37,16 +41,25 @@ type captureRecorder struct {
 	events []recordedEvent
 }
 
-func (c *captureRecorder) Eventf(_ runtime.Object, _ runtime.Object, eventtype, reason, action, note string,
+func (c *captureRecorder) Eventf(regarding runtime.Object, related runtime.Object, eventtype, reason, action, note string,
 	args ...any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.events = append(c.events, recordedEvent{
+		Regarding: eventObject(regarding),
+		Related:   eventObject(related),
 		EventType: eventtype,
 		Reason:    reason,
 		Action:    action,
 		Note:      fmt.Sprintf(note, args...),
 	})
+}
+
+func eventObject(obj runtime.Object) string {
+	if o, ok := obj.(client.Object); ok {
+		return fmt.Sprintf("%T/%s", o, o.GetName())
+	}
+	return ""
 }
 
 // withReason returns the recorded events with the given reason.

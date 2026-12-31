@@ -33,6 +33,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -160,8 +161,11 @@ type Beskar7MachineReconciler struct {
 	// means every namespace. The cache fails an untyped List for a namespace outside the set, so the cluster-scoped
 	// Namespace watch must drop those events before it lists their machines.
 	WatchNamespaces []string
-	// APIReader reads a just-claimed host the cache may not have seen yet.
+	// APIReader reads a just-claimed host the cache may not have seen yet, and the Cluster API IPAM objects of a
+	// machine with spec.networkData, which must not go through the cache (ensureIPAddresses).
 	APIReader client.Reader
+	// Recorder reports, on the PhysicalHost, the IP address claims kept because a released host may still be on.
+	Recorder events.EventRecorder
 
 	// checksumHTTPClient is the client for the checksum fetch, built on first use
 	// from ChecksumRootCAs (checksumClient).
@@ -212,6 +216,10 @@ type Beskar7MachineReconciler struct {
 // will still grant secrets:list,watch because PhysicalHostReconciler's
 // SetupWithManager registers a Secret informer.
 //+kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update;patch;delete
+// The IPAM objects of spec.networkData are read by name through APIReader, so
+// there is no list or watch here either.
+//+kubebuilder:rbac:groups=ipam.cluster.x-k8s.io,resources=ipaddressclaims,verbs=get;create;patch;delete
+//+kubebuilder:rbac:groups=ipam.cluster.x-k8s.io,resources=ipaddresses,verbs=get
 
 // Reconcile handles Beskar7Machine reconciliation for iPXE + inspection workflow.
 func (r *Beskar7MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reterr error) {
@@ -383,6 +391,16 @@ func (r *Beskar7MachineReconciler) reconcileNormal(ctx context.Context, logger l
 	// before it claims anything, so a URL that does not resolve never holds
 	// hardware (D-038).
 	if result, proceed, err := r.ensureTargetImageDigest(ctx, logger, b7machine); err != nil || !proceed {
+		if err != nil {
+			internalmetrics.RecordError("beskar7machine", b7machine.Namespace, internalmetrics.ErrorTypeTransient)
+		}
+		return result, err
+	}
+
+	// A machine with spec.networkData has its template checked and its addresses
+	// bound before it claims anything, so neither a bad template nor an empty
+	// pool holds hardware.
+	if result, proceed, err := r.ensureNetworkData(ctx, logger, b7machine, machine); err != nil || !proceed {
 		if err != nil {
 			internalmetrics.RecordError("beskar7machine", b7machine.Namespace, internalmetrics.ErrorTypeTransient)
 		}

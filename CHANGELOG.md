@@ -44,6 +44,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   does not fit, the machine fails before anything is written. You cannot set it together with the `targetDisk` pin. It
   needs an inspector at contract `v5.4`: an older one takes the smallest disk, and the machine fails unless that disk fits.
   See [Target disk requirement](docs/beskar7machine.md#target-disk-requirement).
+- **IP addresses from Cluster API IPAM for a machine (#300, #566).** `Beskar7Machine.spec.networkData` takes a network
+  configuration template and a list of IP pools. The machine gets one `IPAddressClaim` per entry and claims a host only
+  once every address is bound, so an empty pool holds no hardware. Until then `InfrastructureReady` says
+  `WaitingForIPAddress` with the claim's reason. The addresses go back to the pool when the machine is deleted and its host
+  is off. If the host may still be on, for example because its BMC does not answer, the claims stay, with the label
+  `beskar7.infrastructure.cluster.x-k8s.io/kept-ip-address`, and a Warning event on the `PhysicalHost` names them: delete
+  them once the host is off. **The template is not rendered yet**, so for now such a machine claims no host. The manager's
+  Role gains rights on `ipaddressclaims` and `ipaddresses`: add them if you manage the Roles yourself.
 
 ### Changed
 

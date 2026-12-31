@@ -19,6 +19,7 @@ package v1beta2
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
 )
 
 // Condition types on Beskar7Machine. All are metav1.Condition (Cluster API
@@ -114,9 +115,24 @@ const (
 	// host is not booted, so nothing is wiped, and the machine carries on once
 	// the Secret is fixed.
 	WaitingForNetworkDataReason string = "WaitingForNetworkData"
+	// WaitingForIPAddressReason (not terminal) indicates that the machine waits for
+	// an address of its spec.networkData: an IPAddressClaim is not bound, or cannot
+	// be used. No PhysicalHost is claimed while it lasts. The message names each
+	// claim, with the claim's own reason, such as PoolExhausted.
+	WaitingForIPAddressReason string = "WaitingForIPAddress"
+	// InvalidNetworkDataReason (terminal) indicates that spec.networkData cannot be
+	// used: its template does not parse, or uses something that is not allowed or
+	// not there. It never holds a PhysicalHost. The spec has to change: fix the
+	// template and roll the machine.
+	InvalidNetworkDataReason string = "InvalidNetworkData"
 	// ReleasePhysicalHostFailedReason (Severity=Warning) indicates that releasing the
 	// associated PhysicalHost failed during deletion.
 	ReleasePhysicalHostFailedReason string = "ReleasePhysicalHostFailed"
+	// ReleaseIPAddressFailedReason indicates that the machine is being deleted and
+	// its IPAddressClaims cannot be deleted, or kept, because the API server refuses
+	// it. The finalizer stays until that works, or an address could go back to its
+	// pool while the old OS still uses it.
+	ReleaseIPAddressFailedReason string = "ReleaseIPAddressFailed"
 	// WaitingForBootstrapDataReason (Severity=Info) indicates that
 	// Machine.Spec.Bootstrap.DataSecretName is not yet set by the bootstrap provider.
 	WaitingForBootstrapDataReason string = "WaitingForBootstrapData"
@@ -203,7 +219,7 @@ const (
 // Simplified for iPXE + inspection workflow.
 //
 // The rules below also run where this spec is embedded, in
-// Beskar7MachineTemplate (spec.template.spec). The poolRef rules sit on
+// Beskar7MachineTemplate (spec.template.spec). The immutability rules sit on
 // Beskar7Machine.Spec instead, so a template stays editable for ClusterClass.
 // +kubebuilder:validation:XValidation:rule="has(self.targetImageDigest) != has(self.targetImageDigestURL)",message="set exactly one of targetImageDigest and targetImageDigestURL"
 // +kubebuilder:validation:XValidation:rule="!self.targetImageURL.startsWith('oci://') || !has(self.targetImageDigestURL)",message="targetImageDigestURL cannot be used with an oci:// targetImageURL: set targetImageDigest to the manifest digest"
@@ -370,6 +386,48 @@ type Beskar7MachineSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	PoolRef string `json:"poolRef,omitempty"`
+
+	// NetworkData configures the installed OS's network for this machine: a
+	// template, and IP addresses from Cluster API IPAM pools to fill it with.
+	// The machine claims a host only once every address is bound. Immutable on a
+	// Beskar7Machine; a template may change it.
+	// +optional
+	NetworkData *MachineNetworkData `json:"networkData,omitempty"`
+}
+
+// MachineNetworkData is a network configuration rendered for one machine.
+type MachineNetworkData struct {
+	// Addresses are the IP addresses to get before a host is claimed, one per
+	// entry. Each has one IP family, so dual stack takes two entries.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	Addresses []MachineNetworkAddress `json:"addresses,omitempty"`
+
+	// Template is a cloud-init network-config (version 2) with Go template
+	// actions. It can use .BootNIC and, inside {{range .NICs}}, each NIC, with
+	// MAC, Driver, Speed and Name; .Addresses.<name>, with Address, Prefix, CIDR
+	// and Gateway; and .Machine.Name. Only if, range, eq, ne, and, or and not are
+	// allowed, and a range cannot be inside another. Inside a range, $ reaches
+	// the values outside it. A template that breaks these rules is a terminal
+	// failure (InvalidNetworkData). At most 16 KiB. Anyone who can read the
+	// machine can read it, so it must not hold a secret.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=16384
+	Template string `json:"template"`
+}
+
+// MachineNetworkAddress is one IP address a machine gets from a pool.
+type MachineNetworkAddress struct {
+	// Name is what the template calls the address: .Addresses.<name>.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9]*$`
+	Name string `json:"name"`
+
+	// PoolRef names the pool of a Cluster API IPAM provider, for example an
+	// InClusterIPPool in the machine's namespace.
+	PoolRef ipamv1.IPPoolReference `json:"poolRef"`
 }
 
 // TargetImageLayout says how the per-host data lands on the target disk.
@@ -547,6 +605,8 @@ type Beskar7Machine struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.poolRef) == has(oldSelf.poolRef)",message="poolRef cannot be added or removed"
 	// +kubebuilder:validation:XValidation:rule="!has(self.poolRef) || !has(oldSelf.poolRef) || self.poolRef == oldSelf.poolRef",message="poolRef is immutable"
 	// +kubebuilder:validation:XValidation:rule="(has(self.targetImageLayout) ? self.targetImageLayout : 'Kairos') == (has(oldSelf.targetImageLayout) ? oldSelf.targetImageLayout : 'Kairos')",message="targetImageLayout is immutable"
+	// +kubebuilder:validation:XValidation:rule="has(self.networkData) == has(oldSelf.networkData)",message="networkData cannot be added or removed"
+	// +kubebuilder:validation:XValidation:rule="!has(self.networkData) || !has(oldSelf.networkData) || self.networkData == oldSelf.networkData",message="networkData is immutable"
 	Spec   Beskar7MachineSpec   `json:"spec,omitempty"`
 	Status Beskar7MachineStatus `json:"status,omitempty"`
 }

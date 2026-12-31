@@ -157,6 +157,53 @@ spec:
               inspectionImageURL:
                 pattern: ^https?://[^\s]+$
                 type: string
+              networkData:
+                properties:
+                  addresses:
+                    items:
+                      properties:
+                        name:
+                          maxLength: 63
+                          pattern: ^[a-z][a-z0-9]*$
+                          type: string
+                        poolRef:
+                          properties:
+                            apiGroup:
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                            kind:
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                          required:
+                          - apiGroup
+                          - kind
+                          - name
+                          type: object
+                      required:
+                      - name
+                      - poolRef
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  template:
+                    maxLength: 16384
+                    minLength: 1
+                    type: string
+                required:
+                - template
+                type: object
               poolRef:
                 maxLength: 63
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -199,6 +246,11 @@ spec:
             - message: targetImageLayout is immutable
               rule: '(has(self.targetImageLayout) ? self.targetImageLayout : ''Kairos'')
                 == (has(oldSelf.targetImageLayout) ? oldSelf.targetImageLayout : ''Kairos'')'
+            - message: networkData cannot be added or removed
+              rule: has(self.networkData) == has(oldSelf.networkData)
+            - message: networkData is immutable
+              rule: '!has(self.networkData) || !has(oldSelf.networkData) || self.networkData
+                == oldSelf.networkData'
             - message: set exactly one of targetImageDigest and targetImageDigestURL
               rule: has(self.targetImageDigest) != has(self.targetImageDigestURL)
             - message: 'targetImageDigestURL cannot be used with an oci:// targetImageURL:
