@@ -91,6 +91,10 @@ func hostPlacementSelector(b7machine *infrav1.Beskar7Machine, machine *clusterv1
 //     (nil = any host) and claim it. Returned with RequeueAfter so the next
 //     reconcile picks the host up via path (2). Paths (1) and (2) never apply
 //     placement: a host this machine already holds stays its host.
+//
+// A machine with a ProviderID never gets to path (3): it ran on a host, which
+// may still run its OS even when its PhysicalHost is gone. It gets
+// errProviderIDHostMissing and waits.
 func (r *Beskar7MachineReconciler) findAndClaimOrGetAssociatedHost(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine, placement labels.Selector) (*infrav1.PhysicalHost, ctrl.Result, error) {
 	claimStart := time.Now()
 
@@ -99,7 +103,8 @@ func (r *Beskar7MachineReconciler) findAndClaimOrGetAssociatedHost(ctx context.C
 		ns, name, err := parseProviderID(b7machine.Spec.ProviderID)
 		if err == nil && ns == b7machine.Namespace {
 			host := &infrav1.PhysicalHost{}
-			if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, host); err == nil {
+			// A PhysicalHost created again under the same name can be another machine's by now.
+			if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, host); err == nil && r.claimedBy(host, b7machine) {
 				internalmetrics.RecordHostClaimAttempt(b7machine.Namespace, internalmetrics.ClaimOutcomeSuccess, internalmetrics.ConflictReasonNone)
 				internalmetrics.RecordHostClaimDuration(b7machine.Namespace, internalmetrics.ClaimOutcomeSuccess, time.Since(claimStart))
 				return host, ctrl.Result{}, nil
@@ -122,9 +127,8 @@ func (r *Beskar7MachineReconciler) findAndClaimOrGetAssociatedHost(ctx context.C
 		return held, ctrl.Result{}, nil
 	}
 
-	// A pool machine that already ran on a host waits for that host, never claims a second one.
-	if b7machine.Spec.PoolRef != "" && b7machine.Spec.ProviderID != "" {
-		return nil, ctrl.Result{}, errPoolHostMissing
+	if b7machine.Spec.ProviderID != "" {
+		return nil, ctrl.Result{}, errProviderIDHostMissing
 	}
 
 	// A new claim needs the pool to exist and grant this namespace.
