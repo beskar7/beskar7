@@ -8,6 +8,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **A released host does not come on again with its old OS (#573).** If a machine was deleted right when Beskar7 started
+  the first boot of its installed OS, the host could be released first and powered on after that: free for the next
+  machine, but running the OS of the deleted one, with its bootstrap data. Beskar7 now finishes the power-on first, then
+  shuts the host down and releases it. It does not power on a host that is already released.
+- **A released host is asked once more before it is given up as unreachable (#573).** The release of a host waits up to
+  two minutes for it to shut down. When that time passed without the controller running, for example during a long manager
+  outage, it released the host without looking, and a host that was still on stayed on. It now reads the power state
+  first, and forces the host off if needed.
 - **A provisioned machine no longer claims a second host (#572).** When someone deleted the `PhysicalHost` of a
   provisioned `Beskar7Machine`, the machine claimed any other `Available` host and held it without using it. It now waits
   for its own host, with `PhysicalHostAssociated=False`, `WaitingForPhysicalHost` and the host's name in the message, as

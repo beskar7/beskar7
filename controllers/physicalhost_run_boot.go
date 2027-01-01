@@ -49,7 +49,16 @@ func startBootClock(host *infrav1.PhysicalHost) {
 // saveBootClock saves host's status changes since base at once, since the patch helper keeps the old
 // lastTransitionTime of a condition whose status stays the same; on error it resets host to base.
 func (r *PhysicalHostReconciler) saveBootClock(ctx context.Context, host, base *infrav1.PhysicalHost) error {
-	if err := r.Status().Patch(ctx, host, client.MergeFrom(base)); err != nil {
+	return r.saveRunStatus(ctx, host, base, client.MergeFrom(base))
+}
+
+// saveBootClockIfUnchanged is saveBootClock with a Conflict error when the host changed since it was read.
+func (r *PhysicalHostReconciler) saveBootClockIfUnchanged(ctx context.Context, host, base *infrav1.PhysicalHost) error {
+	return r.saveRunStatus(ctx, host, base, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+}
+
+func (r *PhysicalHostReconciler) saveRunStatus(ctx context.Context, host, base *infrav1.PhysicalHost, patch client.Patch) error {
+	if err := r.Status().Patch(ctx, host, patch); err != nil {
 		base.DeepCopyInto(host)
 		return err
 	}
