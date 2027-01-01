@@ -415,14 +415,14 @@ func (r *Beskar7MachineReconciler) reconcileNormal(ctx context.Context, logger l
 			"PhysicalHostPool %q does not exist or does not grant this namespace", b7machine.Spec.PoolRef)
 		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
-	if errors.Is(err, errPoolHostMissing) {
-		// Not terminal: the host comes back when its namespace is moved too, and
-		// the host watch then re-enqueues the machine.
+	if errors.Is(err, errProviderIDHostMissing) {
+		// Not terminal: the host can come back, for example when a pool host's
+		// namespace is moved too, and the host watch then re-enqueues the machine.
 		logger.Info("The PhysicalHost named by providerID is not found, waiting for it",
 			"providerID", b7machine.Spec.ProviderID)
 		setFalse(b7machine, infrav1.PhysicalHostAssociatedCondition, infrav1.WaitingForPhysicalHostReason,
-			"PhysicalHost %s is not found or not claimed by this machine; a machine claiming through a pool "+
-				"never claims a second host once it has a providerID", b7machine.Spec.ProviderID)
+			"PhysicalHost %s is not found or not claimed by this machine; a machine never claims a second host "+
+				"once it has a providerID", b7machine.Spec.ProviderID)
 		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 	if err != nil {
@@ -505,9 +505,9 @@ var errInvalidHostSelector = errors.New("invalid hostSelector")
 // errPoolNotAvailable marks a machine whose poolRef cannot be used for a new claim.
 var errPoolNotAvailable = errors.New("PhysicalHostPool not available")
 
-// errPoolHostMissing marks a pool machine whose providerID names a host it no
-// longer finds, for example after clusterctl move before the host namespace moved.
-var errPoolHostMissing = errors.New("the PhysicalHost named by providerID is not found")
+// errProviderIDHostMissing marks a machine whose providerID names a host it no longer finds: its PhysicalHost was
+// deleted, or clusterctl move has not brought a pool host's namespace yet.
+var errProviderIDHostMissing = errors.New("the PhysicalHost named by providerID is not found")
 
 // getRedfishClientForHost creates a Redfish client for the given PhysicalHost.
 //

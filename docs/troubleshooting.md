@@ -932,9 +932,9 @@ A machine that already holds a host keeps the digest it pinned when you change t
 |---|---|
 | The host reads `Off` | The host is released at once. This is the usual case; the wait is as long as the OS takes to shut down. |
 | The host is still on 90 seconds after the request | `ForcePowerOff` is sent once (log: `Released host did not act on the graceful shutdown; forcing it off`) and the host is released. |
-| The BMC cannot be reached, or refuses `ForcePowerOff` | Retried every 5 seconds. 30 seconds after the 90 the host is released anyway (log: `Could not confirm the released host is off in time; releasing it anyway`). The host may still be on: power it off out-of-band. |
+| The BMC cannot be reached, or refuses `ForcePowerOff` | Retried every 5 seconds. 30 seconds after the 90 the BMC is asked one last time and the host is released anyway (log: `Could not confirm the released host is off in time; releasing it anyway`). The host may still be on: power it off out-of-band. |
 
-**Solution:** none is needed. If the BMC is permanently unreachable, skip the wait with the [force-release annotation](state-management.md#force-release) before deleting the machine. A machine that was deleted while `Inspecting`, `Deploying` or in `Error` is forced off and released at once and never waits.
+**Solution:** none is needed. If the BMC is permanently unreachable, skip the wait with the [force-release annotation](state-management.md#force-release) before deleting the machine. A machine that was deleted while `Inspecting`, `Deploying` or in `Error` is forced off and released at once. The one exception is a host that Beskar7 is just powering on into its installed OS, which is released after that.
 
 ## Getting Help
 
