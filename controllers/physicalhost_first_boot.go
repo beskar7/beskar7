@@ -26,6 +26,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/stmcginnis/gofish/schemas"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -66,6 +67,13 @@ func installedOSBootStarted(host *infrav1.PhysicalHost) bool {
 // installedOSBootPending reports whether the host waits for Beskar7 to power it on into its installed OS.
 func installedOSBootPending(host *infrav1.PhysicalHost) bool {
 	return installedOSBootStarted(host) && host.Status.State == infrav1.StateDeploying
+}
+
+// installedOSPowerOnPending reports whether Beskar7 may be powering the host on into its installed OS right now:
+// BootingInstalledOS is saved before the power-on and replaced after it. A host released meanwhile would come on
+// while it is free for the next machine.
+func installedOSPowerOnPending(host *infrav1.PhysicalHost) bool {
+	return conditions.GetReason(host, infrav1.InstalledOSBootedCondition) == infrav1.BootingInstalledOSReason
 }
 
 // startInstalledOSBoot keeps the reported host Deploying until its first boot and cuts the token on every pass.
@@ -169,6 +177,9 @@ func (r *PhysicalHostReconciler) waitForInspectorPowerOff(ctx context.Context, p
 // powerOnInstalledOS clears the boot override and saves BootingInstalledOS before the power-on, so a restart never
 // forces the booting OS off. A BMC that refuses the clear, as sushy-tools always does, does not stop the boot: at worst
 // the host tries PXE first, and /boot refuses a host whose report is applied.
+//
+// The save fails if the host changed since it was read. So a host released meanwhile is not powered on, and one marked
+// BootingInstalledOS is not released before it is on (reconcileDelete of the Beskar7Machine).
 func (r *PhysicalHostReconciler) powerOnInstalledOS(ctx context.Context, pass hostRunPass) (ctrl.Result, error) {
 	host := pass.Host
 	if err := pass.Redfish.ClearBootSourceOverride(ctx); err != nil {
@@ -185,7 +196,11 @@ func (r *PhysicalHostReconciler) powerOnInstalledOS(ctx context.Context, pass ho
 
 	base := host.DeepCopy()
 	setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.BootingInstalledOSReason, bootingInstalledOSMessage)
-	if err := r.saveBootClock(ctx, host, base); err != nil {
+	if err := r.saveBootClockIfUnchanged(ctx, host, base); err != nil {
+		if apierrors.IsConflict(err) {
+			pass.Logger.Info("The host changed since it was read; not powering it on in this pass", "run", pass.Run)
+			return ctrl.Result{RequeueAfter: requeueShortly}, nil
+		}
 		return ctrl.Result{}, fmt.Errorf("save the start of the %s: %w", pass.Run, err)
 	}
 	on, err := installedOSHostIsOn(ctx, pass)
