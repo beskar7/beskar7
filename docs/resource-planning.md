@@ -87,11 +87,11 @@ args:
 - --watch-namespaces=
 ```
 
-Other flags: `--bmc-proxy` (Helm: `bmcProxy`; the one `http(s)://` proxy every BMC connection goes through, empty means direct; see [Reaching BMCs through a proxy](security/configuration.md#reaching-bmcs-through-a-proxy)), `--controllers` (`all` by default; `none` runs a callback-only instance, see [iPXE setup](ipxe-setup.md)), `--bootstrap-url-base`, `--inspection-port` and `--metrics-bind-address`.
+Other flags: `--bmc-proxy` (Helm: `bmcProxy`; the one `http(s)://` proxy every BMC connection goes through, empty means direct; see [Reaching BMCs through a proxy](security/configuration.md#reaching-bmcs-through-a-proxy)), `--controllers` (`all` by default; `none` runs a callback-only instance, see [iPXE setup](ipxe-setup.md)), `--pci-label-configmap` (Helm: `pciLabels.deviceNames`; `<namespace>/<name>` of the PCI device name ConfigMap, empty disables the PCI label reconciler; see [PCI device labels](physicalhost.md#pci-device-labels)), `--bootstrap-url-base`, `--inspection-port` and `--metrics-bind-address`.
 
 From v0.17.0, `--max-concurrent-host-inspections` caps the onboarding runs in progress at once, so registering many hosts together does not boot them all into the inspector together (see [Onboarding cap](physicalhost.md#onboarding-cap)).
 
-`--max-concurrent-reconciles` sets the worker count of the `Beskar7Machine`, `Beskar7Cluster`, `PhysicalHost`, `PhysicalHostPool` (with `--enable-host-pools`) and Node providerID controllers (default `1`, matching controller-runtime). There is no `--reconciliation-interval` flag; per-resource requeue intervals are encoded in the controllers (steady-state `PhysicalHost` resync is 5 minutes).
+`--max-concurrent-reconciles` sets the worker count of the `Beskar7Machine`, `Beskar7Cluster`, `PhysicalHost`, `PhysicalHostPool` (with `--enable-host-pools`), `PhysicalHostPCILabelReconciler` and Node providerID controllers (default `1`, matching controller-runtime). There is no `--reconciliation-interval` flag; per-resource requeue intervals are encoded in the controllers (steady-state `PhysicalHost` resync is 5 minutes).
 
 The single-worker default is adequate for small fleets. Raise it when the 5-minute resync cannot keep up with your host count, or, more commonly, when unreachable BMCs burning 30s timeouts would otherwise block reconciles for healthy hosts.
 

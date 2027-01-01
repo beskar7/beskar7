@@ -1,0 +1,8 @@
+# label<TAB>case-insensitive ERE matched against the pci.ids device name
+# !vendorID-deviceID lines exclude NVSwitches and other non-GPU functions before matching.
+!10de-1af1
+!10de-22a3
+nvidia-v100	tesla v100s?([^0-9a-z]|$)
+nvidia-t4	tesla t4([^0-9a-z]|$)
+nvidia-a100	(^|[^a-z0-9])a100x?([^a-z0-9]|$)
+nvidia-h100	(^|[^a-z0-9])h100([^a-z0-9]|$)

@@ -117,6 +117,12 @@ sync-chart-crds:
 # Use this instead of plain `make manifests` when the chart is in scope.
 manifests-and-sync: manifests sync-chart-crds
 
+# Refresh the chart bundled PCI device list and kustomize ConfigMap from pci.ids.
+# Reads /usr/share/hwdata/pci.ids by default; pass PCI_IDS_ARGS=--url to fetch upstream.
+PCI_IDS_ARGS ?=
+sync-chart-cm-devices:
+	hack/scripts/sync-pci-device-names.sh $(PCI_IDS_ARGS)
+
 # Run tests
 # The envtest suites need the real CAPI CRDs (Cluster, Machine, ClusterClass, and for the
 # kubeadm templates MachineDeployment and the kubeadm kinds) at the version
@@ -245,4 +251,4 @@ clusterctl-override: release-manifests
 	@echo "clusterctl local repository: $(CLUSTERCTL_OVERRIDES)/infrastructure-beskar7/$(VERSION)"
 	@echo "install with: clusterctl init --infrastructure beskar7:$(VERSION)  (provider 'beskar7' must be in your clusterctl config, see docs/installation.md)"
 
-.PHONY: build third-party-licenses build-mock-redfish build-mock-inspector generate manifests test lint docker-build docker-build-mock-redfish docker-build-mock-inspector docker-push deploy install-controller-gen install-golangci-lint install uninstall undeploy rbac crd webhook release-manifests clusterctl-override sync-chart-crds manifests-and-sync smoke smoke-teardown
+.PHONY: build third-party-licenses build-mock-redfish build-mock-inspector generate manifests test lint docker-build docker-build-mock-redfish docker-build-mock-inspector docker-push deploy install-controller-gen install-golangci-lint install uninstall undeploy rbac crd webhook release-manifests clusterctl-override sync-chart-crds manifests-and-sync sync-chart-cm-devices smoke smoke-teardown

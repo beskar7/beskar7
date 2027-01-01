@@ -1,0 +1,20 @@
+{{- $deviceNames := .Files.Get "files/pci-device-names.yaml" | fromYaml | default dict }}
+{{- $override := (.Values.pciLabels | default dict).deviceNames }}
+{{- if kindIs "map" $override }}
+  {{- $deviceNames = $override }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "beskar7.fullname" . }}-pci-device-names
+  namespace: {{ include "beskar7.namespace" . }}
+  labels:
+    {{- include "beskar7.labels" . | nindent 4 }}
+{{- if $deviceNames }}
+data:
+{{- range $key, $value := $deviceNames }}
+  {{ $key | quote }}: {{ $value | quote }}
+{{- end }}
+{{- else }}
+data: {}
+{{- end }}

@@ -1,9 +1,9 @@
 # Leader-election Role + RoleBinding in the operator's own namespace.
 #
 # Even when --watch-namespaces narrows the cache to user-data namespaces,
-# the leader-election lease lives where the operator runs (capb7-system
-# by default). Operator-side Event creation is in the same namespace for
-# the same reason.
+# the leader-election lease and the default PCI label ConfigMap live where the
+# operator runs (capb7-system by default). Operator-side Event creation is in
+# the same namespace for the same reason.
 #
 # Mirrors the chart's "manager-leaderelection" Role when
 # .Values.watchNamespaces is non-empty (charts/beskar7/templates/rbac.yaml).
@@ -14,6 +14,14 @@ metadata:
   name: manager-leaderelection-role
   namespace: capb7-system
 rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - coordination.k8s.io
   resources:

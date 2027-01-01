@@ -25,7 +25,9 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta/testrestmapper"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
@@ -359,6 +361,106 @@ func TestResolveWatchNamespaces(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParsePCILabelConfigMap(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		want    types.NamespacedName
+		wantErr string
+	}{
+		{name: "empty disables the controller"},
+		{name: "whitespace disables the controller", in: "  "},
+		{
+			name: "default",
+			in:   defaultPCILabelConfigMap,
+			want: types.NamespacedName{Namespace: "capb7-system", Name: "capb7-pci-device-names"},
+		},
+		{
+			name: "custom",
+			in:   " rack-1/gpu-names ",
+			want: types.NamespacedName{Namespace: "rack-1", Name: "gpu-names"},
+		},
+		{name: "missing slash", in: "capb7-system", wantErr: "expected <namespace>/<name>"},
+		{name: "extra slash", in: "a/b/c", wantErr: "expected <namespace>/<name>"},
+		{name: "empty namespace", in: "/gpu-names", wantErr: "expected <namespace>/<name>"},
+		{name: "empty name", in: "capb7-system/", wantErr: "expected <namespace>/<name>"},
+		{name: "uppercase namespace", in: "System/gpu-names", wantErr: "invalid --pci-label-configmap namespace"},
+		{name: "name with underscore", in: "capb7-system/gpu_names", wantErr: "invalid --pci-label-configmap name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parsePCILabelConfigMap(tc.in)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestManagerConfigCacheOptions(t *testing.T) {
+	capb7ConfigMap := types.NamespacedName{Namespace: "capb7-system", Name: "capb7-pci-device-names"}
+	cases := []struct {
+		name             string
+		cfg              managerConfig
+		wantDefault      map[string]cache.Config
+		wantConfigMapNSs map[string]cache.Config
+	}{
+		{
+			name: "watch all leaves the cache unscoped",
+			cfg:  managerConfig{controllers: controllersAll, pciLabelConfigMap: capb7ConfigMap},
+		},
+		{
+			name:        "watched namespaces without PCI labels",
+			cfg:         managerConfig{controllers: controllersAll, watchNamespaces: []string{"tenant-a"}},
+			wantDefault: map[string]cache.Config{"tenant-a": {}},
+		},
+		{
+			name:        "the PCI ConfigMap namespace is added outside the watched namespaces",
+			cfg:         managerConfig{controllers: controllersAll, watchNamespaces: []string{"tenant-a"}, pciLabelConfigMap: capb7ConfigMap},
+			wantDefault: map[string]cache.Config{"tenant-a": {}},
+			wantConfigMapNSs: map[string]cache.Config{
+				"capb7-system": {},
+				"tenant-a":     {},
+			},
+		},
+		{
+			name: "callback-only ignores the PCI ConfigMap",
+			cfg: managerConfig{
+				controllers:       controllersNone,
+				watchNamespaces:   []string{"tenant-a"},
+				pciLabelConfigMap: capb7ConfigMap,
+			},
+			wantDefault: map[string]cache.Config{"tenant-a": {}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.cfg.cacheOptions()
+			if !reflect.DeepEqual(got.DefaultNamespaces, tc.wantDefault) {
+				t.Fatalf("DefaultNamespaces = %v, want %v", got.DefaultNamespaces, tc.wantDefault)
+			}
+			var gotConfigMapNSs map[string]cache.Config
+			for object, byObject := range got.ByObject {
+				if _, ok := object.(*corev1.ConfigMap); ok {
+					gotConfigMapNSs = byObject.Namespaces
+				}
+			}
+			if !reflect.DeepEqual(gotConfigMapNSs, tc.wantConfigMapNSs) {
+				t.Fatalf("ConfigMap ByObject namespaces = %v, want %v", gotConfigMapNSs, tc.wantConfigMapNSs)
 			}
 		})
 	}

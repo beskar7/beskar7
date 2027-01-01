@@ -45,6 +45,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -376,6 +377,29 @@ func TestSetupManager(t *testing.T) {
 		}
 		if n := mgr.controllerCount(); n != 5 {
 			t.Fatalf("all mode registered %d controllers, want 5 (the four and PhysicalHostPool)", n)
+		}
+		startManager(t, mgr)
+	})
+
+	t.Run("all with --pci-label-configmap also registers the PCI label controller", func(t *testing.T) {
+		cfg := baseConfig(freePort(t))
+		cfg.controllers = controllersAll
+		cfg.pciLabelConfigMap = types.NamespacedName{
+			Namespace: "capb7-system",
+			Name:      "capb7-pci-device-names",
+		}
+		cfg.maxConcurrentReconciles = 3
+		mgr := newManager(t, "0", cfg)
+
+		if err := setupManager(mgr, cfg); err != nil {
+			t.Fatalf("setupManager: %v", err)
+		}
+		if n := mgr.controllerCount(); n != 5 {
+			t.Fatalf("all mode registered %d controllers, want 5 (the four and the PCI label controller)", n)
+		}
+		workers := mgr.workersByController(t)
+		if got := workers["physicalhost-pcilabels"]; got != 3 {
+			t.Fatalf("PCI label controller runs %d workers, want 3: %v", got, workers)
 		}
 		startManager(t, mgr)
 	})

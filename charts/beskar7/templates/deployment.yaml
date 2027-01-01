@@ -50,6 +50,7 @@ spec:
         {{- with .Values.watchNamespaces }}
         - --watch-namespaces={{ join "," . }}
         {{- end }}
+        - --pci-label-configmap={{ include "beskar7.namespace" . }}/{{ include "beskar7.fullname" . }}-pci-device-names
         {{- with .Values.bmcProxy }}
         - {{ printf "--bmc-proxy=%s" . | quote }}
         {{- end }}

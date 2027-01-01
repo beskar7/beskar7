@@ -149,9 +149,9 @@ subjects:
 #
 # All of this is bound to the manager's single ServiceAccount.
 #
-# Leader-election + operator-side events in the operator's own namespace.
-# Separate from the per-watched-namespace Roles below because the lease
-# always lives where the operator runs, independent of where user CRs live.
+# Leader-election, operator-side events and the PCI label ConfigMap in the
+# operator's own namespace. Separate from the per-watched-namespace Roles below
+# because the lease and default ConfigMap live where the operator runs.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -160,6 +160,14 @@ metadata:
   labels:
     {{- include "beskar7.labels" . | nindent 4 }}
 rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - coordination.k8s.io
   resources:
