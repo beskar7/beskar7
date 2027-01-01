@@ -280,10 +280,10 @@ func ipAddressClaimReason(claim *ipamv1.IPAddressClaim) string {
 // releaseIPAddresses gives the addresses of a deleted machine back to their
 // pools, or keeps them reserved when a host may still use them (ipAddressInUse):
 // the old OS would go on using them, next to the machine that gets them next.
-// host is the host the machine releases, nil if it holds none, and hostOff says
-// whether it is known to be off.
+// host is the host this pass released, nil if it released none.
 //
-// It runs before the machine's finalizer is removed, and an error keeps the
+// It runs after the host is released, since until then the host can still be
+// powered on, and before the machine's finalizer is removed. An error keeps the
 // finalizer. Kubernetes deletes a claim together with its owner, so a claim that
 // is to stay must have lost its owner reference by then.
 func (r *Beskar7MachineReconciler) releaseIPAddresses(
@@ -291,7 +291,6 @@ func (r *Beskar7MachineReconciler) releaseIPAddresses(
 	logger logr.Logger,
 	b7machine *infrav1.Beskar7Machine,
 	host *infrav1.PhysicalHost,
-	hostOff bool,
 ) (err error) {
 	if b7machine.Spec.NetworkData == nil {
 		return nil
@@ -320,7 +319,7 @@ func (r *Beskar7MachineReconciler) releaseIPAddresses(
 			continue
 		}
 		usedBy := ipAddressHost(b7machine, claim)
-		if ipAddressInUse(usedBy, host, hostOff) {
+		if ipAddressInUse(usedBy, b7machine.Annotations[ReleasedHostOffAnnotation]) {
 			if err := r.keepIPAddress(ctx, logger, b7machine, host, claim, usedBy); err != nil {
 				return err
 			}
@@ -344,14 +343,11 @@ func ipAddressHost(b7machine *infrav1.Beskar7Machine, claim *ipamv1.IPAddressCla
 }
 
 // ipAddressInUse reports whether an address may still be used by usedBy, the
-// host that got it. Only a host that is known to be off, and is that very host,
-// says no. The machine can hold another one: when its host object is deleted, it
-// claims the next.
-func ipAddressInUse(usedBy string, host *infrav1.PhysicalHost, hostOff bool) bool {
-	if host == nil {
-		return usedBy != ""
-	}
-	return !hostOff || (usedBy != "" && usedBy != client.ObjectKeyFromObject(host).String())
+// host that got it, if any. Only when that very host was released, and is known
+// to be off, it is not. Without that, for example when the controller stopped in
+// between, the address stays reserved.
+func ipAddressInUse(usedBy, releasedOff string) bool {
+	return usedBy != "" && usedBy != releasedOff
 }
 
 // keepIPAddress makes claim outlive the machine and says so. usedBy is the host
@@ -364,13 +360,8 @@ func (r *Beskar7MachineReconciler) keepIPAddress(
 	claim *ipamv1.IPAddressClaim,
 	usedBy string,
 ) error {
-	if host != nil {
-		released := client.ObjectKeyFromObject(host).String()
-		if usedBy == "" {
-			usedBy = released
-		} else if usedBy != released {
-			host = nil // the event is not about this host
-		}
+	if host != nil && usedBy != client.ObjectKeyFromObject(host).String() {
+		host = nil // the event is not about this host
 	}
 
 	base := claim.DeepCopy()

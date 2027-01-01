@@ -93,6 +93,12 @@ const (
 	// it carries the grace period across a manager restart.
 	ReleasePowerOffRequestedAnnotation = "infrastructure.cluster.x-k8s.io/release-power-off-requested-at"
 
+	// ReleasedHostOffAnnotation is set by the controller on a Beskar7Machine being
+	// deleted, to the <namespace>/<name> of the PhysicalHost it has just released
+	// and knows to be off. The machine's IP addresses go back to their pools only
+	// after that, and a pass that has to repeat it finds no host to ask any more.
+	ReleasedHostOffAnnotation = "infrastructure.cluster.x-k8s.io/released-host-off"
+
 	// releaseShutdownGrace is how long a released host gets to reach Off after
 	// the BMC accepted its graceful shutdown. A host released soon after it
 	// booted its OS can lose the request: the guest is not handling ACPI yet,

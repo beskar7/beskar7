@@ -21,6 +21,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -502,6 +503,66 @@ var _ = Describe("IP addresses of spec.networkData", func() {
 			Expect(machineGone()).To(BeTrue())
 		})
 
+		It("gives the addresses back when the host never got them, although its BMC does not answer", func() {
+			newHost(infrav1.StateInspecting, true)
+			newMachine(networkData("node"), "")
+			newClaim("node", b7m)
+			factory = failingBMC(errors.New("connection refused"))
+			deleteMachine()
+
+			_, err := reconcileWith(k8sClient)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(claimGone("node")).To(BeTrue(), "it still runs the inspector, without the machine's network data")
+			Expect(machineGone()).To(BeTrue())
+			Expect(recorder.events).To(BeEmpty())
+		})
+
+		It("keeps the addresses when a first boot that never finished can still power the host on", func() {
+			provisioned(infrav1.StateDeploying)
+			host := getPhysicalHost(client.ObjectKey{Namespace: ns.Name, Name: hostName})
+			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.BootingInstalledOSReason, bootingInstalledOSMessage)
+			Expect(k8sClient.Status().Update(ctx, host)).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(b7m), b7m)).To(Succeed())
+			b7m.DeletionTimestamp = ptr.To(metav1.NewTime(time.Now().Add(-releaseShutdownGrace - releaseForceOffWindow)))
+
+			_, err := reconcilerWith(k8sClient).reconcileDelete(ctx, ctrl.Log, b7m)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mockRf.ForcePowerOffCalled).To(BeTrue())
+			Expect(consumer()).To(BeNil())
+			expectKept("node")
+		})
+
+		It("keeps the addresses until the release of the host is saved, because until then the host can be powered on", func() {
+			provisioned(infrav1.StateDeploying)
+			deleteMachine()
+			base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			changed := interceptor.NewClient(base, interceptor.Funcs{
+				Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					if _, ok := obj.(*infrav1.PhysicalHost); ok {
+						return apierrors.NewConflict(infrav1.GroupVersion.WithResource("physicalhosts").GroupResource(), obj.GetName(),
+							errors.New("the host changed"))
+					}
+					return cl.Patch(ctx, obj, patch, opts...)
+				},
+			})
+
+			result, err := reconcileWith(changed)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(requeueShortly))
+			Expect(mockRf.ForcePowerOffCalled).To(BeTrue())
+			Expect(consumer()).NotTo(BeNil())
+			Expect(getClaim("node").DeletionTimestamp).To(BeNil())
+			Expect(getClaim("node").OwnerReferences).NotTo(BeEmpty())
+
+			_, err = reconcileWith(k8sClient)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(machineGone()).To(BeTrue())
+			Expect(claimGone("node")).To(BeTrue())
+			Expect(claimGone("storage")).To(BeTrue())
+		})
+
 		DescribeTable("keeps the addresses when the host may still be on",
 			func(state string, breakIt func()) {
 				provisioned(state)
@@ -667,7 +728,7 @@ var _ = Describe("IP addresses of spec.networkData", func() {
 			})
 		})
 
-		It("keeps the finalizer and the host while a claim cannot be made to stay", func() {
+		It("keeps the finalizer while a claim cannot be made to stay", func() {
 			provisioned(infrav1.StateReady)
 			factory = failingBMC(errors.New("connection refused"))
 			deleteMachine()
@@ -688,7 +749,6 @@ var _ = Describe("IP addresses of spec.networkData", func() {
 			cond := infraReady()
 			Expect(cond.Reason).To(Equal(infrav1.ReleaseIPAddressFailedReason))
 			Expect(cond.Message).To(ContainSubstring("keeping IPAddressClaim ip-machine-storage"), "else nothing says why the machine stays")
-			Expect(consumer()).NotTo(BeNil(), "a pass that repeats this must find the host again")
 
 			_, err = reconcileWith(k8sClient)
 			Expect(err).NotTo(HaveOccurred())
@@ -696,6 +756,31 @@ var _ = Describe("IP addresses of spec.networkData", func() {
 			expectKept("node")
 			expectKept("storage")
 			Expect(recorder.events).To(HaveLen(2), "one event per claim, not one per pass")
+		})
+
+		It("gives an address back after a failed attempt, although the host is released by then", func() {
+			provisioned(infrav1.StateDeploying)
+			deleteMachine()
+			base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			failing := interceptor.NewClient(base, interceptor.Funcs{
+				Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					return apierrors.NewServiceUnavailable("api server unavailable")
+				},
+			})
+
+			_, err = reconcileWith(failing)
+			Expect(err).To(MatchError(ContainSubstring("deleting IPAddressClaim ip-machine-node")))
+			Expect(machineGone()).To(BeFalse())
+			Expect(consumer()).To(BeNil())
+			Expect(getClaim("node").DeletionTimestamp).To(BeNil())
+
+			_, err = reconcileWith(k8sClient)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(machineGone()).To(BeTrue())
+			Expect(claimGone("node")).To(BeTrue(), "the host was off when it was released")
+			Expect(claimGone("storage")).To(BeTrue())
+			Expect(recorder.events).To(BeEmpty())
 		})
 
 		It("leaves another machine's claim alone", func() {

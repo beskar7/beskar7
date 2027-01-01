@@ -557,9 +557,9 @@ func (r *Beskar7MachineReconciler) noClaimableHostNote(
 //  2. Best-effort Redfish cleanup: ClearBootSourceOverride and a power-off,
 //     which for a graceful one is confirmed before the host is released
 //     (releaseHostPower).
-//  3. Give the IP addresses of spec.networkData back, or keep them reserved when
+//  3. Patch ConsumerRef = nil on the PhysicalHost spec.
+//  4. Give the IP addresses of spec.networkData back, or keep them reserved when
 //     the host may still be on (releaseIPAddresses).
-//  4. Patch ConsumerRef = nil on the PhysicalHost spec.
 //  5. Remove the Beskar7Machine finalizer.
 //
 // Release keys off ConsumerRef ownership, NOT ProviderID. ProviderID is only set
@@ -616,11 +616,6 @@ func (r *Beskar7MachineReconciler) reconcileDelete(ctx context.Context, logger l
 					return ctrl.Result{RequeueAfter: wait}, nil
 				}
 			}
-			// Before the host is released: a pass that has to repeat this finds
-			// the host again, and so still knows whether it is off.
-			if err := r.releaseIPAddresses(ctx, logger, b7machine, host, hostOff); err != nil {
-				return ctrl.Result{}, err
-			}
 			// Always clear ConsumerRef, and the pool it was claimed through, on the host spec.
 			base := host.DeepCopy()
 			host.Spec.ConsumerRef = nil
@@ -634,9 +629,16 @@ func (r *Beskar7MachineReconciler) reconcileDelete(ctx context.Context, logger l
 			}
 			r.booted.Delete(host.UID)
 			logger.Info("Released PhysicalHost", "host", host.Name)
+			// The patch above fails if the host changed since this pass read it, so
+			// nothing has powered it on since. A first boot that never finished still
+			// can.
+			if hostOff && !installedOSPowerOnPending(host) && b7machine.Spec.NetworkData != nil {
+				metav1.SetMetaDataAnnotation(&b7machine.ObjectMeta, ReleasedHostOffAnnotation, client.ObjectKeyFromObject(host).String())
+			}
 		}
-	} else if !movingAway {
-		if err := r.releaseIPAddresses(ctx, logger, b7machine, nil, false); err != nil {
+	}
+	if !movingAway {
+		if err := r.releaseIPAddresses(ctx, logger, b7machine, host); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
