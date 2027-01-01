@@ -230,8 +230,8 @@ The reconciler runs through these phases. Each phase corresponds to a state of t
 
 When someone deletes the `PhysicalHost` of a machine that has a `ProviderID`, the server keeps running. The machine waits for that host with `PhysicalHostAssociated=False`, `WaitingForPhysicalHost`, and claims no other one. You can do one of two things:
 
-- **Bring the host back.** Create the `PhysicalHost` again with the same name and its `spec.consumerRef`, for example from a [backup](deployment-best-practices.md#1-backup-and-recovery). A host claimed through a pool also needs its `spec.consumerPool`. The host is then `Ready` again, and its server is not restarted. **Without the `consumerRef` it counts as a free host**: another machine can claim it, or [cleaning](physicalhost.md#disk-cleaning-on-release) can wipe its disks, while the old node still runs.
-- **Give up on the host.** Delete the machine, and power off the server yourself. The controller cannot do it, since it reaches the BMC only through the `PhysicalHost`.
+- **Bring the host back.** Create the `PhysicalHost` again with the same name and its `spec.consumerRef`, for example from a [backup](deployment-best-practices.md#1-backup-and-recovery). A host claimed through a pool also needs its `spec.consumerPool`. The host is then `Ready` again, and its server is not restarted. Without the `consumerRef` the host stays out of use, with `HostAvailable=False`, `HostClaimLost`, until you set the `consumerRef` or delete the machine. **In `v0.17.0` and earlier such a host counts as free**: another machine can claim it, or [cleaning](physicalhost.md#disk-cleaning-on-release) can wipe its disks, while the old node still runs.
+- **Give up on the host.** Delete the machine, and power off the server yourself. The controller cannot do it, since it reaches the BMC only through the `PhysicalHost`. It does not do it either when the `PhysicalHost` is back without its `consumerRef`: the host is free as soon as the machine is deleted, and the old node runs until you power it off or the host is used again.
 
 ## Conditions
 

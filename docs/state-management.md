@@ -75,6 +75,7 @@ The legacy `Claimed`, `Provisioning`, `Provisioned`, `Deprovisioning` strings fr
 |---|---|---|---|
 | (no state) | `Available` | First successful Redfish reconcile, no `ConsumerRef`. | `physicalhost_controller.go:reconcileNormal` |
 | (no state) | `Cleaning` | No `ConsumerRef` and `spec.cleaning.mode: Metadata`: a new host, or one moved by `clusterctl move`, which drops `status`. Before the BMC is tried. | `physicalhost_cleaning.go:startCleaningOnRelease` |
+| any state but `Cleaning` and `Onboarding` | (no state) | No `ConsumerRef`, but a provisioned `Beskar7Machine` that is not being deleted names the host in its `providerID`: the `PhysicalHost` was deleted and created again without its claim, or the claim was removed by hand. `HostAvailable` is `False (HostClaimLost)`, and the BMC is not contacted. | `physicalhost_lost_claim.go:holdHostWithLostClaim` |
 | `Available` | `InUse` | A Beskar7Machine writes `Spec.ConsumerRef`. | `beskar7machine_host.go:findAndClaimOrGetAssociatedHost` |
 | `InUse` | `Inspecting` | Beskar7Machine writes `inspection-request: inspect` annotation. It is applied only to a host that is `InUse`; on a host in any other state it is removed and nothing changes, so a duplicate never takes an `Inspecting` or `Deploying` host back to the start of its run. A host that went to `Error` about its BMC just after the machine booted it drops the request, and the machine sends it again once the host is back `InUse`; an inspection report that arrived meanwhile is kept (`InspectionPhase` stays `Complete`). | `beskar7machine_inspection.go:triggerInspection`, `physicalhost_callbacks.go:applyInspectionRequest` |
 | `Inspecting` | `Deploying` | PhysicalHost controller consumes the inspection-result ConfigMap, validates the report, and advances the phase. Beskar7Machine then drives the state forward via `inspection-request: inspect-complete`. | `physicalhost_callbacks.go:applyInspectionResultAnnotation`, `beskar7machine_inspection.go:validateInspectionReport` |
@@ -224,7 +225,7 @@ kubectl patch physicalhost <name> --type=merge -p '{"metadata":{"finalizers":[]}
 `kubectl describe physicalhost <name>` shows the conditions list — native `metav1.Condition`, no `severity` field, every condition (including `True`) carries a `reason`. Key types:
 
 - `RedfishConnectionReady` — BMC connectivity. True reason `RedfishConnected`; `False (BMCUnreachable)` while the BMC cannot be reached, the one `False` reason that clears by itself.
-- `HostAvailable` — no consumer holds the host. True reason `HostAvailable`; `False (HostClaimed)` while `spec.consumerRef` is set.
+- `HostAvailable` — no consumer holds the host. True reason `HostAvailable`; `False (HostClaimed)` while `spec.consumerRef` is set; `False (HostClaimLost)` while it is not set, but a provisioned `Beskar7Machine` still names the host in its `providerID`.
 - `HostInspected` — inspection report has been persisted. True reason `HostInspected`; `False (HostReleased)` when a host returns to `Available` after a run.
 
 Full reason lists: [PhysicalHost → Conditions](physicalhost.md#conditions).

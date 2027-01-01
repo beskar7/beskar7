@@ -595,8 +595,8 @@ var _ = Describe("PhysicalHostReconciler's Beskar7Machine watch", func() {
 		Expect(r.Beskar7MachineToPhysicalHost(ctx, notAMachine)).To(BeEmpty())
 	})
 
-	It("admits only Create-with-ProviderID and an Update that changes ProviderID", func() {
-		pred := beskar7MachineProviderIDLanded()
+	It("admits only a Create with a ProviderID, an Update that changes it, and the deletion of a machine that has one", func() {
+		pred := beskar7MachineHostChanged()
 		withID := &infrav1.Beskar7Machine{Spec: infrav1.Beskar7MachineSpec{ProviderID: "b7://ns/host"}}
 		otherID := &infrav1.Beskar7Machine{Spec: infrav1.Beskar7MachineSpec{ProviderID: "b7://ns/other-host"}}
 		withoutID := &infrav1.Beskar7Machine{}
@@ -608,7 +608,16 @@ var _ = Describe("PhysicalHostReconciler's Beskar7Machine watch", func() {
 		Expect(pred.Update(event.UpdateEvent{ObjectOld: withID, ObjectNew: otherID})).To(BeTrue(), "ProviderID changed")
 		Expect(pred.Update(event.UpdateEvent{ObjectOld: withID, ObjectNew: withID})).To(BeFalse(), "no change: status churn or an unrelated spec edit")
 
-		Expect(pred.Delete(event.DeleteEvent{Object: withID})).To(BeFalse())
+		deleting := withID.DeepCopy()
+		deleting.DeletionTimestamp = ptr.To(metav1.Now())
+		Expect(pred.Update(event.UpdateEvent{ObjectOld: withID, ObjectNew: deleting})).To(BeTrue(), "deletion started")
+		Expect(pred.Update(event.UpdateEvent{ObjectOld: deleting, ObjectNew: deleting})).To(BeFalse(), "deletion already seen")
+		deletingWithoutID := deleting.DeepCopy()
+		deletingWithoutID.Spec.ProviderID = ""
+		Expect(pred.Update(event.UpdateEvent{ObjectOld: withoutID, ObjectNew: deletingWithoutID})).To(BeFalse())
+
+		Expect(pred.Delete(event.DeleteEvent{Object: withID})).To(BeTrue())
+		Expect(pred.Delete(event.DeleteEvent{Object: withoutID})).To(BeFalse())
 		Expect(pred.Generic(event.GenericEvent{Object: withID})).To(BeFalse())
 	})
 

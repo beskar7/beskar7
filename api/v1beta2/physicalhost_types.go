@@ -596,6 +596,12 @@ const (
 	// holds the host (Spec.ConsumerRef is set). The condition returns to True
 	// with HostAvailableReason once the claim is released.
 	HostClaimedReason string = "HostClaimed"
+	// HostClaimLostReason marks HostAvailable=False on a host without a
+	// consumer that a provisioned Beskar7Machine still names in its
+	// spec.providerID, for example a PhysicalHost deleted and created again
+	// without its spec.consumerRef. The host is neither claimed nor cleaned
+	// until the consumerRef is back or the machine is deleted.
+	HostClaimLostReason string = "HostClaimLost"
 	// HostCleaningReason marks HostAvailable=False while a released host is
 	// being cleaned (spec.cleaning.mode Metadata).
 	HostCleaningReason string = "HostCleaning"

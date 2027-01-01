@@ -191,6 +191,14 @@ or pools were turned off. Release proves the claim the same way (UID or
 `providerID`), so a forged claim naming the machine cannot take the place of its
 real host.
 
+**A host that lost its claim.** A `PhysicalHost` created again without its
+`consumerRef` is kept out of use while a provisioned machine still names it
+(`HostClaimLost`, see
+[When the host of a provisioned machine is gone](beskar7machine.md#when-the-host-of-a-provisioned-machine-is-gone)).
+A machine in another namespace counts only if its `poolRef` names a pool that has
+the host as a member and grants that namespace, so give a pool host its pool label
+when you create it again.
+
 **Deleting a pool** waits (finalizer) until no host in its `hostNamespaces` is
 claimed through it. A `consumerPool` left on a host without a `consumerRef` (for
 example after a dangling `consumerRef` was cleared by hand) does not count. A
