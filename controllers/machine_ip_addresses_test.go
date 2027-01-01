@@ -522,14 +522,16 @@ var _ = Describe("IP addresses of spec.networkData", func() {
 			host := getPhysicalHost(client.ObjectKey{Namespace: ns.Name, Name: hostName})
 			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.BootingInstalledOSReason, bootingInstalledOSMessage)
 			Expect(k8sClient.Status().Update(ctx, host)).To(Succeed())
-			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(b7m), b7m)).To(Succeed())
-			b7m.DeletionTimestamp = ptr.To(metav1.NewTime(time.Now().Add(-releaseShutdownGrace - releaseForceOffWindow)))
+			deleteMachine()
+			reconciler := reconcilerWith(k8sClient)
+			reconciler.firstBootWaits.Store(b7m.UID, time.Now().Add(-releaseShutdownGrace-releaseForceOffWindow))
 
-			_, err := reconcilerWith(k8sClient).reconcileDelete(ctx, ctrl.Log, b7m)
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(b7m)})
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mockRf.ForcePowerOffCalled).To(BeTrue())
 			Expect(consumer()).To(BeNil())
+			Expect(machineGone()).To(BeTrue())
 			expectKept("node")
 		})
 

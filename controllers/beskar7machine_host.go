@@ -412,14 +412,21 @@ func (r *Beskar7MachineReconciler) confirmReleasedHostOff(ctx context.Context, l
 // releaseWaitsForFirstBoot reports whether the release has to wait because the
 // PhysicalHost reconciler may be powering the host on into its installed OS: a
 // power-off sent now can reach the BMC before that power-on. The wait ends
-// releaseShutdownGrace + releaseForceOffWindow after the machine's deletion, so
-// a dead BMC, which holds the first boot up, does not hold the finalizer.
+// releaseShutdownGrace + releaseForceOffWindow after it began, so a dead BMC,
+// which holds the first boot up, does not hold the finalizer.
+//
+// It is not measured from the machine's deletion: a manager that was down for
+// longer than that would release the host in the same moment as its PhysicalHost
+// reconciler finishes the boot.
 //
 // host may come from a stale cache. The patch that releases it then conflicts,
 // since the power-on is only sent after its mark on the host is saved.
-func releaseWaitsForFirstBoot(b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost, now time.Time) bool {
-	return installedOSPowerOnPending(host) &&
-		now.Sub(b7machine.DeletionTimestamp.Time) < releaseShutdownGrace+releaseForceOffWindow
+func (r *Beskar7MachineReconciler) releaseWaitsForFirstBoot(b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost, now time.Time) bool {
+	if !installedOSPowerOnPending(host) {
+		return false
+	}
+	began, _ := r.firstBootWaits.LoadOrStore(b7machine.UID, now)
+	return now.Sub(began.(time.Time)) < releaseShutdownGrace+releaseForceOffWindow
 }
 
 // releasePowerOffRequestedAt returns the time ReleasePowerOffRequestedAnnotation
@@ -607,7 +614,7 @@ func (r *Beskar7MachineReconciler) reconcileDelete(ctx context.Context, logger l
 			hostOff := false
 			if b7machine.Annotations[ForceReleaseAnnotation] == "true" {
 				logger.Info("ForceReleaseAnnotation set; skipping Redfish power-off and boot-override clear")
-			} else if releaseWaitsForFirstBoot(b7machine, host, time.Now()) {
+			} else if r.releaseWaitsForFirstBoot(b7machine, host, time.Now()) {
 				logger.Info("The host is being powered on into its installed OS; releasing it after that", "host", host.Name)
 				return ctrl.Result{RequeueAfter: releasePowerPollInterval}, nil
 			} else {
@@ -643,6 +650,7 @@ func (r *Beskar7MachineReconciler) reconcileDelete(ctx context.Context, logger l
 		}
 	}
 	r.forgetClaim(b7machine)
+	r.firstBootWaits.Delete(b7machine.UID)
 
 	if controllerutil.RemoveFinalizer(b7machine, Beskar7MachineFinalizer) {
 		logger.Info("Removing finalizer")
