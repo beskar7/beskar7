@@ -8,6 +8,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- **A pool host that does not fit is really released (#577).** A machine that fails with `HardwareRequirementsNotMet` on a host
+  from a `PhysicalHostPool` gives the host back at once. That often failed when the host's status was written at the same
+  moment, and the host stayed claimed until the machine was deleted. It is now tried again.
 - **A released host does not come on again with its old OS (#573).** If a machine was deleted right when Beskar7 started
   the first boot of its installed OS, the host could be released first and powered on after that: free for the next
   machine, but running the OS of the deleted one, with its bootstrap data. Beskar7 now finishes the power-on first, then

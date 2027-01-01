@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
 	kerrors "k8s.io/apimachinery/pkg/util/errors"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -393,11 +394,28 @@ func (r *Beskar7MachineReconciler) failHardwareRequirements(ctx context.Context,
 	}
 	logger.Info("Releasing the pool host after the hardware mismatch", "host", host.Name, "pool", host.Spec.ConsumerPool)
 	r.releaseHostPower(ctx, logger, b7machine, host)
-	base := host.DeepCopy()
-	host.Spec.ConsumerRef = nil
-	host.Spec.ConsumerPool = ""
-	if err := r.Patch(ctx, host, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-		// Not retried: the machine is terminal now, and deleting it releases the host.
+	// A conflict is routine here: the host's own reconciler writes the host when
+	// the report lands. No later pass of the machine, which is terminal now, does
+	// this again.
+	conflicted := false
+	err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		if conflicted {
+			fresh := &infrav1.PhysicalHost{}
+			if err := r.liveReader().Get(ctx, client.ObjectKeyFromObject(host), fresh); err != nil {
+				return err
+			}
+			if !claimedThroughPool(fresh, b7machine) {
+				return nil
+			}
+			host = fresh
+		}
+		conflicted = true
+		base := host.DeepCopy()
+		host.Spec.ConsumerRef = nil
+		host.Spec.ConsumerPool = ""
+		return r.Patch(ctx, host, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	})
+	if client.IgnoreNotFound(err) != nil {
 		logger.Error(err, "Failed to release the pool host after the hardware mismatch; deleting the machine releases it", "host", host.Name)
 		return ctrl.Result{}, nil
 	}
