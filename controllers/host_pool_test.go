@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
+	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
 
 // Pool tests turn the switch on through the reconciler's HostPools field and claimReader.
@@ -129,9 +130,9 @@ func claimedThrough(host *infrav1.PhysicalHost, machineNamespace, machineName, p
 func newPoolTestClient(t *testing.T, objs ...client.Object) client.Client {
 	t.Helper()
 	return fake.NewClientBuilder().
-		WithScheme(newSchemeForTest(t)).
+		WithScheme(nodeProviderIDScheme(t)).
 		WithObjects(objs...).
-		WithStatusSubresource(&infrav1.PhysicalHost{}, &infrav1.PhysicalHostPool{}).
+		WithStatusSubresource(&infrav1.PhysicalHost{}, &infrav1.PhysicalHostPool{}, &infrav1.Beskar7Machine{}).
 		WithIndex(&infrav1.PhysicalHost{}, PhysicalHostStateIndex, func(obj client.Object) []string {
 			return []string{obj.(*infrav1.PhysicalHost).Status.State}
 		}).
@@ -741,7 +742,7 @@ func TestPoolStatusCountsAndRevokedClaims(t *testing.T) {
 	}
 }
 
-func TestHardwareMismatchReleasesPoolHost(t *testing.T) {
+func TestHardwareMismatchFailsTheMachineBeforeItsPoolHostIsReleased(t *testing.T) {
 	ctx := context.Background()
 	machine := testPoolMachine(poolTestMachine, poolTestTenantNamespace, poolTestPool)
 	machine.Spec.HardwareRequirements = &infrav1.HardwareRequirements{MinCPUCores: 64}
@@ -751,57 +752,151 @@ func TestHardwareMismatchReleasesPoolHost(t *testing.T) {
 	c := newPoolTestClient(t, append(poolTestNamespaces(), testPool(poolTestPool, ""), host, machine)...)
 	r := newPoolTestReconciler(c)
 
-	if _, err := r.validateInspectionReport(ctx, r.Log, machine, host); err != nil {
+	result, err := r.validateInspectionReport(ctx, r.Log, machine, host)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !isTerminallyFailed(machine) {
 		t.Fatal("machine not terminally failed on a hardware mismatch")
 	}
-	got := &infrav1.PhysicalHost{}
-	if err := c.Get(ctx, client.ObjectKeyFromObject(host), got); err != nil {
-		t.Fatal(err)
+	if result.RequeueAfter == 0 {
+		t.Fatal("no pass is asked for to release the host")
 	}
-	if got.Spec.ConsumerRef != nil || got.Spec.ConsumerPool != "" {
-		t.Fatalf("pool host still claimed after the mismatch: consumerRef=%+v consumerPool=%q", got.Spec.ConsumerRef, got.Spec.ConsumerPool)
+	if mustGetHost(t, c, poolTestHost).Spec.ConsumerRef == nil {
+		t.Fatal("the host was released before the failure was saved")
 	}
 }
 
-func TestHardwareMismatchReleasesPoolHostThatChangedMeanwhile(t *testing.T) {
-	ctx := context.Background()
+// mismatchedPoolMachine returns a machine that failed with reason and still
+// holds host, with everything Reconcile reads before it gets to the failure.
+func mismatchedPoolMachine(hostNamespace, reason string) (*infrav1.Beskar7Machine, *infrav1.PhysicalHost, []client.Object) {
+	cluster := &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "workload", Namespace: poolTestTenantNamespace}}
+	owner := &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		Name: "owner", Namespace: poolTestTenantNamespace, Labels: map[string]string{clusterv1.ClusterNameLabel: cluster.Name},
+	}}
 	machine := testPoolMachine(poolTestMachine, poolTestTenantNamespace, poolTestPool)
-	machine.Spec.HardwareRequirements = &infrav1.HardwareRequirements{MinCPUCores: 64}
-	host := claimedByMachine(testPoolHost(poolTestHost, poolTestHostNamespace, poolTestPool), machine)
+	machine.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine", Name: owner.Name, UID: "owner-uid",
+	}}
+	(&Beskar7MachineReconciler{}).markTerminalFailure(machine, reason, "insufficient CPU cores: found 8, required 64")
+	// Set already, or the first pass would only set it.
+	setFalse(machine, clusterv1.PausedCondition, clusterv1.NotPausedReason, "")
+
+	host := claimedByMachine(testPoolHost(poolTestHost, hostNamespace, poolTestPool), machine)
+	host.Spec.RedfishConnection = infrav1.RedfishConnection{
+		Address: "https://mock-redfish.example.invalid:8443", CredentialsSecretRef: "bmc-credentials",
+	}
 	host.Status.State = infrav1.StateInspecting
-	host.Status.InspectionReport = &infrav1.InspectionReport{CPUs: []infrav1.CPUInfo{{Cores: 8}}}
-	other := testPoolMachine("other", poolTestTenantNamespace, poolTestPool)
+	return machine, host, append(poolTestNamespaces(), testPool(poolTestPool, ""), cluster, owner, machine, host,
+		bmcCredentialsSecret(hostNamespace))
+}
+
+func TestFailedMachineReleasesItsMismatchedPoolHost(t *testing.T) {
+	ctx := context.Background()
+	timedOut := context.DeadlineExceeded
+	conflict := apierrors.NewConflict(infrav1.GroupVersion.WithResource("physicalhosts").GroupResource(), poolTestHost, errors.New("changed"))
 
 	for name, tt := range map[string]struct {
-		change       func(*infrav1.PhysicalHost)
-		wantConsumer string
+		reason        string
+		hostNamespace string
+		// patchErr is what the first write of the host returns.
+		patchErr  error
+		wantFirst error
+		wantHeld  bool
+		wantOff   int
 	}{
-		"the host's own reconciler wrote it":         {func(h *infrav1.PhysicalHost) { h.Annotations = map[string]string{"a": "b"} }, ""},
-		"another machine claimed it in the meantime": {func(h *infrav1.PhysicalHost) { claimedByMachine(h, other) }, "other"},
+		"a machine that is already failed":           {wantOff: 1},
+		"the release patch times out":                {patchErr: timedOut, wantFirst: timedOut, wantOff: 2},
+		"the release patch conflicts":                {patchErr: conflict, wantOff: 2},
+		"a host in the machine's own namespace":      {hostNamespace: poolTestTenantNamespace, wantHeld: true},
+		"a machine that failed for any other reason": {reason: infrav1.InspectionTimedOutReason, wantHeld: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			machine := machine.DeepCopy()
-			c := newPoolTestClient(t, append(poolTestNamespaces(), testPool(poolTestPool, ""), host.DeepCopy(), machine)...)
-			seen, changed := mustGetHost(t, c, poolTestHost), mustGetHost(t, c, poolTestHost)
-			tt.change(changed)
-			if err := c.Update(ctx, changed); err != nil {
-				t.Fatal(err)
+			if tt.reason == "" {
+				tt.reason = infrav1.HardwareRequirementsNotMetReason
 			}
-
+			if tt.hostNamespace == "" {
+				tt.hostNamespace = poolTestHostNamespace
+			}
+			machine, host, objs := mismatchedPoolMachine(tt.hostNamespace, tt.reason)
+			patchErr := tt.patchErr
+			c := interceptor.NewClient(newPoolTestClient(t, objs...).(client.WithWatch), interceptor.Funcs{
+				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					if _, isHost := obj.(*infrav1.PhysicalHost); isHost && patchErr != nil {
+						err := patchErr
+						patchErr = nil
+						return err
+					}
+					return c.Patch(ctx, obj, patch, opts...)
+				},
+			})
+			bmc := internalredfish.NewMockClient()
 			r := newPoolTestReconciler(c)
-			if _, err := r.validateInspectionReport(ctx, r.Log, machine, seen); err != nil {
-				t.Fatal(err)
+			r.Scheme = c.Scheme()
+			r.RedfishClientFactory = fixedBMC(bmc)
+
+			req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(machine)}
+			result, err := r.Reconcile(ctx, req)
+			if !errors.Is(err, tt.wantFirst) {
+				t.Fatalf("first pass: %v, want %v", err, tt.wantFirst)
+			}
+			if tt.patchErr != nil {
+				if err == nil && result.RequeueAfter == 0 {
+					t.Fatal("no further pass after a release that failed")
+				}
+				if _, err := r.Reconcile(ctx, req); err != nil {
+					t.Fatal(err)
+				}
 			}
 
-			consumer := ""
-			if ref := mustGetHost(t, c, poolTestHost).Spec.ConsumerRef; ref != nil {
-				consumer = ref.Name
+			got := &infrav1.PhysicalHost{}
+			if err := c.Get(ctx, client.ObjectKeyFromObject(host), got); err != nil {
+				t.Fatal(err)
 			}
-			if consumer != tt.wantConsumer {
-				t.Fatalf("host claimed by %q, want %q", consumer, tt.wantConsumer)
+			if held := got.Spec.ConsumerRef != nil && got.Spec.ConsumerPool != ""; held != tt.wantHeld {
+				t.Fatalf("host still claimed = %t, want %t", held, tt.wantHeld)
+			}
+			if bmc.ForcePowerOffCount != tt.wantOff {
+				t.Fatalf("host forced off %d times, want %d", bmc.ForcePowerOffCount, tt.wantOff)
+			}
+			if err := c.Get(ctx, req.NamespacedName, machine); err != nil {
+				t.Fatal(err)
+			}
+			if got := conditions.GetReason(machine, infrav1.InfrastructureReadyCondition); !isTerminallyFailed(machine) || got != tt.reason {
+				t.Fatalf("machine failed = %t with reason %q, want it failed with %q", isTerminallyFailed(machine), got, tt.reason)
+			}
+		})
+	}
+}
+
+// The release may have been applied although its patch timed out here, and the
+// cache may not show it yet.
+func TestFailedMachineLeavesAPoolHostItNoLongerHoldsAlone(t *testing.T) {
+	ctx := context.Background()
+	other := testPoolMachine("other", poolTestTenantNamespace, poolTestPool)
+
+	for name, change := range map[string]func(*infrav1.PhysicalHost){
+		"released": func(h *infrav1.PhysicalHost) { h.Spec.ConsumerRef, h.Spec.ConsumerPool = nil, "" },
+		"claimed by another machine": func(h *infrav1.PhysicalHost) {
+			claimedByMachine(h, other)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			machine, host, objs := mismatchedPoolMachine(poolTestHostNamespace, infrav1.HardwareRequirementsNotMetReason)
+			current := host.DeepCopy()
+			change(current)
+			cached := newPoolTestClient(t, objs...)
+			bmc := internalredfish.NewMockClient()
+			r := newPoolTestReconciler(cached)
+			r.APIReader = newPoolTestClient(t, current)
+			r.Scheme = cached.Scheme()
+			r.RedfishClientFactory = fixedBMC(bmc)
+
+			if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(machine)}); err != nil {
+				t.Fatal(err)
+			}
+			if bmc.ForcePowerOffCount != 0 || bmc.SetPowerStateCalled {
+				t.Fatal("powered off a host the machine no longer holds")
 			}
 		})
 	}

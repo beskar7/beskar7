@@ -33,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
 	kerrors "k8s.io/apimachinery/pkg/util/errors"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -384,40 +383,58 @@ func (r *Beskar7MachineReconciler) waitingPoolMachines(ctx context.Context, host
 }
 
 // failHardwareRequirements marks b7machine terminally failed on a hardware
-// mismatch. A host claimed through a pool is also released, forced off and
-// wiped, so a wrong guess does not hold shared capacity until the machine is
-// deleted. A host in the machine's own namespace stays held, as before.
-func (r *Beskar7MachineReconciler) failHardwareRequirements(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost, msg string) (ctrl.Result, error) {
+// mismatch. A host claimed through a pool is released by the passes that follow
+// (releaseMismatchedPoolHost), once the failure is saved: a machine that lost
+// its host without being failed would claim another one.
+func (r *Beskar7MachineReconciler) failHardwareRequirements(b7machine *infrav1.Beskar7Machine, host *infrav1.PhysicalHost, msg string) ctrl.Result {
 	r.markTerminalFailure(b7machine, infrav1.HardwareRequirementsNotMetReason, msg)
-	if host.Namespace == b7machine.Namespace || !claimedThroughPool(host, b7machine) {
+	if host.Namespace == b7machine.Namespace {
+		return ctrl.Result{}
+	}
+	return ctrl.Result{RequeueAfter: requeueShortly}
+}
+
+// releaseMismatchedPoolHost gives back the pool host of a machine that failed
+// with HardwareRequirementsNotMet, forced off, so a wrong guess does not hold
+// shared capacity until the machine is deleted. A host in the machine's own
+// namespace stays held.
+//
+// Called on every pass over a failed machine, so a release that fails is tried
+// again, also for a failure recorded before an upgrade.
+func (r *Beskar7MachineReconciler) releaseMismatchedPoolHost(ctx context.Context, logger logr.Logger, b7machine *infrav1.Beskar7Machine) (ctrl.Result, error) {
+	if conditions.GetReason(b7machine, infrav1.InfrastructureReadyCondition) != infrav1.HardwareRequirementsNotMetReason {
 		return ctrl.Result{}, nil
 	}
-	logger.Info("Releasing the pool host after the hardware mismatch", "host", host.Name, "pool", host.Spec.ConsumerPool)
-	r.releaseHostPower(ctx, logger, b7machine, host)
-	// A conflict is routine here: the host's own reconciler writes the host when
-	// the report lands. No later pass of the machine, which is terminal now, does
-	// this again.
-	conflicted := false
-	err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-		if conflicted {
-			fresh := &infrav1.PhysicalHost{}
-			if err := r.liveReader().Get(ctx, client.ObjectKeyFromObject(host), fresh); err != nil {
-				return err
-			}
-			if !claimedThroughPool(fresh, b7machine) {
-				return nil
-			}
-			host = fresh
-		}
-		conflicted = true
-		base := host.DeepCopy()
-		host.Spec.ConsumerRef = nil
-		host.Spec.ConsumerPool = ""
-		return r.Patch(ctx, host, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
-	})
-	if client.IgnoreNotFound(err) != nil {
-		logger.Error(err, "Failed to release the pool host after the hardware mismatch; deleting the machine releases it", "host", host.Name)
+	held, err := r.findClaimedHostForRelease(ctx, logger, b7machine)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("find the pool host of a failed machine: %w", err)
+	}
+	if held == nil || held.Namespace == b7machine.Namespace {
 		return ctrl.Result{}, nil
+	}
+	// The cache can still show a claim that is already given back, for example by
+	// a patch that timed out here but was applied. The host may be booting into
+	// its wipe by then, and must not be powered off.
+	host := &infrav1.PhysicalHost{}
+	if err := r.liveReader().Get(ctx, client.ObjectKeyFromObject(held), host); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !provesPoolClaim(host, b7machine) {
+		return ctrl.Result{}, nil
+	}
+
+	logger.Info("Releasing the pool host after the hardware mismatch", "host", host.Name, "pool", host.Spec.ConsumerPool)
+	if wait := r.releaseHostPower(ctx, logger, b7machine, host); wait > 0 {
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
+	base := host.DeepCopy()
+	host.Spec.ConsumerRef = nil
+	host.Spec.ConsumerPool = ""
+	if err := r.Patch(ctx, host, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		if apierrors.IsConflict(err) {
+			return ctrl.Result{RequeueAfter: requeueShortly}, nil
+		}
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	r.booted.Delete(host.UID)
 	r.forgetClaim(b7machine)
