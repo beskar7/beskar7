@@ -27,14 +27,40 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	internalredfish "github.com/beskar7/beskar7/internal/redfish"
 )
+
+// hookedBMC runs a callback, once, right before a call reaches the BMC, so a spec can put another reconciler's pass
+// in the middle of this one's.
+type hookedBMC struct {
+	*internalredfish.MockClient
+	beforeClear   func()
+	beforePowerOn func()
+}
+
+func (b *hookedBMC) ClearBootSourceOverride(ctx context.Context) error {
+	if hook := b.beforeClear; hook != nil {
+		b.beforeClear = nil
+		hook()
+	}
+	return b.MockClient.ClearBootSourceOverride(ctx)
+}
+
+func (b *hookedBMC) SetPowerState(ctx context.Context, state schemas.PowerState) error {
+	if hook := b.beforePowerOn; hook != nil && state == schemas.OnPowerState {
+		b.beforePowerOn = nil
+		hook()
+	}
+	return b.MockClient.SetPowerState(ctx, state)
+}
 
 // RELEASE-POWER. A host released soon after its OS booted can lose the graceful
 // shutdown sent at release (the guest is not handling ACPI yet), and nothing
@@ -323,6 +349,41 @@ var _ = Describe("Releasing a host that ignores the graceful shutdown (RELEASE-P
 			expectReleased()
 		})
 
+		DescribeTable("asks the BMC once more when the time ran out without a pass, as after a long manager outage",
+			func(state schemas.PowerState, wantForced bool) {
+				deleteMachine()
+				_, err := reconcileMachine(newReconciler())
+				Expect(err).NotTo(HaveOccurred())
+				ago(releaseShutdownGrace + releaseForceOffWindow + time.Hour)
+				mockRf.PowerState = state
+				mockRf.GetPowerStateCalled = false
+
+				result, err := reconcileMachine(newReconciler())
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.IsZero()).To(BeTrue())
+				Expect(mockRf.GetPowerStateCalled).To(BeTrue())
+				Expect(mockRf.ForcePowerOffCalled).To(Equal(wantForced))
+				expectReleased()
+			},
+			Entry("a host that is off by then", schemas.OffPowerState, false),
+			Entry("a host that is still on", schemas.OnPowerState, true),
+		)
+
+		It("releases a host that is still on and refuses to be forced off once the bound passes", func() {
+			deleteMachine()
+			_, err := reconcileMachine(newReconciler())
+			Expect(err).NotTo(HaveOccurred())
+			ago(releaseShutdownGrace + releaseForceOffWindow + time.Second)
+			mockRf.ShouldFail["ForcePowerOff"] = errors.New("BMC busy")
+
+			result, err := reconcileMachine(newReconciler())
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.IsZero()).To(BeTrue(), "a dead BMC must not hold a deletion up")
+			expectReleased()
+		})
+
 		It("stops waiting at once when the credentials no longer authorise the BMC, which waiting cannot fix", func() {
 			deleteMachine()
 			_, err := reconcileMachine(newReconciler())
@@ -408,6 +469,119 @@ var _ = Describe("Releasing a host that ignores the graceful shutdown (RELEASE-P
 
 			Expect(mockRf.ForcePowerOffCount).To(Equal(1))
 			expectReleased()
+		})
+	})
+
+	// The PhysicalHost reconciler starts the first boot of the installed OS, and this controller releases the host.
+	// A delete pass can run at any point of the other one's pass.
+	Context("a host whose installed OS is booted for the first time", func() {
+		var (
+			bmc            *hookedBMC
+			hostReconciler *PhysicalHostReconciler
+		)
+
+		reconcileHost := func() *infrav1.PhysicalHost {
+			_, err := hostReconciler.Reconcile(ctx, ctrl.Request{NamespacedName: hostKey})
+			Expect(err).NotTo(HaveOccurred())
+			return getPhysicalHost(hostKey)
+		}
+
+		BeforeEach(func() {
+			newHost(infrav1.StateDeploying)
+			host := getPhysicalHost(hostKey)
+			host.Finalizers = []string{PhysicalHostFinalizer}
+			Expect(k8sClient.Update(ctx, host)).To(Succeed())
+			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.WaitingForPowerOffReason, waitingForPowerOffMessage)
+			Expect(k8sClient.Status().Update(ctx, host)).To(Succeed())
+
+			mockRf.PowerState = schemas.OffPowerState
+			bmc = &hookedBMC{MockClient: mockRf}
+			factory = func(context.Context, string, string, string, bool, []byte) (internalredfish.Client, error) {
+				return bmc, nil
+			}
+			hostReconciler = &PhysicalHostReconciler{
+				Client: k8sClient, Scheme: k8sClient.Scheme(),
+				Log:                  ctrl.Log.WithName("release-power-host"),
+				Recorder:             events.NewFakeRecorder(100),
+				RedfishClientFactory: factory,
+			}
+			DeferCleanup(func() {
+				host := getPhysicalHost(hostKey)
+				host.Finalizers = nil
+				Expect(k8sClient.Update(ctx, host)).To(Succeed())
+			})
+		})
+
+		It("stays claimed while it is powered on, and is off when it is released", func() {
+			deleteMachine()
+			bmc.beforePowerOn = func() {
+				result, err := reconcileMachine(newReconciler())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(releasePowerPollInterval))
+			}
+
+			host := reconcileHost()
+			Expect(bmc.beforePowerOn).To(BeNil(), "the delete pass must have run")
+			Expect(conditions.GetReason(host, infrav1.InstalledOSBootedCondition)).To(Equal(infrav1.BootingInstalledOSReason))
+			expectStillClaimed()
+			Expect(mockRf.ForcePowerOffCalled).To(BeFalse())
+
+			By("the first boot finishing, after which the host is shut down like any other")
+			host = reconcileHost()
+			Expect(host.Status.State).To(Equal(infrav1.StateReady))
+			_, err := reconcileMachine(newReconciler())
+			Expect(err).NotTo(HaveOccurred())
+			expectStillClaimed()
+			ago(releaseShutdownGrace + time.Second)
+			_, err = reconcileMachine(newReconciler())
+			Expect(err).NotTo(HaveOccurred())
+
+			expectReleased()
+			Expect(mockRf.PowerState).To(Equal(schemas.OffPowerState))
+		})
+
+		It("is released all the same when its BMC never lets the first boot finish", func() {
+			host := getPhysicalHost(hostKey)
+			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.BootingInstalledOSReason, bootingInstalledOSMessage)
+			deleted := metav1.Now()
+			machine := &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deleted}}
+			bound := releaseShutdownGrace + releaseForceOffWindow
+
+			Expect(releaseWaitsForFirstBoot(machine, host, deleted.Add(bound-time.Second))).To(BeTrue())
+			Expect(releaseWaitsForFirstBoot(machine, host, deleted.Add(bound))).To(BeFalse(),
+				"a dead BMC must not hold a deletion up")
+		})
+
+		It("stays claimed when it is powered on after the release read it", func() {
+			deleteMachine()
+			bmc.beforeClear = func() { reconcileHost() }
+
+			result, err := reconcileMachine(newReconciler())
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(requeueShortly))
+			Expect(bmc.beforeClear).To(BeNil(), "the host's pass must have run")
+			expectStillClaimed()
+			Expect(conditions.GetReason(getPhysicalHost(hostKey), infrav1.InstalledOSBootedCondition)).
+				To(Equal(infrav1.BootingInstalledOSReason))
+		})
+
+		It("is not powered on when it was released right before", func() {
+			deleteMachine()
+			bmc.beforeClear = func() {
+				result, err := reconcileMachine(newReconciler())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.IsZero()).To(BeTrue())
+				expectReleased()
+			}
+
+			reconcileHost()
+
+			Expect(bmc.beforeClear).To(BeNil(), "the delete pass must have run")
+			Expect(mockRf.PowerState).To(Equal(schemas.OffPowerState))
+			host := reconcileHost()
+			Expect(host.Status.State).To(Equal(infrav1.StateAvailable))
+			Expect(mockRf.PowerState).To(Equal(schemas.OffPowerState))
 		})
 	})
 
