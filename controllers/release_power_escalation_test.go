@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	internalredfish "github.com/beskar7/beskar7/internal/redfish"
@@ -540,16 +541,65 @@ var _ = Describe("Releasing a host that ignores the graceful shutdown (RELEASE-P
 			Expect(mockRf.PowerState).To(Equal(schemas.OffPowerState))
 		})
 
+		It("stays claimed while a manager that was down for an hour powers it on", func() {
+			By("the manager going down after it marked the host, before the power-on, and the machine being deleted")
+			host := getPhysicalHost(hostKey)
+			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.BootingInstalledOSReason, bootingInstalledOSMessage)
+			Expect(k8sClient.Status().Update(ctx, host)).To(Succeed())
+			deleteMachine()
+			machineUID := getMachine().UID
+			base, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			restarted := newReconciler()
+			restarted.Client = interceptor.NewClient(base, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					err := c.Get(ctx, key, obj, opts...)
+					if m, isMachine := obj.(*infrav1.Beskar7Machine); isMachine && err == nil && m.DeletionTimestamp != nil {
+						m.DeletionTimestamp = &metav1.Time{Time: m.DeletionTimestamp.Add(-time.Hour)}
+					}
+					return err
+				},
+			})
+			bmc.beforePowerOn = func() {
+				result, err := reconcileMachine(restarted)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(releasePowerPollInterval))
+			}
+
+			host = reconcileHost()
+
+			Expect(bmc.beforePowerOn).To(BeNil(), "the delete pass must have run")
+			Expect(host.Status.State).To(Equal(infrav1.StateReady))
+			expectStillClaimed()
+			Expect(mockRf.ForcePowerOffCalled).To(BeFalse())
+
+			By("the host being shut down like any other after that")
+			_, err = reconcileMachine(restarted)
+			Expect(err).NotTo(HaveOccurred())
+			ago(releaseShutdownGrace + time.Second)
+			_, err = reconcileMachine(restarted)
+			Expect(err).NotTo(HaveOccurred())
+			expectReleased()
+			Expect(mockRf.PowerState).To(Equal(schemas.OffPowerState))
+			_, kept := restarted.firstBootWaits.Load(machineUID)
+			Expect(kept).To(BeFalse(), "the record of the wait must go with the machine")
+		})
+
 		It("is released all the same when its BMC never lets the first boot finish", func() {
 			host := getPhysicalHost(hostKey)
 			setFalse(host, infrav1.InstalledOSBootedCondition, infrav1.BootingInstalledOSReason, bootingInstalledOSMessage)
 			deleted := metav1.Now()
-			machine := &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deleted}}
+			machine := &infrav1.Beskar7Machine{ObjectMeta: metav1.ObjectMeta{UID: "machine", DeletionTimestamp: &deleted}}
 			bound := releaseShutdownGrace + releaseForceOffWindow
+			r := newReconciler()
+			firstPass := deleted.Add(time.Hour)
 
-			Expect(releaseWaitsForFirstBoot(machine, host, deleted.Add(bound-time.Second))).To(BeTrue())
-			Expect(releaseWaitsForFirstBoot(machine, host, deleted.Add(bound))).To(BeFalse(),
+			Expect(r.releaseWaitsForFirstBoot(machine, host, firstPass)).To(BeTrue())
+			Expect(r.releaseWaitsForFirstBoot(machine, host, firstPass.Add(bound-time.Second))).To(BeTrue())
+			Expect(r.releaseWaitsForFirstBoot(machine, host, firstPass.Add(bound))).To(BeFalse(),
 				"a dead BMC must not hold a deletion up")
+			Expect(newReconciler().releaseWaitsForFirstBoot(machine, host, firstPass.Add(bound))).To(BeTrue(),
+				"a restarted manager has to finish the first boot itself")
 		})
 
 		It("stays claimed when it is powered on after the release read it", func() {

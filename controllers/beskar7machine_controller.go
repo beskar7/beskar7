@@ -183,6 +183,12 @@ type Beskar7MachineReconciler struct {
 
 	// recentClaims maps a Beskar7Machine UID to the host last claimed for it.
 	recentClaims sync.Map
+
+	// firstBootWaits maps the UID of a deleted Beskar7Machine to the time its
+	// release first waited for the host's first boot (releaseWaitsForFirstBoot).
+	// In memory only: the wait is for the PhysicalHost reconciler of this
+	// process, which starts over after a restart.
+	firstBootWaits sync.Map
 }
 
 //+kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=beskar7machines,verbs=get;list;watch;create;update;patch;delete
