@@ -36,6 +36,7 @@ import (
 
 	infrav1 "github.com/beskar7/beskar7/api/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
 
 	//+kubebuilder:scaffold:imports
 	"k8s.io/client-go/util/flowcontrol"
@@ -66,6 +67,7 @@ var _ = BeforeSuite(func() {
 	Expect(infrav1.AddToScheme(scheme.Scheme)).To(Succeed())
 	// Add CAPI types to scheme
 	Expect(clusterv1.AddToScheme(scheme.Scheme)).To(Succeed())
+	Expect(ipamv1.AddToScheme(scheme.Scheme)).To(Succeed())
 	//+kubebuilder:scaffold:scheme
 
 	// Ensure envtest assets are available

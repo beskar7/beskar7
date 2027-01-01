@@ -127,6 +127,8 @@ test-external-crds:
 	cp $(CAPI_MODULE_DIR)/config/crd/bases/cluster.x-k8s.io_machines.yaml config/test-external-crds/
 	cp $(CAPI_MODULE_DIR)/config/crd/bases/cluster.x-k8s.io_clusterclasses.yaml config/test-external-crds/
 	cp $(CAPI_MODULE_DIR)/config/crd/bases/cluster.x-k8s.io_machinedeployments.yaml config/test-external-crds/
+	cp $(CAPI_MODULE_DIR)/config/crd/bases/ipam.cluster.x-k8s.io_ipaddressclaims.yaml config/test-external-crds/
+	cp $(CAPI_MODULE_DIR)/config/crd/bases/ipam.cluster.x-k8s.io_ipaddresses.yaml config/test-external-crds/
 	cp $(CAPI_MODULE_DIR)/bootstrap/kubeadm/config/crd/bases/bootstrap.cluster.x-k8s.io_kubeadmconfigtemplates.yaml config/test-external-crds/
 	cp $(CAPI_MODULE_DIR)/controlplane/kubeadm/config/crd/bases/controlplane.cluster.x-k8s.io_kubeadmcontrolplanes.yaml config/test-external-crds/
 	cp $(CAPI_MODULE_DIR)/controlplane/kubeadm/config/crd/bases/controlplane.cluster.x-k8s.io_kubeadmcontrolplanetemplates.yaml config/test-external-crds/
