@@ -60,7 +60,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **A released host does not come on again with its old OS (#573).** If a machine was deleted right when Beskar7 started
   the first boot of its installed OS, the host could be released first and powered on after that: free for the next
   machine, but running the OS of the deleted one, with its bootstrap data. Beskar7 now finishes the power-on first, then
-  shuts the host down and releases it. It does not power on a host that is already released.
+  shuts the host down and releases it, also when the manager was down in between. It does not power on a host that is
+  already released.
 - **A released host is asked once more before it is given up as unreachable (#573).** The release of a host waits up to
   two minutes for it to shut down. When that time passed without the controller running, for example during a long manager
   outage, it released the host without looking, and a host that was still on stayed on. It now reads the power state
