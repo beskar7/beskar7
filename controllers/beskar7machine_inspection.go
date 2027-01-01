@@ -351,7 +351,7 @@ func (r *Beskar7MachineReconciler) validateInspectionReport(ctx context.Context,
 	}
 	if shortfall != nil {
 		logger.Info("Hardware validation failed (terminal)", "check", shortfall.check, "reason", shortfall.message())
-		return r.failHardwareRequirements(ctx, logger, b7machine, physicalHost, shortfall.message())
+		return r.failHardwareRequirements(b7machine, physicalHost, shortfall.message()), nil
 	}
 
 	if miss := checkTargetDisk(b7machine.Spec.TargetDiskRequirements(), report); miss != nil {
@@ -360,7 +360,7 @@ func (r *Beskar7MachineReconciler) validateInspectionReport(ctx context.Context,
 			r.markTerminalFailure(b7machine, infrav1.InspectorContractUnsupportedReason, miss.message)
 			return ctrl.Result{}, nil
 		}
-		return r.failHardwareRequirements(ctx, logger, b7machine, physicalHost, miss.message)
+		return r.failHardwareRequirements(b7machine, physicalHost, miss.message), nil
 	}
 
 	logger.Info("Hardware validation passed")

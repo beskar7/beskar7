@@ -341,7 +341,11 @@ func (r *Beskar7MachineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			log.Error(err, "Failed to shorten the bootstrap token of a failed run")
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, nil
+		result, err := r.releaseMismatchedPoolHost(ctx, log, b7machine)
+		if err != nil {
+			log.Error(err, "Failed to release the pool host after the hardware mismatch")
+		}
+		return result, err
 	}
 
 	// Handle normal reconciliation
