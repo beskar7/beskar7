@@ -298,6 +298,16 @@ func (r *PhysicalHostReconciler) reconcileNormal(ctx context.Context, logger log
 	// host already fulfilled.
 	r.adoptProvisionedClaim(ctx, logger, physicalHost)
 
+	// Ahead of cleaning and of every BMC call: nothing may touch a host that a
+	// provisioned machine still runs on.
+	held, err := r.holdHostWithLostClaim(ctx, logger, physicalHost)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if held {
+		return ctrl.Result{RequeueAfter: lostClaimRecheck}, nil
+	}
+
 	// Cleaning is entered, and its reports applied, before anything can make the host Available.
 	started, err := r.startCleaningOnRelease(ctx, logger, physicalHost)
 	if err != nil {
@@ -582,7 +592,7 @@ func (r *PhysicalHostReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(
 			&infrav1.Beskar7Machine{},
 			handler.EnqueueRequestsFromMapFunc(r.Beskar7MachineToPhysicalHost),
-			builder.WithPredicates(beskar7MachineProviderIDLanded()),
+			builder.WithPredicates(beskar7MachineHostChanged()),
 		).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: maxConcurrentOrDefault(r.MaxConcurrentReconciles),
@@ -649,29 +659,38 @@ func (r *PhysicalHostReconciler) SecretToPhysicalHosts(ctx context.Context, obj 
 	return requests
 }
 
-// beskar7MachineProviderIDLanded admits exactly the Beskar7Machine events that
-// can make an adoption newly possible: creation with a ProviderID already set
-// (clusterctl's mover creates the Beskar7Machine well after its host, so by
-// the time it lands ProviderID is already in its Spec — D-028), and an update
-// where ProviderID changed. Anything else — status churn, an unrelated spec
-// edit, a create with no ProviderID yet — would re-enqueue a host for no
-// reason, ping-ponging against Beskar7MachineToPhysicalHost's own watch on
-// this controller's host writes.
-func beskar7MachineProviderIDLanded() predicate.Funcs {
+// beskar7MachineHostChanged admits exactly the Beskar7Machine events that can
+// change what a host makes of the machine that names it in providerID:
+//   - creation with a ProviderID already set (clusterctl's mover creates the
+//     Beskar7Machine well after its host, so by the time it lands ProviderID is
+//     already in its Spec, D-028) and an update where ProviderID changed: an
+//     adoption is newly possible;
+//   - the start of its deletion, and its deletion: a host held for it
+//     (holdHostWithLostClaim) is free again.
+//
+// Anything else — status churn, an unrelated spec edit, a create with no
+// ProviderID yet — would re-enqueue a host for no reason, ping-ponging against
+// Beskar7MachineToPhysicalHost's own watch on this controller's host writes.
+func beskar7MachineHostChanged() predicate.Funcs {
+	hasProviderID := func(obj client.Object) bool {
+		m, ok := obj.(*infrav1.Beskar7Machine)
+		return ok && m.Spec.ProviderID != ""
+	}
 	return predicate.Funcs{
-		CreateFunc: func(e event.CreateEvent) bool {
-			m, ok := e.Object.(*infrav1.Beskar7Machine)
-			return ok && m.Spec.ProviderID != ""
-		},
+		CreateFunc: func(e event.CreateEvent) bool { return hasProviderID(e.Object) },
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			oldM, ok := e.ObjectOld.(*infrav1.Beskar7Machine)
 			if !ok {
 				return false
 			}
 			newM, ok := e.ObjectNew.(*infrav1.Beskar7Machine)
-			return ok && oldM.Spec.ProviderID != newM.Spec.ProviderID
+			if !ok {
+				return false
+			}
+			deleting := oldM.DeletionTimestamp.IsZero() && !newM.DeletionTimestamp.IsZero() && hasProviderID(newM)
+			return deleting || oldM.Spec.ProviderID != newM.Spec.ProviderID
 		},
-		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		DeleteFunc:  func(e event.DeleteEvent) bool { return hasProviderID(e.Object) },
 		GenericFunc: func(event.GenericEvent) bool { return false },
 	}
 }

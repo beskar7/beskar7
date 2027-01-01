@@ -65,6 +65,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   machine, but running the OS of the deleted one, with its bootstrap data. Beskar7 now finishes the power-on first, then
   shuts the host down and releases it, also when the manager was down in between. It does not power on a host that is
   already released.
+- **A host is not free while a provisioned machine still runs on it (#587).** A `PhysicalHost` that was deleted and created
+  again without its `consumerRef` became `Available`. Another machine could then claim it, or `cleaning.mode: Metadata` could
+  wipe its disks, while the old node still ran. Such a host now stays out of use, with `HostAvailable=False`,
+  `HostClaimLost`, until its `consumerRef` is back or the machine is deleted. See
+  [When the host of a provisioned machine is gone](docs/beskar7machine.md#when-the-host-of-a-provisioned-machine-is-gone).
 - **A released host is asked once more before it is given up as unreachable (#573).** The release of a host waits up to
   two minutes for it to shut down. When that time passed without the controller running, for example during a long manager
   outage, it released the host without looking, and a host that was still on stayed on. It now reads the power state
@@ -73,9 +78,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   provisioned `Beskar7Machine`, the machine claimed any other `Available` host and held it without using it. It now waits
   for its own host, with `PhysicalHostAssociated=False`, `WaitingForPhysicalHost` and the host's name in the message, as
   machines that use a host pool already do. **When you create the `PhysicalHost` again, include its `consumerRef`**:
-  without it, the host is free, and another machine can claim it while the old node still runs. To give up on the host,
-  delete the machine and power off the server yourself. Also delete a machine that already holds a second host: it keeps
-  that host until then.
+  without it, the machine keeps waiting. To give up on the host, delete the machine and power off the server yourself.
+  Also delete a machine that already holds a second host: it keeps that host until then.
 - **The manager stops when the callback port is in use.** It used to log an error and go on without the callback server:
   it looked healthy, but no host could fetch its boot script or report back. This can happen to a callback-only manager,
   which runs directly on the boot server; it now exits with `address already in use`.
