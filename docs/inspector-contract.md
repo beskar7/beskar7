@@ -513,6 +513,9 @@ gatewayed winner on a multi-NIC host (§8.2).
   machine the Secret is bound to (§3; `auth.RequireBearer` +
   `newBearerTokenVerifier`). Any failure is the same opaque `401`, including a
   host nobody claims and a token whose run is over (§3).
+- **`503`**: the controller could not read what it checks the token against, for
+  example during an API server outage. It says nothing about the token, so the
+  inspector retries it like any `5xx`. Every bearer route can answer it.
 - **Inspect mode** (v4.5): the host of an onboarding run is unclaimed, so this
   rule cannot hold for it as written. The inspector presents `beskar7.token`
   exactly as in a provisioning run. On an unclaimed host that is `Onboarding`
@@ -850,7 +853,7 @@ these from `/proc/cmdline`.
 | `beskar7.disk-type` | no (v5.4) | Type of the target disk: `HDD`, `SSD` or `NVMe`. Section 5.1. Non-secret. |
 | `beskar7.disk-model` | no (v5.4) | Model of the target disk, percent-encoded, with `*` as the only wildcard. Section 5.1. Non-secret. |
 | `beskar7.mode` | no (v4.4) | `clean` on a cleaning boot (§4.1, §9.3), or `inspect` on an onboarding boot (v4.5; §4.1, §9.4). **Absent** means a provisioning run, as before v4.4. A cleaning or inspect boot carries none of `beskar7.target`, `beskar7.target-digest`, `beskar7.provider-id`, `beskar7.disk`, `beskar7.disk-*` (v5.4), `beskar7.ip`, `beskar7.layout` (v5), `beskar7.hostname` (v5) or `beskar7.handoff` (v5.2), so the inspector MUST NOT require them in either mode, and MUST NOT act on them if present. Any other value MUST be refused: the inspector fails closed, calling no endpoint and touching no disk. A v4.4 inspector therefore refuses `inspect`. Non-secret. |
-| `beskar7.timeout` | no | Inspector-side overall timeout (seconds). The controller does not render it today. |
+| `beskar7.timeout` | no | Inspector-side overall timeout (seconds): one deadline for the run, counted from the start of the inspector. It bounds the calls before the disk write (the report, the `/bootstrap` poll and `/network-data`), not the write. The controller does not render it today. |
 | `beskar7.debug` | no | `true` asks for verbose console logging. The log format is not part of the contract, and the inspector has no shell to drop to. The controller does not render it today. |
 | `BOOTIF` | no | The provisioning NIC's MAC in the pxelinux/iPXE form `01-aa-bb-cc-dd-ee-ff` (a `01` hardware-type prefix + the MAC with dashes). **Not** a `beskar7.*` key — it is the established netboot convention. `/boot` renders it from a `?mac=<mac>` query the operator's first-stage iPXE appends (e.g. `${net0/mac}`); see §4.1, §8.2. The inspector DHCP-configures the matching interface. **Absent** → a single-NIC host uses its one NIC; a multi-NIC host DHCP-races all links and applies the gatewayed winner (§8.2). `BOOTIF` is the deterministic pin and is the way to select a specific network. Non-secret. |
 | `beskar7.ip` | no | Static-network override for DHCP-less / VLAN-pinned provisioning networks. Format: kernel `ip=` subset `<ip>::[<gw>]:<mask>[:<dns>]` where `<ip>` is a dotted IPv4, `<gw>` is an optional dotted IPv4 gateway (omit for a gateway-less net), `<mask>` is a dotted IPv4 netmask or a bare CIDR prefix-length integer (`0`–`32`), and `<dns>` is an optional dotted IPv4 resolver. Sourced from the optional `Beskar7Machine.Spec.StaticIP` field; rendered by `/boot` after `beskar7.disk` or the `beskar7.disk-*` parameters (or after `beskar7.ca` when there are none) when set, and omitted entirely when absent. When `beskar7.ip` is present, the inspector configures the selected provisioning NIC statically and **skips DHCP**. The inspector selects the NIC by `BOOTIF` (when present); a multi-NIC host with `beskar7.ip` but no `BOOTIF` is rejected by the inspector (§8.2). Non-secret. |
@@ -1487,7 +1490,8 @@ The inspector MUST:
    provision if no disk qualifies.
 3. `POST` the report to `{api}/api/v1/inspection/{ns}/{host}` with the bearer
    token over verified TLS; treat **202** as success; retry transient failures
-   with backoff.
+   with backoff within `beskar7.timeout`. A `401`, or any other
+   `4xx` except `408` and `429`, ends the run.
 4. *(Phase 2)* `GET` `{api}/api/v1/bootstrap/{ns}/{host}` with the same bearer
    token over verified TLS to fetch the CAPI user-data. *(v4.3)* Then `GET`
    `{api}/api/v1/network-data/{ns}/{host}` the same way and keep the bytes in
@@ -1614,7 +1618,7 @@ apart. The inspector therefore MUST treat the GET as a **poll**, not a one-shot:
 - A `404` (or `5xx`) on `GET /bootstrap` means **not ready yet**: the inspector
   MUST retry with backoff, not abort. A `200` carrying user-data is the signal to
   enter Phase 2 (step 5).
-- The inspector MUST bound the poll by `beskar7.timeout` (or a build default). On
+- The inspector MUST bound the poll by what is left of `beskar7.timeout` (or of a build default). On
   timeout it MUST NOT write the disk; it stops or powers off, a non-destructive
   failure that the controller observes as an inspection/provisioning timeout (it
   re-mints a fresh nonce + token on the next attempt, §7).
@@ -2128,6 +2132,11 @@ change. These are not new contract versions.
 - **Target disk requirements, implemented (2026-12-29, #334):** sections 4.1, 5.1 and 6
   marked the controller side of `v5.4` as not implemented yet. It now renders the
   parameters and checks the reported `targetDisk`. **The wire is unchanged.**
+- **Unchecked tokens and one deadline (2026-12-31, #367, #579):** the bearer gate answered
+  `401` also when the controller could not read the host or its token Secret, and an
+  inspector stops on a `401`. It now answers `503` (section 4.2), which an inspector already
+  retries. `beskar7.timeout` is one deadline for the run (section 5), and section 9.1 step 3
+  now gives the report that limit. No parameter, endpoint or report field changed.
 
 ---
 

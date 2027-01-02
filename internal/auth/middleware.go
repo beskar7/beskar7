@@ -17,6 +17,7 @@ limitations under the License.
 package auth
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -28,10 +29,18 @@ import (
 // (token unknown, expired, wrong host, etc.). The error is for server-side
 // observability only — it must NOT leak to the client beyond a generic 401.
 //
+// An error that wraps ErrUnavailable is answered with 503 instead.
+//
 // Implementations typically extract host coordinates from the request (path values
 // or headers), look up the credential issued to the matching PhysicalHost, and
 // call Verify against its hash.
 type Verifier func(token string, r *http.Request) error
+
+// ErrUnavailable is wrapped by a Verifier that could not check the token, so its error says nothing about it.
+var ErrUnavailable = errors.New("credentials could not be checked")
+
+// unavailableBody is the fixed response body for ErrUnavailable.
+const unavailableBody = `{"error":"unavailable"}`
 
 // unauthorizedBody is the single, opaque response body returned for every
 // authentication failure. Identical bytes regardless of whether the header was
@@ -43,6 +52,7 @@ const unauthorizedBody = `{"error":"unauthorized"}`
 // Verifier. The middleware extracts an "Authorization: Bearer <token>" header,
 // passes the token to verifier, and on success invokes next. On any failure it
 // responds 401 with a fixed opaque body and (at V(1)) logs the specific reason.
+// A token that could not be checked (ErrUnavailable) gets 503, so the caller retries.
 //
 // The plaintext bearer token is NEVER logged. The Authorization header itself is
 // NEVER logged. Only a boolean ("tokenPresent") and the verifier's error (which
@@ -71,7 +81,11 @@ func RequireBearer(log logr.Logger, verifier Verifier, next http.Handler) http.H
 			// hash mismatch, etc.). Log at V(1) for operator debug. The error MUST
 			// NOT contain the plaintext token — by contract the verifier never
 			// echoes its first argument.
-			log.V(1).Info("auth: verifier rejected token", "tokenPresent", true, "err", err.Error())
+			log.V(1).Info("auth: verifier did not accept token", "tokenPresent", true, "err", err.Error())
+			if errors.Is(err, ErrUnavailable) {
+				writeUnavailable(w)
+				return
+			}
 			writeUnauthorized(w)
 			return
 		}
@@ -113,6 +127,13 @@ func extractBearerToken(headerValue string) (string, bool) {
 		return "", false
 	}
 	return token, true
+}
+
+// writeUnavailable writes the 503 for a token that could not be checked.
+func writeUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(unavailableBody))
 }
 
 // writeUnauthorized writes the canonical 401 response. Always the same headers,

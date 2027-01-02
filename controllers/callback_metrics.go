@@ -125,6 +125,17 @@ func callbackAuthReadFailure(ctx context.Context) internalmetrics.CallbackAuthFa
 	return internalmetrics.CallbackAuthError
 }
 
+// callbackReadError is the verifier's error for a failed read of the host or its credentials. It wraps
+// auth.ErrUnavailable, so the inspector retries, unless the client hung up.
+func callbackReadError(ctx context.Context, err error) error {
+	reason := callbackAuthReadFailure(ctx)
+	if reason == internalmetrics.CallbackAuthError {
+		err = fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
+	}
+
+	return callbackAuthError{err, reason}
+}
+
 // watchedHostClient answers NotFound for a PhysicalHost outside the namespaces the
 // manager watches. The cache has an error of its own for those, so anyone who can
 // reach the callback port could make a request look like a failed read.

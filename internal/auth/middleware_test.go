@@ -18,6 +18,7 @@ package auth
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +93,24 @@ func TestRequireBearer_MissingHeader(t *testing.T) {
 	body := readBody(t, rec)
 	if !strings.Contains(body, `"unauthorized"`) {
 		t.Errorf("body = %q, want generic unauthorized JSON", body)
+	}
+}
+
+func TestRequireBearer_UncheckedToken(t *testing.T) {
+	rec := httptest.NewRecorder()
+	v := &fixedVerifier{err: fmt.Errorf("read host-a: %w", ErrUnavailable)}
+	next := &recordingHandler{}
+
+	RequireBearer(logr.Discard(), v.Verify, next).ServeHTTP(rec, newRequest(t, "Bearer some-token"))
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", rec.Code)
+	}
+	if next.called != 0 {
+		t.Errorf("next called %d times, want 0", next.called)
+	}
+	if body := readBody(t, rec); body != unavailableBody {
+		t.Errorf("body = %q, want %q", body, unavailableBody)
 	}
 }
 

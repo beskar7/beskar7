@@ -86,6 +86,13 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
   missing `beskar7.ca`. A boot that worked before is unchanged and works with any inspector. An RSA 4096 CA still does
   not fit. See [Keep the callback CA small](docs/ipxe-setup.md#keep-the-callback-ca-small).
 
+- **A short API server outage no longer ends an install (#579).** The callback server answered `401` when it could not
+  read the host or its token Secret, and the inspector stops for good on a `401`. It now answers `503`, which every
+  inspector retries. Inspectors up to `v0.9.0` give up on the report and `/network-data` after about 7.5 s of quick
+  `503`s, so a longer outage still ends the install until the release with beskar7/beskar7-inspector#128. This mostly
+  hit callback-only instances (`--controllers=none`), which read the Secret from the API server on every call. The log
+  line is `auth: could not check bearer token`.
+
 ### Security
 
 - **OpenTelemetry's trace exporter 1.45.0 has three advisories; it is now 1.48.0.** An OSV scan of the published
