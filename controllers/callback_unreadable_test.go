@@ -75,6 +75,7 @@ var _ = Describe("A callback whose token cannot be checked", func() {
 		token  string
 	)
 	unavailable := apierrors.NewServiceUnavailable("api server unavailable")
+	forbidden := apierrors.NewForbidden(schema.GroupResource{Resource: "objects"}, claimedHost, errors.New("no access"))
 
 	BeforeEach(func() {
 		testNs := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "callback-unreadable-"}}
@@ -138,14 +139,17 @@ var _ = Describe("A callback whose token cannot be checked", func() {
 		"clean-failed":     cleaningHost,
 	}
 
-	DescribeTable("gets 503 on every bearer route", func(kind client.Object) {
-		reads.kind, reads.err = kind, unavailable
+	DescribeTable("gets 503 on every bearer route", func(kind client.Object, err error) {
+		reads.kind, reads.err = kind, err
 		for route, host := range hostOf {
 			Expect(call(route, host)).To(Equal(http.StatusServiceUnavailable), route)
 		}
 	},
-		Entry("while the PhysicalHost can't be read", &infrav1.PhysicalHost{}),
-		Entry("while the token Secret can't be read", &corev1.Secret{}),
+		Entry("while the PhysicalHost can't be read", &infrav1.PhysicalHost{}, unavailable),
+		Entry("while the token Secret can't be read", &corev1.Secret{}, unavailable),
+		// A restarting API server forbids reads until it has loaded its RBAC rules.
+		Entry("while RBAC forbids the read of the PhysicalHost", &infrav1.PhysicalHost{}, forbidden),
+		Entry("while RBAC forbids the read of the token Secret", &corev1.Secret{}, forbidden),
 	)
 
 	It("is accepted once reads work again", func() {
@@ -163,15 +167,6 @@ var _ = Describe("A callback whose token cannot be checked", func() {
 		Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
 		Expect(call("inspection", claimedHost)).To(Equal(http.StatusUnauthorized))
 	})
-
-	DescribeTable("still gets 401 when RBAC forbids the read", func(kind client.Object) {
-		reads.kind = kind
-		reads.err = apierrors.NewForbidden(schema.GroupResource{Resource: "objects"}, claimedHost, errors.New("no access"))
-		Expect(call("inspection", claimedHost)).To(Equal(http.StatusUnauthorized))
-	},
-		Entry("of the PhysicalHost", &infrav1.PhysicalHost{}),
-		Entry("of the token Secret", &corev1.Secret{}),
-	)
 
 	It("is told apart from a refusal before the manager's cache starts", func() {
 		unstarted, err := cache.New(cfg, cache.Options{Scheme: k8sClient.Scheme()})

@@ -126,10 +126,10 @@ func callbackAuthReadFailure(ctx context.Context) internalmetrics.CallbackAuthFa
 }
 
 // callbackReadError is the verifier's error for a failed read of the host or its credentials. It wraps
-// auth.ErrUnavailable, so the inspector retries, unless RBAC forbids the read or the client hung up.
+// auth.ErrUnavailable, so the inspector retries, unless the client hung up.
 func callbackReadError(ctx context.Context, err error) error {
 	reason := callbackAuthReadFailure(ctx)
-	if reason == internalmetrics.CallbackAuthError && !apierrors.IsForbidden(err) {
+	if reason == internalmetrics.CallbackAuthError {
 		err = fmt.Errorf("%w: %w", auth.ErrUnavailable, err)
 	}
 

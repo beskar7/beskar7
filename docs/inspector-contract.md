@@ -1490,7 +1490,8 @@ The inspector MUST:
    provision if no disk qualifies.
 3. `POST` the report to `{api}/api/v1/inspection/{ns}/{host}` with the bearer
    token over verified TLS; treat **202** as success; retry transient failures
-   with backoff within `beskar7.timeout`. A `401` or another `4xx` ends the run.
+   with backoff within `beskar7.timeout`. A `401`, or any other
+   `4xx` except `408` and `429`, ends the run.
 4. *(Phase 2)* `GET` `{api}/api/v1/bootstrap/{ns}/{host}` with the same bearer
    token over verified TLS to fetch the CAPI user-data. *(v4.3)* Then `GET`
    `{api}/api/v1/network-data/{ns}/{host}` the same way and keep the bytes in

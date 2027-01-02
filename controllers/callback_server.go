@@ -457,7 +457,7 @@ func newCredentialVerifier(c client.Reader, log logr.Logger, lookup credentialLo
 		}
 		ph := &infrav1.PhysicalHost{}
 		if err := c.Get(r.Context(), types.NamespacedName{Namespace: namespace, Name: hostName}, ph); err != nil {
-			// NotFound and Forbidden give the client the same 401; only the log tells them apart.
+			// Only NotFound is about the host; an API server that is starting can answer Forbidden.
 			err = fmt.Errorf("get PhysicalHost: %w", err)
 			if apierrors.IsNotFound(err) {
 				return callbackAuthError{err, internalmetrics.CallbackAuthUnknownHost}
